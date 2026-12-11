@@ -1,5 +1,11 @@
 # @idsh/image
 
+## 0.3.2
+
+### Patch Changes
+
+- [#144](https://github.com/devockr/idsh/pull/144) [`257d2ae`](https://github.com/devockr/idsh/commit/257d2aeebf2d3e1ee66614ee67a49465634ad98d) Thanks [@renovate](https://github.com/apps/renovate)! - chore(deps): bump dsh v0.2.2-rc.5
+
 ## 0.3.1
 
 ### Patch Changes
