@@ -79,7 +79,7 @@ ENV COREPACK_HOME=/home/app/.dsh/cache/corepack
 ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY}
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN --mount=type=cache,id=npm_cache,target=/root/.npm \
-  npm install -g --prefix /opt/corepack corepack@0.36.0 --registry="$NPM_REGISTRY" \
+  npm install -g --prefix /opt/corepack corepack@0.37.0 --registry="$NPM_REGISTRY" \
   && ln -sf /opt/corepack/bin/corepack /usr/local/bin/corepack \
   && ln -sf /opt/corepack/bin/yarn /usr/local/bin/yarn \
   && ln -sf /opt/corepack/bin/yarnpkg /usr/local/bin/yarnpkg
