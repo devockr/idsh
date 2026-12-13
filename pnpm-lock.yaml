@@ -301,7 +301,7 @@ importers:
         specifier: ^4.0.4 || ^4.0.5-alpha.2
         version: 4.2.0
       '@deepseek-ai/dsh-tools':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0
+        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1
         version: 0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-agent@0.2.2-rc.5(47fce4b957d94f47f0cbca857784e2b4))(@deepseek-ai/dsh-llm@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-session@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-system-prompt@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-llm@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-error@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)))(@deepseek-ai/dsh-user-approval@0.2.2-rc.5(530333aeb06c8d781002277945be6d0e))
 
   packages/mobile:
@@ -310,13 +310,13 @@ importers:
         specifier: ^4.0.4 || ^4.0.5-alpha.2
         version: 4.2.0
       '@deepseek-ai/dsh-api-gateway':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0
+        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1
         version: 0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)
       '@deepseek-ai/dsh-client-connection':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0
+        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1
         version: 0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0))
       '@deepseek-ai/dsh-client-modules':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0
+        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1
         version: 0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)
 
   packages/privileged-ui:
@@ -325,13 +325,13 @@ importers:
         specifier: ^4.0.4 || ^4.0.5-alpha.2
         version: 4.2.0
       '@deepseek-ai/dsh-api-gateway':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0
+        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1
         version: 0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)
       '@deepseek-ai/dsh-client-connection':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0
+        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1
         version: 0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)(@deepseek-ai/dsh-scope@0.2.2-rc.5(@deepseek-ai/cordis@4.2.0))
       '@deepseek-ai/dsh-client-modules':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0
+        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1
         version: 0.2.2-rc.5(@deepseek-ai/cordis@4.2.0)
 
   packages/remote-access: {}
