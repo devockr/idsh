@@ -8,7 +8,7 @@
   ],
   "commit": false,
   "access": "public",
-  "format": "oxfmt",
+  "format": false,
   "baseBranch": "main",
   "updateInternalDependencies": "patch",
   "privatePackages": {

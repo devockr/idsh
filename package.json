@@ -30,7 +30,7 @@
     "release": "changeset publish",
     "test": "pnpm --recursive --if-present run test",
     "typecov": "node tools/typecov.mts",
-    "version": "changeset version && node tools/sync-image-pins.mts && pnpm install --lockfile-only"
+    "version": "changeset version && node tools/sync-image-pins.mts && pnpm install --lockfile-only && pnpm format"
   },
   "devDependencies": {
     "@1stg/eslint-config": "^12.0.1",
