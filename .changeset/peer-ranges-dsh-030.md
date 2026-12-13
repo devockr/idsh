@@ -1,8 +1,8 @@
 ---
-'@idsh/host-ops': patch
-'@idsh/mobile': patch
-'@idsh/privileged-ui': patch
-'@idsh/image': patch
+"@idsh/host-ops": patch
+"@idsh/mobile": patch
+"@idsh/privileged-ui": patch
+"@idsh/image": patch
 ---
 
 Accept the dsh 0.3.0 line in the plugins' peer ranges
