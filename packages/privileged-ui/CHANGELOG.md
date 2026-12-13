@@ -1,5 +1,16 @@
 # @idsh/privileged-ui
 
+## 0.0.5
+
+### Patch Changes
+
+- [#151](https://github.com/devockr/idsh/pull/151) [`23276bd`](https://github.com/devockr/idsh/commit/23276bdcc0a4552cc93d7a75ca51cec3c50261f0) Thanks [@JounQin](https://github.com/JounQin)! - Accept the dsh 0.3.0 line in the plugins' peer ranges
+  
+  `@deepseek-ai/dsh@0.3.0-rc.1` — the line the image now pins — fell outside every declared range, so the
+  image would have refused to install its own plugins. Each `@deepseek-ai/dsh-*` peer gets the 0.3.0
+  clause the convention asks for, and the image is bumped in the same changeset because it bakes the
+  versions that carry them.
+
 ## 0.0.4
 
 ### Patch Changes
