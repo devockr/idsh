@@ -1,5 +1,11 @@
 # @idsh/image
 
+## 0.3.3
+
+### Patch Changes
+
+- [#148](https://github.com/devockr/idsh/pull/148) [`09f67fb`](https://github.com/devockr/idsh/commit/09f67fb94fff411ea2d8964daba07ed55e1bd3c6) Thanks [@renovate](https://github.com/apps/renovate)! - chore(deps): update dependency @deepseek-ai/dsh to v0.3.0-rc.1
+
 ## 0.3.2
 
 ### Patch Changes
