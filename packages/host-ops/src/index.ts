@@ -531,9 +531,21 @@ function toolFor(
       const properties = readField(op.input, 'properties')
       const supportsLog = isRecord(properties) && typeof properties['log'] === 'object'
       if (supportsLog && FOLLOWS_BUILD_LOG.has(op.name)) {
-        const id = enqueueDeploy(ctx, op, input, exec, call, endpointForCall, statePath)
+        const { id, followable } = enqueueDeploy(
+          ctx,
+          op,
+          input,
+          exec,
+          call,
+          endpointForCall,
+          statePath,
+        )
         return {
-          text: `started ${id}: ${op.name} runs in the background; follow it with job_output`,
+          text:
+            `started ${id}: ${op.name} runs in the background; follow it with job_output` +
+            (followable
+              ? ''
+              : ` (the broker's state directory is not mounted at ${statePath}, so this job cannot stream the build log; mount it as docker-compose.example.yml does)`),
           truncated: false,
         }
       }
