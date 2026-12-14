@@ -46,8 +46,9 @@ surface off, and `document.body.dataset.idshPrivileged` reads
   `SELF-CHECK-FAILED … host:false` — the repair is best effort, the report is not. On
   disposal it restores the original value, and the original facts when it wrote them.
   - Host half (`lib/index.js`): answers `GET /idsh/trusted` with the verdict dsh's own
-    API fence gives the caller, and answers `POST /idsh/account/callback` by replaying a
-    pasted sign-in callback into dsh's own web server (see the next section).
+    API fence gives the caller (`isTrustedRequest` on dsh 0.3+, `requestRejection` before),
+    and answers `POST /idsh/account/callback` by replaying a pasted sign-in callback into
+    dsh's own web server (see the next section).
 
 The image this package was extracted from did the same thing at build time by
 patching dsh's installed files (`isLoopbackHostname` was made to return `true`

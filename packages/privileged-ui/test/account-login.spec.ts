@@ -45,10 +45,10 @@ interface Host {
   ctx: Parameters<typeof apply>[0]
 }
 
-function hostWith(gate: (request: unknown) => number | undefined): Host {
+function hostWith(connection: Record<string, unknown>): Host {
   const routes = new Map<string, RegisteredRoute>()
   const cleanups: Array<() => void> = []
-  const get = (name: string) => (name === 'connection' ? { requestRejection: gate } : undefined)
+  const get = (name: string) => (name === 'connection' ? connection : undefined)
   const effect = (body: () => (() => void) | void) => {
     const off = body()
     if (typeof off === 'function') {
@@ -120,7 +120,7 @@ function callbackUrl(body: string): string {
 }
 
 void test('the host serves the shell marker and the account callback', () => {
-  const host = hostWith(() => undefined)
+  const host = hostWith({ isTrustedRequest: () => true })
   apply(host.ctx)
   assert.ok(host.routes.has(trustedPath))
   assert.ok(host.routes.has(accountCallbackPath))
@@ -133,7 +133,7 @@ void test('the host serves the shell marker and the account callback', () => {
 void test('a copied loopback callback is replayed with its own Host', async () => {
   const dsh = await dshServer()
   try {
-    const host = hostWith(() => undefined)
+    const host = hostWith({ isTrustedRequest: () => true })
     apply(host.ctx)
     const route = host.routes.get(accountCallbackPath)
     assert.ok(route !== undefined)
@@ -152,7 +152,7 @@ void test('a copied loopback callback is replayed with its own Host', async () =
 void test('a callback not on a loopback url is refused before any replay', async () => {
   const dsh = await dshServer()
   try {
-    const host = hostWith(() => undefined)
+    const host = hostWith({ isTrustedRequest: () => true })
     apply(host.ctx)
     const route = host.routes.get(accountCallbackPath)
     assert.ok(route !== undefined)
@@ -174,7 +174,7 @@ void test('a callback not on a loopback url is refused before any replay', async
 void test('a non-POST call and a rejected request are both answered without a replay', async () => {
   const dsh = await dshServer()
   try {
-    const host = hostWith(() => FORBIDDEN)
+    const host = hostWith({ isTrustedRequest: () => false })
     apply(host.ctx)
     const route = host.routes.get(accountCallbackPath)
     assert.ok(route !== undefined)
@@ -194,7 +194,7 @@ void test('a replay the listener cannot accept is reported, not hidden', async (
   const dsh = await dshServer()
   dsh.respondWith(GONE)
   try {
-    const host = hostWith(() => undefined)
+    const host = hostWith({ isTrustedRequest: () => true })
     apply(host.ctx)
     const route = host.routes.get(accountCallbackPath)
     assert.ok(route !== undefined)
@@ -210,5 +210,27 @@ void test('a replay the listener cannot accept is reported, not hidden', async (
     assert.deepEqual(JSON.parse(response.body ?? '{}'), { ok: false, reason: 'not-waiting' })
   } finally {
     dsh.server.close()
+  }
+})
+
+void test('the trusted marker follows the connection source policy', () => {
+  const cases: Array<[Record<string, unknown>, boolean]> = [
+    [{ isTrustedRequest: () => true }, true],
+    [{ isTrustedRequest: () => false }, false],
+    [{ requestRejection: () => undefined }, true],
+    [{ requestRejection: () => FORBIDDEN }, false],
+    [{}, false],
+  ]
+  for (const [connection, trusted] of cases) {
+    const host = hostWith(connection)
+    apply(host.ctx)
+    const route = host.routes.get(trustedPath)
+    assert.ok(route !== undefined)
+    const response = responseCapture()
+    route.handler({ method: 'GET' }, response)
+    assert.deepEqual(
+      JSON.parse(response.body ?? '{}'),
+      trusted ? { trusted: true } : { trusted: false, reason: 'request-rejected:403' },
+    )
   }
 })

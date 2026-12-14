@@ -196,36 +196,42 @@ async function answerAccountCallback(
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
 
-/** The gate dsh's connection service exposes, narrowed out of the untyped registry value. */
-const requestRejectionOf = (
-  connection: unknown,
-): ((request: unknown) => number | undefined) | undefined => {
+/**
+ * What dsh's own API would do with this request: a status code to reject it, or nothing. The
+ * connection service answers the same source fence its `/api` runs — 0.3.0-rc.1 exposes
+ * `isTrustedRequest`, older lines exposed `requestRejection` (a status or nothing). A host with
+ * neither is a reason to deny rather than to widen: the profile this package is installed into is
+ * the one that serves the page.
+ */
+function rejectionFor(ctx: HostContext, request: RouteRequest): number | undefined {
+  const connection = ctx.get('connection')
   if (!isObject(connection)) {
-    return undefined
+    return HTTP_FORBIDDEN
+  }
+  const trusted = connection.isTrustedRequest
+  if (typeof trusted === 'function') {
+    try {
+      return (trusted as (this: unknown, request: unknown) => unknown).call(connection, request) ===
+        true
+        ? undefined
+        : HTTP_FORBIDDEN
+    } catch {
+      return HTTP_FORBIDDEN
+    }
   }
   const gate = connection.requestRejection
   if (typeof gate !== 'function') {
+    return HTTP_FORBIDDEN
+  }
+  const verdict: unknown = (gate as (this: unknown, request: unknown) => unknown).call(
+    connection,
+    request,
+  )
+  if (verdict === undefined) {
     return undefined
   }
-  return (request: unknown): number | undefined => {
-    const verdict: unknown = gate.call(connection, request)
-    if (verdict === undefined) {
-      return undefined
-    }
-    // A gate that answers something other than a status is not a gate that says "allow".
-    return typeof verdict === 'number' ? verdict : HTTP_FORBIDDEN
-  }
-}
-
-/** What dsh's own API would do with this request: a status code to reject it, or nothing. */
-function rejectionFor(ctx: HostContext, request: RouteRequest): number | undefined {
-  const connection = ctx.get('connection')
-  const gate = requestRejectionOf(connection)
-
-  // A host older than that service has no gate to ask. Nothing gets privileged on a guess: the
-  // profile this package is installed into is the one that serves the page, so a missing gate is
-  // a reason to deny rather than to widen.
-  return typeof gate === 'function' ? gate.call(connection, request) : HTTP_FORBIDDEN
+  // A gate that answers something other than a status is not a gate that says "allow".
+  return typeof verdict === 'number' ? verdict : HTTP_FORBIDDEN
 }
 
 export function apply(ctx: HostContext): void {
