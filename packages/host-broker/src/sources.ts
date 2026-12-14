@@ -3675,7 +3675,7 @@ async function buildInto(
       return { failed: [] }
     }
     // Recorded before the build, so the tag moving is what makes this the rollback target.
-    const previous = await recordRollback(ctx)
+    const previous = await recordRollback(ctx, deadline)
     await buildImage(ctx, dir, deadline, logId, target)
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
@@ -3728,14 +3728,19 @@ async function prepareBuildSource(
 }
 
 /** Remember the image the container runs now, before a build retags `:dev`. */
-async function recordRollback(ctx: OpContext): Promise<string> {
+/**
+ * Records what a recreate would restore. Its budgets end with the operation's deadline: a budget of
+ * its own could expire after the deadline and be read as the build's bound expiring, which is a
+ * different answer.
+ */
+async function recordRollback(ctx: OpContext, deadline: number): Promise<string> {
   // RepoDigests lives on the image, not on the container: read the id first, then the image.
   const idText = await docker(
     ctx,
     ['inspect', '--type', 'container', '--format', '{{.Image}}', ctx.container],
     'head',
     // Parsed into the rollback target: a docker warning on stderr must not become part of it.
-    { stdoutOnly: true },
+    { stdoutOnly: true, timeoutMs: remaining(deadline) },
   )
   const id = idText.trim().split('\n')[0] ?? ''
   if (id === '') {
@@ -3747,7 +3752,7 @@ async function recordRollback(ctx: OpContext): Promise<string> {
       ctx,
       ['inspect', '--type', 'image', '--format', '{{json .RepoDigests}}', id],
       'head',
-      { stdoutOnly: true },
+      { stdoutOnly: true, timeoutMs: remaining(deadline) },
     )
     const parsed: unknown = JSON.parse(digestsText.trim().split('\n')[0] ?? '[]')
     // A pulled image is one pull away; a local one only exists as its id.
