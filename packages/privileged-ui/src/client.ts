@@ -67,6 +67,20 @@ globalThis.__ModuleLoader__.load({
     const ACCOUNT_LOGIN_MARK = 'idshAccountLogin'
     const LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+\/?$/iu
     const ACCOUNT_CALLBACK_PATH = '/idsh/account/callback'
+    const PANEL_CLASS = 'idsh-account-login'
+    const PANEL_STYLE_ID = 'idsh-account-login-style'
+    const PANEL_CSS = `
+.${PANEL_CLASS} { display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; margin: 12px 0 0; padding: 0; color: var(--dsw-alias-label-primary, inherit); font: inherit; }
+.${PANEL_CLASS} label { color: var(--dsw-alias-label-secondary, inherit); font-size: 13px; line-height: 18px; }
+.${PANEL_CLASS}-row { display: flex; gap: 8px; align-items: center; }
+.${PANEL_CLASS}-input { flex: 1; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 12px; border: .5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l3, #0000001f)); border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, transparent)); color: inherit; font: inherit; font-size: 14px; line-height: 22px; outline: none; }
+.${PANEL_CLASS}-input:focus-visible { border-color: var(--dsw-alias-state-business-primary, #4176e6); }
+.${PANEL_CLASS}-input::placeholder { color: var(--dsw-alias-label-tertiary, inherit); }
+.${PANEL_CLASS}-submit { flex: none; height: 36px; box-sizing: border-box; padding: 0 16px; border: 0; border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #0f1115)); color: var(--dsw-alias-label-primary-foreground, #fff); font: inherit; font-size: 14px; line-height: 22px; font-weight: 500; cursor: pointer; }
+.${PANEL_CLASS}-submit:disabled { cursor: not-allowed; opacity: .4; }
+@media (hover: hover) { .${PANEL_CLASS}-submit:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, #43454a); } }
+.${PANEL_CLASS}-status { min-height: 18px; color: var(--dsw-alias-label-secondary, inherit); font-size: 12px; line-height: 18px; }
+`
 
     /** Set when this plugin is disposed, and read again before the flag is written. */
     let disposed = false
@@ -236,14 +250,14 @@ globalThis.__ModuleLoader__.load({
     function panelText(): PanelText {
       return (navigator.language || '').toLowerCase().startsWith('zh')
         ? {
-            hint: '登录完成后，浏览器会停在一个打不开的 localhost 页面；把地址栏里的完整地址复制到这里：',
+            hint: '登录完成后，把地址栏里那个打不开的 localhost 地址粘贴到这里：',
             submit: '完成登录',
             submitting: '正在验证…',
             ok: '已登录',
             fail: '验证失败：',
           }
         : {
-            hint: 'After signing in, the browser stops on a localhost page that cannot load. Copy its full address and paste it here:',
+            hint: 'After signing in, paste the failed localhost address from the address bar:',
             submit: 'Complete sign-in',
             submitting: 'Checking…',
             ok: 'Signed in',
@@ -325,32 +339,26 @@ globalThis.__ModuleLoader__.load({
 
     function buildPanel(text: PanelText): HTMLFormElement {
       const form = document.createElement('form')
-      form.style.cssText =
-        'display:flex;flex-direction:column;gap:8px;width:100%;box-sizing:border-box;' +
-        'margin:0;padding:8px 16px 16px;color:inherit;font:inherit'
+      form.className = PANEL_CLASS
       const label = document.createElement('label')
       label.textContent = text.hint
       label.htmlFor = 'idsh-account-callback-url'
       const row = document.createElement('div')
-      row.style.cssText = 'display:flex;gap:8px'
+      row.className = PANEL_CLASS + '-row'
       const input = document.createElement('input')
       input.id = 'idsh-account-callback-url'
+      input.className = PANEL_CLASS + '-input'
       input.type = 'url'
       input.inputMode = 'url'
       input.placeholder = ACCOUNT_CALLBACK_ORIGIN + '/oauth/callback?...'
       input.autocomplete = 'off'
-      input.style.cssText =
-        'flex:1;min-width:0;padding:6px 8px;border:1px solid rgba(128,128,128,.5);' +
-        'border-radius:6px;background:transparent;color:inherit;font:inherit'
       const button = document.createElement('button')
       button.type = 'submit'
+      button.className = PANEL_CLASS + '-submit'
       button.textContent = text.submit
-      button.style.cssText =
-        'flex:none;padding:6px 10px;border:0;border-radius:6px;background:#3b6ef6;' +
-        'color:#fff;font:inherit;cursor:pointer'
       const status = document.createElement('div')
+      status.className = PANEL_CLASS + '-status'
       status.setAttribute('role', 'status')
-      status.style.cssText = 'min-height:1.5em'
       row.append(input, button)
       form.append(label, row, status)
       form.addEventListener('submit', event => {
@@ -364,10 +372,20 @@ globalThis.__ModuleLoader__.load({
       const text = panelText()
       let panel: HTMLFormElement | undefined
       let observer: MutationObserver | undefined
+      const style = document.createElement('style')
+      style.id = PANEL_STYLE_ID
+      style.textContent = PANEL_CSS
+      if (document.getElementById(PANEL_STYLE_ID) === null) {
+        document.head.append(style)
+      }
       const dialogOf = (): HTMLElement | undefined => {
         const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]')
         const dialog = dialogs[dialogs.length - 1]
         return dialog instanceof HTMLElement ? dialog : undefined
+      }
+      const contentOf = (dialog: HTMLElement): HTMLElement => {
+        const first = dialog.firstElementChild
+        return first instanceof HTMLElement && first.tagName !== 'FORM' ? first : dialog
       }
       const stopWatching = (): void => {
         observer?.disconnect()
@@ -396,7 +414,7 @@ globalThis.__ModuleLoader__.load({
           return
         }
         panel = buildPanel(text)
-        dialog.append(panel)
+        contentOf(dialog).append(panel)
       }
       const off = subscribe(scope, 'account-ui/change', update)
       scope.effect(() => () => {
@@ -404,6 +422,7 @@ globalThis.__ModuleLoader__.load({
         stopWatching()
         panel?.remove()
         panel = undefined
+        style.remove()
       })
       update()
     }
