@@ -1786,6 +1786,14 @@ async function updateBroker(
     ctx.stateDir,
     logId === undefined ? 'gcb-update.log' : `build-${logId}.log`,
   )
+  // Validate the destination before the first program. A FIFO at that path would block the first
+  // append inside 'open', and the deployment lock would wait for work that never finishes.
+  const preparedLog = await openAppendLog(logPath)
+  try {
+    await preparedLog.chmod(FILE_MODE)
+  } finally {
+    await preparedLog.close()
+  }
   const checkout = ctx.gcbCheckout
   const composeFiles = ctx.gcbCompose
   const repo = ctx.gcbProbeRepo

@@ -11,6 +11,7 @@ import {
   DEFAULT_TIMEOUT_MS,
   MAX_TIMER_MS,
 } from './constants.ts'
+import { existsSync } from 'node:fs'
 import { callBroker, type BrokerAnswer, type BrokerEndpoint } from './socket.ts'
 import { startDeployJob, type Jobs } from './stream.ts'
 import { isRecord, readField } from './values.ts'
@@ -395,6 +396,12 @@ function endpointOf(config: Config): BrokerEndpoint {
  * a built-in tool or another plugin's.
  */
 /** Start one long operation as a job and return its id. */
+interface DeployJob {
+  readonly id: string
+  /** Whether the broker's state directory is reachable here, so this job can stream its log. */
+  readonly followable: boolean
+}
+
 function enqueueDeploy(
   ctx: HostContext,
   op: DescribedOp,
@@ -403,32 +410,42 @@ function enqueueDeploy(
   call: BrokerCaller,
   endpoint: BrokerEndpoint,
   statePath: string,
-): string {
+): DeployJob {
   const jobs = ctx.get('jobs')
-  // The call id names the log when the broker accepts it; anything else would be refused.
+  // The caller's id names the file when it gave one: that is the only name it can look up
+  // afterwards.
+  const requested = args['log']
   const log =
-    exec.callId !== undefined && /^[\w-]{1,64}$/u.test(exec.callId)
-      ? exec.callId
-      : `build-${String(Date.now())}${String(logSequence++)}`
+    typeof requested === 'string' && /^[\w-]{1,64}$/u.test(requested)
+      ? requested
+      : exec.callId !== undefined && /^[\w-]{1,64}$/u.test(exec.callId)
+        ? exec.callId
+        : `build-${String(Date.now())}${String(logSequence++)}`
   const agentId = readField(exec.agent, 'id')
   const agent = typeof agentId === 'string' ? { id: agentId } : undefined
-  return startDeployJob(jobs, {
-    name: op.name,
-    args: { ...args, log },
-    call,
-    endpoint,
-    statePath,
-    logPath: `${statePath}/build-${log}.log`,
-    ...(agent?.id === undefined ? {} : { owner: agent.id }),
-    ...(exec.callId === undefined
-      ? {}
-      : {
-          toolCall: {
-            callId: exec.callId,
-            rootCallId: exec.rootCallId ?? exec.callId,
-          },
-        }),
-  })
+  // The log is read from the broker's state directory; without the mount every read is empty, and a
+  // job that looks silent for twelve minutes is worse than one that says why.
+  const followable = existsSync(statePath)
+  return {
+    id: startDeployJob(jobs, {
+      name: op.name,
+      args: { ...args, log },
+      call,
+      endpoint,
+      statePath,
+      logPath: `${statePath}/build-${log}.log`,
+      ...(agent?.id === undefined ? {} : { owner: agent.id }),
+      ...(exec.callId === undefined
+        ? {}
+        : {
+            toolCall: {
+              callId: exec.callId,
+              rootCallId: exec.rootCallId ?? exec.callId,
+            },
+          }),
+    }),
+    followable,
+  }
 }
 
 function toolName(op: string): string {
