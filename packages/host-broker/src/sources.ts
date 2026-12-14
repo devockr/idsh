@@ -32,6 +32,8 @@ import path from 'node:path'
 
 import { openAppendLog } from './append-log.ts'
 import {
+  BUILD_CEILING_MS,
+  BUILD_MIN_MS,
   BUILD_TIMEOUT_MS,
   COMPOSE_TIMEOUT_MS,
   DIRECTORY_MODE,
@@ -2713,7 +2715,7 @@ export const OPS: readonly OpDefinition[] = [
     // git resolves refs in a second or two, but a slow origin is a build's problem, not a read's.
     timeoutMs: BUILD_TIMEOUT_MS,
     async run(args, ctx) {
-      rejectUnknown(args, ['pr', 'sha', 'for', 'log', 'target'])
+      rejectUnknown(args, ['pr', 'sha', 'for', 'log', 'target', 'timeoutMs'])
       // The whole request is checked here, not only the part this resolves: an argument the build
       // would refuse must not reach the person as a question they cannot answer usefully.
       optionalLog(args)
@@ -2765,7 +2767,7 @@ export const OPS: readonly OpDefinition[] = [
     confirm: true,
     preview: 'deploy.source',
     serial: true,
-    timeoutMs: BUILD_TIMEOUT_MS,
+    timeoutMs: BUILD_CEILING_MS,
     input: {
       type: 'object',
       properties: {
@@ -2781,6 +2783,11 @@ export const OPS: readonly OpDefinition[] = [
           type: 'string',
           description: 'Log id this build writes as build-<log>.log; the client follows it.',
         },
+        timeoutMs: {
+          type: 'integer',
+          description:
+            'How long the build may take, in milliseconds (60000-3600000); default 1800000. Only this bound stops the build.',
+        },
         target: {
           type: 'string',
           enum: BUILD_TARGETS,
@@ -2791,13 +2798,14 @@ export const OPS: readonly OpDefinition[] = [
       additionalProperties: false,
     },
     async run(args, ctx) {
-      rejectUnknown(args, ['pr', 'sha', 'log', 'target'])
+      rejectUnknown(args, ['pr', 'sha', 'log', 'target', 'timeoutMs'])
       const log = optionalLog(args)
       const target = args['target'] === undefined ? 'dev' : choice(args, 'target', BUILD_TARGETS)
       if (target === 'base' && (args['pr'] !== undefined || args['sha'] !== undefined)) {
         throw new BrokerFault('bad-argument', 'target base builds main; do not pass pr or sha')
       }
-      const deadline = Date.now() + BUILD_TIMEOUT_MS
+      const bound = buildBound(args)
+      const deadline = Date.now() + bound
       // A base build's only inputs are main's root surface; the answer names what was built rather
       // than a source whose files are not in the image.
       const pin = takePin('deploy.build', args)
@@ -2813,7 +2821,11 @@ export const OPS: readonly OpDefinition[] = [
           ? await resolveBuildSource(ctx, args, deadline)
           : { label: 'main', sha: main.sha, mainSha: main.sha })
       const mainSha = source.mainSha
-      const { previous, failed } = await buildInto(ctx, source, deadline, log, target)
+      const { previous, failed } = await buildInto(ctx, source, deadline, log, target).catch(
+        (error: unknown) => {
+          throw boundKill(error, bound)
+        },
+      )
       return target === 'base'
         ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
         : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
@@ -2827,13 +2839,18 @@ export const OPS: readonly OpDefinition[] = [
     confirm: true,
     preview: 'deploy.source',
     serial: true,
-    timeoutMs: BUILD_TIMEOUT_MS,
+    timeoutMs: BUILD_CEILING_MS,
     input: {
       type: 'object',
       properties: {
         log: {
           type: 'string',
           description: 'Log id this build writes as build-<log>.log; the client follows it.',
+        },
+        timeoutMs: {
+          type: 'integer',
+          description:
+            'How long the build may take, in milliseconds (60000-3600000); default 1800000. Only this bound stops the build.',
         },
         sha: {
           type: 'string',
@@ -2844,14 +2861,15 @@ export const OPS: readonly OpDefinition[] = [
       additionalProperties: false,
     },
     async run(args, ctx) {
-      rejectUnknown(args, ['log', 'sha'])
+      rejectUnknown(args, ['log', 'sha', 'timeoutMs'])
       const log = optionalLog(args)
       const pin = args['sha']
       if (pin !== undefined && (typeof pin !== 'string' || !/^[0-9a-f]{40}$/u.test(pin))) {
         throw new BrokerFault('bad-argument', 'sha must be a full 40-character commit sha')
       }
       const checkout = requireCheckout(ctx)
-      const deadline = Date.now() + BUILD_TIMEOUT_MS
+      const bound = buildBound(args)
+      const deadline = Date.now() + bound
       const resolvedPin =
         typeof pin === 'string' ? { kind: 'none' as const } : takePin('deploy.main', args)
       if (resolvedPin.kind === 'expired') {
@@ -2865,7 +2883,11 @@ export const OPS: readonly OpDefinition[] = [
           'main moved since the preview; preview again before building',
         )
       }
-      const { previous, failed } = await buildInto(ctx, source, deadline, log)
+      const { previous, failed } = await buildInto(ctx, source, deadline, log).catch(
+        (error: unknown) => {
+          throw boundKill(error, bound)
+        },
+      )
       const before = await existingContainerId(ctx)
       const expectImage = (await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)) || undefined
       return {
@@ -3815,6 +3837,39 @@ function reapNote(failed: readonly string[]): string {
 }
 
 /** The optional log id a caller picks, so its job can follow exactly this build. */
+/**
+ * The caller's bound for one build, kept inside what the broker will hold open. A cold `:dev` needs
+ * more than the default on slow hardware, and only the caller knows its own box; a bound it names
+ * is what the operation is stopped by, and that stop reads differently from a build that failed.
+ */
+function buildBound(args: Record<string, unknown>): number {
+  const value = args['timeoutMs']
+  if (value === undefined) {
+    return BUILD_TIMEOUT_MS
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new BrokerFault('bad-argument', 'timeoutMs must be an integer number of milliseconds')
+  }
+  if (value < BUILD_MIN_MS || value > BUILD_CEILING_MS) {
+    throw new BrokerFault(
+      'bad-argument',
+      `timeoutMs must be between ${String(BUILD_MIN_MS)} and ${String(BUILD_CEILING_MS)}`,
+    )
+  }
+  return value
+}
+
+/** A build stopped by its own bound, told apart from one that failed on its merits. */
+function boundKill(error: unknown, boundMs: number): unknown {
+  if (error instanceof BrokerFault && error.code === 'timeout') {
+    return new BrokerFault(
+      'timeout',
+      `the build was stopped at its ${String(Math.round(boundMs / 1000))} s bound; raise timeoutMs (max ${String(Math.round(BUILD_CEILING_MS / 1000))} s) for a slower box`,
+    )
+  }
+  return error
+}
+
 function optionalLog(args: Record<string, unknown>): string | undefined {
   const log = args['log']
   if (log === undefined) {

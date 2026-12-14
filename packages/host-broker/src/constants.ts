@@ -97,7 +97,18 @@ export const COMPOSE_TIMEOUT_MS = 15 * 60_000
  * browser libraries alone runs 12-15 minutes on a four-core box, so the operation was killed mid
  * `apt-get install` and the deployment never got as far as a recreate.
  */
+/** The shortest a caller may bound a build to: below this it is not a build, it is a mistake. */
+export const BUILD_MIN_MS = 60_000
+
 export const BUILD_TIMEOUT_MS = 30 * 60_000
+
+/**
+ * The most a caller may hold a build open for, and the broker's own request bound for the deploy
+ * operations: a cold `:dev` on slow hardware needs more than the default, and the caller knows its
+ * own hardware. The request bound has to reach this ceiling, or the per-call argument cannot raise
+ * anything.
+ */
+export const BUILD_CEILING_MS = 60 * 60_000
 
 /** How long a deferred action waits after its answer is written, so the client can read it. */
 export const AFTER_RESPONSE_DELAY_MS = 500

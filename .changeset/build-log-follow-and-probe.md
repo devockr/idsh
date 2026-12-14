@@ -4,22 +4,24 @@
 "@idsh/image": patch
 ---
 
-Say when a build log cannot be followed, and give a cold `:dev` room to build
+Let a build say how long it may take, name its own log, and fail as itself
 
-Two failures met while deploying dsh 0.3.0, both of which read as silence.
+The three things #154 asked for after the silence was fixed.
 
-**The probe fails a healthy container.** dsh answers a `Host` outside `DSH_TRUSTED_HOSTS` with 403;
-the health probe sent no `Host` at all, so it asked as the container's hostname, was refused, and the
-200/401/3xx check marked a working deployment unhealthy. `docker-compose.example.yml` now sends
-`Host: ${DSH_TRUSTED_HOSTS%%,*}`, which is the first trusted host.
+**The bound is the caller's, within a ceiling.** `deploy.build` and `deploy.main` take `timeoutMs`
+(60 s to 60 min, default 30 min), and the operations' own request bound is the ceiling, so a larger
+bound actually reaches the build. A cold `:dev` needs this: with the base stage rebuilt the apt layer
+misses, and `dpkg` unpacking the browser libraries alone runs 12-15 minutes on four cores — the mirror
+answers in seconds, which is what made fifteen minutes look generous.
 
-**A build that cannot be followed reports nothing.** Following needs the broker's state directory
-mounted at `/run/idsh-host-state`; the example carried that mount commented out, so every job ran
-silent for its whole duration. The mount is on now, and when it is missing the tool says so instead
-of returning a job that looks like it is doing nothing.
+**A build stopped by its bound is told apart from one that failed.** It reports
+`the build was stopped at its 1800 s bound; raise timeoutMs (max 3600 s)` instead of a generic
+timeout, because the two want different answers: a bigger bound, or a fix.
 
-**`deploy.build` is no longer bounded at 15 minutes.** Measured on a four-core NAS: with the base
-stage rebuilt, the `:dev` apt layer misses its cache and `dpkg` unpacking the browser libraries runs
-12-15 minutes by itself — the mirror is not the slow part, the operation was killed mid
-`apt-get install`. The bound is 30 minutes now. Making it per-call and reporting a bound-kill
-distinctly from a build failure is the rest of #154.
+**`--log` names the file.** `host-ops` used the tool call's id and threw the caller's away, so the log
+the client asks for was never the log on disk. The caller's id wins now, and the broker still validates
+it.
+
+Together with the earlier commits: the example's probe sends a trusted `Host`, its state mount lets a
+job follow the log, and a missing mount is reported when the job starts rather than twelve minutes
+later.
