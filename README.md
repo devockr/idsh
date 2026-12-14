@@ -44,6 +44,19 @@ Markdown files are the source — there is nothing to keep in sync.
 
 ## Getting started
 
+Before the first `docker compose up` — on either channel — create the host broker's state directory
+as the user who runs the broker:
+
+```sh
+mkdir -p ~/.local/state/idsh-host
+# already root-owned from an earlier rootful 'compose up'?
+sudo chown -R "$(id -u):$(id -g)" ~/.local/state/idsh-host
+```
+
+Compose creates a missing bind source as root, and the broker then cannot write its socket, its audit
+or a build's log there — a deployment that looks healthy until the first operation needs the broker.
+
+
 1. Provide the host uid/gid (export them, or drop them in a `.env`
    in this directory):
 
@@ -64,7 +77,6 @@ Markdown files are the source — there is nothing to keep in sync.
    cp docker-compose.example.yml docker-compose.yml
    pnpm install --frozen-lockfile
    mkdir -p .dsh/git-broker ~/.broker-host/log ~/.broker-host/user.refresh.lock   # socket dir, log and token lock
-   mkdir -p ~/.local/state/idsh-host   # the state a deployment mounts read-only; root would own it otherwise
    # the broker container needs its config and key in ~/.broker-host first:
    #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own

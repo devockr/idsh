@@ -32,7 +32,7 @@ const OP_TIMEOUT_SLACK_MS = 5000
  */
 let logSequence = 0
 
-const FOLLOWS_BUILD_LOG = new Set(['deploy.build', 'deploy.main', 'gcb.authorize'])
+const FOLLOWS_BUILD_LOG = new Set(['deploy.build', 'deploy.main', 'gcb.authorize', 'gcb.update'])
 
 /** The option that approves a destructive operation. */
 const CONFIRM_OPTION = 'Run'

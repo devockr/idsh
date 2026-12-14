@@ -18,6 +18,8 @@ answers in seconds, which is what made fifteen minutes look generous.
 `the build was stopped at its 1800 s bound; raise timeoutMs (max 3600 s)` instead of a generic
 timeout, because the two want different answers: a bigger bound, or a fix.
 
+**`gcb.update` writes one too.** It built images with nowhere to stream to — the answer only carried a tail — so an update was as silent as a build was. It takes `log`, writes `build-<log>.log` and is followed like the rest.
+
 **`--log` names the file.** `host-ops` used the tool call's id and threw the caller's away, so the log
 the client asks for was never the log on disk. The caller's id wins now, and the broker still validates
 it.

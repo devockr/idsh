@@ -1779,7 +1779,13 @@ async function restoreClient(staged: Awaited<ReturnType<typeof stageClient>>): P
 async function updateBroker(
   ctx: OpContext,
   target: 'both' | 'container' | 'host',
+  logId: string | undefined,
 ): Promise<string> {
+  // One file per update: the job that started it follows this one, exactly like a build's.
+  const logPath = path.join(
+    ctx.stateDir,
+    logId === undefined ? 'gcb-update.log' : `build-${logId}.log`,
+  )
   const checkout = ctx.gcbCheckout
   const composeFiles = ctx.gcbCompose
   const repo = ctx.gcbProbeRepo
@@ -2045,6 +2051,7 @@ async function updateBroker(
       docker(ctx, ['build', '--target', 'client', '-t', clientImage, '.'], 'tail', {
         cwd: checkout,
         timeoutMs: BUILD_TIMEOUT_MS,
+        logPath,
       }),
     )
     done.push(`client: ${clientImage}`)
@@ -2062,6 +2069,7 @@ async function updateBroker(
       docker(ctx, ['build', '--target', 'host', '-t', image, '.'], 'tail', {
         cwd: checkout,
         timeoutMs: BUILD_TIMEOUT_MS,
+        logPath,
       }),
     )
     done.push('build: ok')
@@ -2816,12 +2824,22 @@ export const OPS: readonly OpDefinition[] = [
         throw new BrokerFault('unavailable', 'the preview expired; preview again before building')
       }
       const pinned = pin.kind === 'ok' ? pin.source : undefined
+      // Resolving the source runs inside the same bound, so a deadline reached while it runs is the
+      // build's bound expiring, reported like any other: boundKill keeps an unrelated subprocess
+      // timeout as itself.
       const main =
-        target === 'base' ? (pinned ?? (await resolveMainSource(ctx, deadline))) : undefined
+        target === 'base'
+          ? (pinned ??
+            (await resolveMainSource(ctx, deadline).catch((error: unknown) => {
+              throw boundKill(error, bound, deadline)
+            })))
+          : undefined
       const source =
         pinned ??
         (main === undefined
-          ? await resolveBuildSource(ctx, args, deadline)
+          ? await resolveBuildSource(ctx, args, deadline).catch((error: unknown) => {
+              throw boundKill(error, bound, deadline)
+            })
           : { label: 'main', sha: main.sha, mainSha: main.sha })
       const mainSha = source.mainSha
       const { previous, failed } = await buildInto(ctx, source, deadline, log, target).catch(
@@ -2879,7 +2897,11 @@ export const OPS: readonly OpDefinition[] = [
         throw new BrokerFault('unavailable', 'the preview expired; preview again before building')
       }
       const pinned = resolvedPin.kind === 'ok' ? resolvedPin.source : undefined
-      const source = pinned ?? (await resolveMainSource(ctx, deadline))
+      const source =
+        pinned ??
+        (await resolveMainSource(ctx, deadline).catch((error: unknown) => {
+          throw boundKill(error, bound, deadline)
+        }))
       if (typeof pin === 'string' && pin !== source.sha) {
         throw new BrokerFault(
           'unavailable',
@@ -3081,11 +3103,16 @@ export const OPS: readonly OpDefinition[] = [
           description:
             'Which half to update; default both. A half that is not configured is an error when named.',
         },
+        log: {
+          type: 'string',
+          description: 'Log id this update writes as build-<log>.log; the client follows it.',
+        },
       },
       additionalProperties: false,
     },
     run(args, ctx) {
-      rejectUnknown(args, ['target'])
+      rejectUnknown(args, ['target', 'log'])
+      const log = optionalLog(args)
       const target = text(args, 'target', MAX_PATTERN_CHARS) ?? 'both'
       if (target !== 'both' && target !== 'container' && target !== 'host') {
         throw new BrokerFault(
@@ -3093,7 +3120,7 @@ export const OPS: readonly OpDefinition[] = [
           `target must be both, container or host, got ${JSON.stringify(target)}`,
         )
       }
-      return updateBroker(ctx, target)
+      return updateBroker(ctx, target, log)
     },
   },
   {
