@@ -4,7 +4,7 @@ packages:
   - packages/*
   - image
 allowBuilds:
-  unrs-resolver: false
+  simple-git-hooks: false
 minimumReleaseAgeExclude:
   - '@1stg/*'
   - '@deepseek-ai/*'
