@@ -78,9 +78,11 @@ without an SSH tunnel:
    and its buttons.
 4. The panel posts it to the host half, which validates the loopback `/oauth/callback`
    address and replays it into dsh's own web server with that loopback authority in the
-   `Host` header. dsh's account callback listener — a `webserver/request` listener before
-   route admission on 0.3, an exact route on earlier lines — completes the PKCE exchange as
-   if the browser had reached it.
+   `Host` header. If dsh itself serves HTTPS, the replay uses TLS against the same listener
+   and keeps certificate verification on (a `Host` name is the verification name; an IP
+   `Host` verifies the listener address). dsh's account callback listener — a
+   `webserver/request` listener before route admission on 0.3, an exact route on earlier
+   lines — completes the PKCE exchange as if the browser had reached it.
 
 `document.body.dataset.idshAccountLogin` reports `patched:http://localhost:15081` when the
 accessor rewrite is in place, or `SELF-CHECK-FAILED …` when the accessor is missing, is not
