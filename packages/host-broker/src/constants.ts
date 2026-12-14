@@ -110,6 +110,13 @@ export const BUILD_TIMEOUT_MS = 30 * 60_000
  */
 export const BUILD_CEILING_MS = 60 * 60_000
 
+/**
+ * What the operations' request bound adds to the ceiling. A build stopped at its deadline still has to
+ * stop its container and reap images before it can answer; the wrapper's own bound must leave room for
+ * that, or the caller gets a generic timeout instead of the bound-specific report.
+ */
+export const BUILD_MARGIN_MS = 60_000
+
 /** How long a deferred action waits after its answer is written, so the client can read it. */
 export const AFTER_RESPONSE_DELAY_MS = 500
 

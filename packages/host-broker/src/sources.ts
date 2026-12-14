@@ -33,6 +33,7 @@ import path from 'node:path'
 import { openAppendLog } from './append-log.ts'
 import {
   BUILD_CEILING_MS,
+  BUILD_MARGIN_MS,
   BUILD_MIN_MS,
   BUILD_TIMEOUT_MS,
   COMPOSE_TIMEOUT_MS,
@@ -2719,6 +2720,8 @@ export const OPS: readonly OpDefinition[] = [
       // The whole request is checked here, not only the part this resolves: an argument the build
       // would refuse must not reach the person as a question they cannot answer usefully.
       optionalLog(args)
+      // Validated here too: a bound the build would refuse must not reach the person as a question.
+      buildBound(args)
       const deadline = Date.now() + BUILD_TIMEOUT_MS
       // `deploy.main` builds main; a pinned sha is allowed, a PR is not.
       if (args['for'] === 'deploy.main') {
@@ -2767,7 +2770,7 @@ export const OPS: readonly OpDefinition[] = [
     confirm: true,
     preview: 'deploy.source',
     serial: true,
-    timeoutMs: BUILD_CEILING_MS,
+    timeoutMs: BUILD_CEILING_MS + BUILD_MARGIN_MS,
     input: {
       type: 'object',
       properties: {
@@ -2823,7 +2826,7 @@ export const OPS: readonly OpDefinition[] = [
       const mainSha = source.mainSha
       const { previous, failed } = await buildInto(ctx, source, deadline, log, target).catch(
         (error: unknown) => {
-          throw boundKill(error, bound)
+          throw boundKill(error, bound, deadline)
         },
       )
       return target === 'base'
@@ -2839,7 +2842,7 @@ export const OPS: readonly OpDefinition[] = [
     confirm: true,
     preview: 'deploy.source',
     serial: true,
-    timeoutMs: BUILD_CEILING_MS,
+    timeoutMs: BUILD_CEILING_MS + BUILD_MARGIN_MS,
     input: {
       type: 'object',
       properties: {
@@ -2885,7 +2888,7 @@ export const OPS: readonly OpDefinition[] = [
       }
       const { previous, failed } = await buildInto(ctx, source, deadline, log).catch(
         (error: unknown) => {
-          throw boundKill(error, bound)
+          throw boundKill(error, bound, deadline)
         },
       )
       const before = await existingContainerId(ctx)
@@ -3860,8 +3863,10 @@ function buildBound(args: Record<string, unknown>): number {
 }
 
 /** A build stopped by its own bound, told apart from one that failed on its merits. */
-function boundKill(error: unknown, boundMs: number): unknown {
-  if (error instanceof BrokerFault && error.code === 'timeout') {
+function boundKill(error: unknown, boundMs: number, deadline: number): unknown {
+  // A program's own timeout (a docker inspect budget, say) is not this build's bound expiring: only
+  // a timeout that arrives at the deadline the caller set is reported as one.
+  if (error instanceof BrokerFault && error.code === 'timeout' && Date.now() >= deadline) {
     return new BrokerFault(
       'timeout',
       `the build was stopped at its ${String(Math.round(boundMs / 1000))} s bound; raise timeoutMs (max ${String(Math.round(BUILD_CEILING_MS / 1000))} s) for a slower box`,

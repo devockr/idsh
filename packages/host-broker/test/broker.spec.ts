@@ -22,6 +22,7 @@ import {
   capOutput,
   createLineReader,
   BUILD_CEILING_MS,
+  BUILD_MARGIN_MS,
   BUILD_TIMEOUT_MS,
   DEFAULT_PROC_LINES,
   MAX_ERROR_CHARS,
@@ -1368,11 +1369,11 @@ void test('deploy.recreate runs compose in the checkout and is marked confirm', 
     assert.ok(main !== undefined)
     assert.equal(main.confirm, true)
     // The request bound is the ceiling a caller may raise a build to, not the build's default.
-    assert.equal(main.timeoutMs, BUILD_CEILING_MS)
+    assert.equal(main.timeoutMs, BUILD_CEILING_MS + BUILD_MARGIN_MS)
 
     const build = ops.find(op => op.name === 'deploy.build')
     assert.ok(build !== undefined)
-    assert.equal(build.timeoutMs, BUILD_CEILING_MS)
+    assert.equal(build.timeoutMs, BUILD_CEILING_MS + BUILD_MARGIN_MS)
 
     const answer = await connection.request({ op: 'deploy.recreate', args: {} })
     assert.equal(answer.ok, true)

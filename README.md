@@ -64,6 +64,7 @@ Markdown files are the source — there is nothing to keep in sync.
    cp docker-compose.example.yml docker-compose.yml
    pnpm install --frozen-lockfile
    mkdir -p .dsh/git-broker ~/.broker-host/log ~/.broker-host/user.refresh.lock   # socket dir, log and token lock
+   mkdir -p ~/.local/state/idsh-host   # the state a deployment mounts read-only; root would own it otherwise
    # the broker container needs its config and key in ~/.broker-host first:
    #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own

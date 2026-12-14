@@ -13,6 +13,7 @@ export { DEFAULT_PROC_LINES, MAX_PROC_LINES } from './sources.ts'
 /** @internal The tests assert these bounds; stripped from the published types. */
 export {
   BUILD_CEILING_MS,
+  BUILD_MARGIN_MS,
   BUILD_TIMEOUT_MS,
   MAX_ERROR_CHARS,
   MAX_PATTERN_CHARS,
