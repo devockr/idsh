@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { accessSync, constants } from 'node:fs'
 
 /**
  * The agent-facing half: it asks the broker for its operation table at load time and registers one
@@ -403,6 +403,16 @@ interface DeployJob {
   readonly followable: boolean
 }
 
+/** Readable and searchable: an existing directory the process cannot open reads as empty, not error. */
+function canRead(directory: string): boolean {
+  try {
+    accessSync(directory, constants.R_OK | constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 function enqueueDeploy(
   ctx: HostContext,
   op: DescribedOp,
@@ -425,8 +435,10 @@ function enqueueDeploy(
   const agentId = readField(exec.agent, 'id')
   const agent = typeof agentId === 'string' ? { id: agentId } : undefined
   // The log is read from the broker's state directory; without the mount every read is empty, and a
-  // job that looks silent for twelve minutes is worse than one that says why.
-  const followable = existsSync(statePath)
+  // job that looks silent for twelve minutes is worse than one that says why. Readable *and*
+  // searchable, because a directory that exists with the wrong owner reads as nothing, not as an
+  // error — the case where Compose created it as root and the mount looks present.
+  const followable = canRead(statePath)
   return {
     id: startDeployJob(jobs, {
       name: op.name,
