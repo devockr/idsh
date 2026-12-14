@@ -5418,6 +5418,13 @@ esac
     })
     assert.equal(mixed.ok, false)
     assert.match(mixed.error?.message ?? '', /give pr to deploy\.build instead/u)
+    // A bound the build would refuse is refused at the preview, before anyone confirms it.
+    const bound = await connection.request({
+      op: 'deploy.source',
+      args: { for: 'deploy.main', timeoutMs: 0 },
+    })
+    assert.equal(bound.ok, false)
+    assert.match(bound.error?.message ?? '', /timeoutMs must be between/u)
     // The whole request is checked, not only the part the preview uses: a `log` the build would
     // refuse must not reach the person as a question.
     const badLog = await connection.request({

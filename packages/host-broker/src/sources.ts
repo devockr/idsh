@@ -2726,6 +2726,11 @@ export const OPS: readonly OpDefinition[] = [
           enum: BUILD_TARGETS,
           description: 'The build target the preview is for.',
         },
+        timeoutMs: {
+          type: 'integer',
+          description:
+            'Checked like the target and the log, so a bound the build would refuse is seen before the confirmation.',
+        },
       },
       additionalProperties: false,
     },
