@@ -105,7 +105,7 @@ services:
         - |-
           host="$${DSH_BIND_HOST:-$$(node -p "require('os').hostname()")}"
           case "$$host" in *:*) host="[$$host]" ;; esac
-          code="$$(curl -sS --noproxy "*" -H "Host: $${DSH_TRUSTED_HOSTS%%,*}" -o /dev/null -w '%{http_code}' "http://$$host:3080/")" || exit 1
+          code="$$(curl -sS --noproxy "*" -H "Host: $${DSH_TRUSTED_HOSTS%% *}" -o /dev/null -w '%{http_code}' "http://$$host:3080/")" || exit 1
           case "$$code" in 200|401|3??) exit 0 ;; *) exit 1 ;; esac
       interval: 10s
       timeout: 5s
@@ -131,7 +131,7 @@ services:
       # - ${HOME}/.local/state/idsh-host:/run/idsh-host:ro
       # The broker's state directory, so a deploy job can follow the build log its operation writes
       # (host-ops looks for it at /run/idsh-host-state). Same host path as the socket's parent.
-      - ${HOME}/.dsh-host:/run/idsh-host-state:ro
+      - ${HOME}/.local/state/idsh-host:/run/idsh-host-state:ro
 
 networks:
   default:
