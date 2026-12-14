@@ -60,8 +60,33 @@ globalThis.__ModuleLoader__.load({
 
     const MARK = 'idshPrivileged'
 
+    // dsh's sign-in accepts only an http loopback callback with an explicit port; a reverse-proxied
+    // page cannot offer its own origin, so the wrapper names one the Platform accepts and carries the
+    // address the browser ends on back by hand.
+    const ACCOUNT_CALLBACK_ORIGIN = 'http://localhost:15081'
+    const ACCOUNT_LOGIN_MARK = 'idshAccountLogin'
+    const LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+\/?$/iu
+    const ACCOUNT_CALLBACK_PATH = '/idsh/account/callback'
+    const PANEL_CLASS = 'idsh-account-login'
+    const PANEL_STYLE_ID = 'idsh-account-login-style'
+    const PANEL_CSS = `
+.${PANEL_CLASS} { display: flex; flex-direction: column; gap: 8px; margin: 12px 24px 0; font-size: 14px; line-height: 22px; }
+.${PANEL_CLASS}-row { display: flex; gap: 8px; }
+.${PANEL_CLASS} input { flex: 1; min-width: 0; box-sizing: border-box; height: 36px; padding: 0 12px; border: .5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l3, #0000001f)); border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-bg-layer-3, transparent); color: inherit; font: inherit; }
+.${PANEL_CLASS} button { box-sizing: border-box; height: 36px; min-width: 72px; padding: 0 16px; border: 0; border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-button-primary-fill, #0f1115); color: var(--dsw-alias-label-primary-foreground, #fff); font: inherit; font-weight: 500; cursor: pointer; }
+`
+
     /** Set when this plugin is disposed, and read again before the flag is written. */
     let disposed = false
+
+    // A sign-in attempt this tab started or joined; the host attempt is shared, so another client's
+    // waiting attempt must not put the paste panel on a page that has no dialog open.
+    let ownAttemptId: string | undefined
+    /**
+     * Tells the paste panel that an attempt id just arrived; joining a waiting attempt emits no
+     * event.
+     */
+    let refreshAccountPanel: (() => void) | undefined
 
     // A one-glance marker and a console line: the image's build-time patch fails the
     // build when dsh moves, and a runtime patch has to fail just as loudly instead of
@@ -71,6 +96,13 @@ globalThis.__ModuleLoader__.load({
         document.body.dataset[MARK] = state
       } catch {}
       console.log('[privileged-ui] ' + state)
+    }
+
+    function markAccountLogin(state: string): void {
+      try {
+        document.body.dataset[ACCOUNT_LOGIN_MARK] = state
+      } catch {}
+      console.log('[privileged-ui] account login: ' + state)
     }
 
     exports.name = '@idsh/privileged-ui'
@@ -115,7 +147,288 @@ globalThis.__ModuleLoader__.load({
           return
         }
         grant(ctx)
+        installAccountLogin(ctx)
       })
+    }
+
+    /** Read one service off a scope without naming a type this bundle does not import. */
+    function serviceOf(host: unknown, name: string): unknown {
+      const get = isObject(host) ? host.get : undefined
+      return typeof get === 'function'
+        ? (get as (this: unknown, service: string) => unknown).call(host, name)
+        : undefined
+    }
+
+    /**
+     * Make the built-in sign-in usable from a reverse-proxied page. dsh's flow only accepts a
+     * loopback callback origin, so the page origin is rewritten to one; the browser cannot reach
+     * that loopback listener, so the address it ends on is pasted back into a panel and replayed
+     * through the host half.
+     */
+    function installAccountLogin(ctx: PluginContext): void {
+      // A page dsh already serves on a loopback http origin needs no wrapper: its own origin is the
+      // callback the Platform accepts, and the browser can reach it.
+      if (LOOPBACK_ORIGIN.test(location.origin)) {
+        return
+      }
+      ctx.inject(['remote.account'], scope => {
+        const account = serviceOf(scope, 'remote.account')
+        if (!isObject(account)) {
+          markAccountLogin('SELF-CHECK-FAILED remote.account is ' + typeof account)
+          return
+        }
+        const descriptor = Object.getOwnPropertyDescriptor(account, 'startSignIn')
+        if (
+          descriptor === null ||
+          descriptor === undefined ||
+          typeof descriptor.get !== 'function'
+        ) {
+          markAccountLogin('SELF-CHECK-FAILED startSignIn has no accessor')
+          return
+        }
+        const getter = descriptor.get
+        try {
+          Object.defineProperty(account, 'startSignIn', {
+            configurable: true,
+            enumerable: true,
+            get(this: unknown): unknown {
+              const original = getter.call(this) as (...args: unknown[]) => unknown
+              return (client: unknown, callbackOrigin: unknown, loginSource: unknown): unknown => {
+                const origin =
+                  typeof callbackOrigin === 'string' && !LOOPBACK_ORIGIN.test(callbackOrigin)
+                    ? ACCOUNT_CALLBACK_ORIGIN
+                    : callbackOrigin
+                const remember = (value: unknown): unknown => {
+                  if (isObject(value) && value.ok === true && isObject(value.value)) {
+                    const attempt = value.value.attempt
+                    if (isObject(attempt) && typeof attempt.id === 'string') {
+                      ownAttemptId = attempt.id
+                      refreshAccountPanel?.()
+                    }
+                  }
+                  return value
+                }
+                const outcome = original(client, origin, loginSource)
+                return isObject(outcome) && typeof outcome.then === 'function'
+                  ? (outcome as unknown as Promise<unknown>).then(remember)
+                  : remember(outcome)
+              }
+            },
+          })
+        } catch (error) {
+          markAccountLogin(
+            'SELF-CHECK-FAILED not writable: ' +
+              (error instanceof Error ? error.message : String(error)),
+          )
+          return
+        }
+        markAccountLogin('patched:' + ACCOUNT_CALLBACK_ORIGIN)
+        scope.effect(() => () => {
+          try {
+            Object.defineProperty(account, 'startSignIn', descriptor)
+          } catch {}
+        })
+      })
+      ctx.inject(['accountUi'], scope => {
+        const accountUi = serviceOf(scope, 'accountUi')
+        if (!isObject(accountUi)) {
+          markAccountLogin('SELF-CHECK-FAILED accountUi is ' + typeof accountUi)
+          return
+        }
+        installAccountPanel(scope, accountUi)
+      })
+    }
+
+    interface PanelText {
+      hint: string
+      submit: string
+      submitting: string
+      ok: string
+      fail: string
+    }
+
+    function panelText(): PanelText {
+      return (navigator.language || '').toLowerCase().startsWith('zh')
+        ? {
+            hint: '登录完成后，把地址栏里那个打不开的 localhost 地址粘贴到这里：',
+            submit: '完成登录',
+            submitting: '正在验证…',
+            ok: '已登录',
+            fail: '验证失败：',
+          }
+        : {
+            hint: 'After signing in, paste the failed localhost address from the address bar:',
+            submit: 'Complete sign-in',
+            submitting: 'Checking…',
+            ok: 'Signed in',
+            fail: 'Failed: ',
+          }
+    }
+
+    function subscribe(
+      host: unknown,
+      event: string,
+      listener: () => void,
+    ): (() => void) | undefined {
+      const on = isObject(host) ? host.on : undefined
+      if (typeof on !== 'function') {
+        return undefined
+      }
+      const off: unknown = (
+        on as (this: unknown, event: string, listener: () => void) => unknown
+      ).call(host, event, listener)
+      return typeof off === 'function'
+        ? () => {
+            ;(off as () => void).call(host)
+          }
+        : undefined
+    }
+
+    function isWaiting(accountUi: Record<string, unknown>): boolean {
+      const getSnapshot = accountUi.getSnapshot
+      if (typeof getSnapshot !== 'function' || ownAttemptId === undefined) {
+        return false
+      }
+      try {
+        const snapshot = (getSnapshot as () => unknown).call(accountUi)
+        if (!isObject(snapshot)) {
+          return false
+        }
+        const view = snapshot.view
+        const attempt = isObject(view) ? view.attempt : undefined
+        return (
+          isObject(attempt) && attempt.id === ownAttemptId && attempt.phase === 'waiting-browser'
+        )
+      } catch {
+        return false
+      }
+    }
+
+    async function submitPanel(
+      input: HTMLInputElement,
+      button: HTMLButtonElement,
+      status: HTMLElement,
+      text: PanelText,
+    ): Promise<void> {
+      const value = input.value.trim()
+      if (value === '') {
+        return
+      }
+      const say = (message: string): void => {
+        status.hidden = false
+        status.textContent = message
+      }
+      button.disabled = true
+      say(text.submitting)
+      try {
+        const response = await fetch(ACCOUNT_CALLBACK_PATH, {
+          method: 'POST',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: JSON.stringify({ url: value }),
+        })
+        const body = (await response.json().catch(() => ({}))) as { ok?: unknown; reason?: unknown }
+        if (body.ok === true) {
+          say(text.ok)
+          input.value = ''
+        } else {
+          say(text.fail + (typeof body.reason === 'string' ? body.reason : String(response.status)))
+        }
+      } catch (error) {
+        say(text.fail + (error instanceof Error ? error.message : String(error)))
+      } finally {
+        button.disabled = false
+      }
+    }
+
+    function buildPanel(text: PanelText): HTMLFormElement {
+      const form = document.createElement('form')
+      form.className = PANEL_CLASS
+      const label = document.createElement('label')
+      label.textContent = text.hint
+      label.htmlFor = 'idsh-account-callback-url'
+      const row = document.createElement('div')
+      row.className = PANEL_CLASS + '-row'
+      const input = document.createElement('input')
+      input.id = 'idsh-account-callback-url'
+      input.type = 'url'
+      input.inputMode = 'url'
+      input.placeholder = ACCOUNT_CALLBACK_ORIGIN + '/oauth/callback?...'
+      input.autocomplete = 'off'
+      const button = document.createElement('button')
+      button.type = 'submit'
+      button.textContent = text.submit
+      const status = document.createElement('div')
+      status.hidden = true
+      status.setAttribute('role', 'status')
+      row.append(input, button)
+      form.append(label, row, status)
+      form.addEventListener('submit', event => {
+        event.preventDefault()
+        void submitPanel(input, button, status, text)
+      })
+      return form
+    }
+
+    function installAccountPanel(scope: PluginContext, accountUi: Record<string, unknown>): void {
+      const text = panelText()
+      let panel: HTMLFormElement | undefined
+      let observer: MutationObserver | undefined
+      const style = document.createElement('style')
+      style.id = PANEL_STYLE_ID
+      style.textContent = PANEL_CSS
+      if (document.getElementById(PANEL_STYLE_ID) === null) {
+        document.head.append(style)
+      }
+      const dialogOf = (): HTMLElement | undefined => {
+        const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]')
+        const dialog = dialogs[dialogs.length - 1]
+        return dialog instanceof HTMLElement ? dialog : undefined
+      }
+      const contentOf = (dialog: HTMLElement): HTMLElement => {
+        const first = dialog.firstElementChild
+        return first instanceof HTMLElement && first.tagName !== 'FORM' ? first : dialog
+      }
+      const stopWatching = (): void => {
+        observer?.disconnect()
+        observer = undefined
+      }
+      const update = (): void => {
+        if (!isWaiting(accountUi)) {
+          stopWatching()
+          panel?.remove()
+          panel = undefined
+          return
+        }
+        // The dialog is rendered by the account plugin; the panel lives inside it so the modal's
+        // focus scope can reach the field. Watch for the dialog, and for it re-rendering over the
+        // panel while the attempt is still waiting.
+        if (observer === undefined) {
+          observer = new MutationObserver(update)
+          observer.observe(document.body, { childList: true, subtree: true })
+        }
+        if (panel?.isConnected === true) {
+          return
+        }
+        const dialog = dialogOf()
+        if (dialog === undefined) {
+          return
+        }
+        panel ??= buildPanel(text)
+        contentOf(dialog).append(panel)
+      }
+      refreshAccountPanel = update
+      const off = subscribe(scope, 'account-ui/change', update)
+      scope.effect(() => () => {
+        off?.()
+        stopWatching()
+        panel?.remove()
+        panel = undefined
+        style.remove()
+        if (refreshAccountPanel === update) {
+          refreshAccountPanel = undefined
+        }
+      })
+      update()
     }
 
     /**
