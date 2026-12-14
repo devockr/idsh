@@ -88,6 +88,11 @@ globalThis.__ModuleLoader__.load({
     // A sign-in attempt this browser started; the host attempt is shared, so another client's
     // waiting attempt must not put the paste panel on a page that has no dialog open.
     let ownAttemptId: string | undefined
+    /**
+     * Tells the paste panel that an attempt id just arrived; joining a waiting attempt emits no
+     * event.
+     */
+    let refreshAccountPanel: (() => void) | undefined
 
     // A one-glance marker and a console line: the image's build-time patch fails the
     // build when dsh moves, and a runtime patch has to fail just as loudly instead of
@@ -204,6 +209,7 @@ globalThis.__ModuleLoader__.load({
                     const attempt = value.value.attempt
                     if (isObject(attempt) && typeof attempt.id === 'string') {
                       ownAttemptId = attempt.id
+                      refreshAccountPanel?.()
                     }
                   }
                   return value
@@ -416,6 +422,7 @@ globalThis.__ModuleLoader__.load({
         panel = buildPanel(text)
         contentOf(dialog).append(panel)
       }
+      refreshAccountPanel = update
       const off = subscribe(scope, 'account-ui/change', update)
       scope.effect(() => () => {
         off?.()
@@ -423,6 +430,9 @@ globalThis.__ModuleLoader__.load({
         panel?.remove()
         panel = undefined
         style.remove()
+        if (refreshAccountPanel === update) {
+          refreshAccountPanel = undefined
+        }
       })
       update()
     }
