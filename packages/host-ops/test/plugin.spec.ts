@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -742,23 +742,19 @@ void test('apply carries the configured state path into the job', async () => {
     assert.ok(source !== undefined)
     // The configured directory is where the baseline came from: its history is not replayed.
     assert.equal(source.read(0).text, '')
-    // An unreadable directory is not a followed log: say so when the job starts, rather than leaving
-    // the caller to watch a job that reports nothing.
-    // Root ignores the mode bits, so the 000 case only means something for an unprivileged process.
-    if (process.getuid?.() !== 0) {
-      await chmod(host, 0o000)
-      const ownerOnly = 0o700
-      try {
-        const unreadable = await built.tools[0].execute(
-          {},
-          { signal: new AbortController().signal },
-        )
-        assert.ok(typeof unreadable === 'object' && unreadable !== null && 'text' in unreadable)
-        assert.match(String(unreadable.text), /state directory is not mounted/u)
-      } finally {
-        await chmod(host, ownerOnly)
-      }
-    }
+    // A path that is not a searchable directory — a plain file, which no user may search, root included
+    // — is not a followed log: say so when the job starts, rather than leaving the caller to watch a
+    // job that reports nothing.
+    const notADirectory = path.join(host, 'not-a-directory')
+    await writeFile(notADirectory, '')
+    const second = context()
+    const secondCtx = withJobs(second.ctx, {
+      start: () => 'deploy-2',
+    })
+    await apply(secondCtx, { socketPath: broker.socketPath, statePath: notADirectory })
+    const unreadable = await second.tools[0].execute({}, { signal: new AbortController().signal })
+    assert.ok(typeof unreadable === 'object' && unreadable !== null && 'text' in unreadable)
+    assert.match(String(unreadable.text), /state directory is not mounted/u)
   } finally {
     await broker.close()
     await rm(host, { recursive: true, force: true })
