@@ -64,13 +64,12 @@ const namedIn = (source: string): string[] => {
 const entries = await fs.readdir(path.join(repo, '.changeset'))
 const files = entries.filter(file => file.endsWith('.md') && file !== 'README.md')
 
-const changesets: Array<{ file: string; names: string[] }> = []
-for (const file of files) {
-  changesets.push({
+const changesets = await Promise.all(
+  files.map(async file => ({
     file,
     names: namedIn(await fs.readFile(path.join(repo, '.changeset', file), 'utf8')),
-  })
-}
+  })),
+)
 
 /** The changesets that change a package the image bakes, whichever ones bump the image. */
 const changes = changesets.filter(entry => entry.names.some(name => baked.has(name)))

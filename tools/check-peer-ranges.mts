@@ -38,10 +38,15 @@ const pinned =
 const packages = ['mobile', 'privileged-ui', 'remote-access', 'host-ops']
 let checked = 0
 
-for (const directory of packages) {
-  const manifest = JSON.parse(
-    await fs.readFile(path.join(repo, 'packages', directory, 'package.json'), 'utf8'),
-  ) as { name?: string; peerDependencies?: Record<string, string> }
+const manifests = await Promise.all(
+  packages.map(async directory => ({
+    directory,
+    manifest: JSON.parse(
+      await fs.readFile(path.join(repo, 'packages', directory, 'package.json'), 'utf8'),
+    ) as { name?: string; peerDependencies?: Record<string, string> },
+  })),
+)
+for (const { directory, manifest } of manifests) {
   for (const [peer, range] of Object.entries(manifest.peerDependencies ?? {})) {
     if (!peer.startsWith('@deepseek-ai/dsh-')) {
       continue

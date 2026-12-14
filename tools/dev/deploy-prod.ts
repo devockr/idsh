@@ -20,8 +20,8 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 const repo = fileURLToPath(new URL('../../', import.meta.url))
-const args = process.argv.slice(2)
-for (const arg of args) {
+const cliArgs = process.argv.slice(2)
+for (const arg of cliArgs) {
   if (!['--dry', '--no-pull'].includes(arg)) {
     console.error(
       `deploy:prod: unknown option ${arg}` +
@@ -32,8 +32,8 @@ for (const arg of args) {
     process.exit(2)
   }
 }
-const dry = args.includes('--dry')
-const noPull = args.includes('--no-pull')
+const dry = cliArgs.includes('--dry')
+const noPull = cliArgs.includes('--no-pull')
 
 const die = (message: string): never => {
   console.error(`deploy:prod: ${message}`)
@@ -96,6 +96,7 @@ const resolveDocker = async (): Promise<string> => {
   ].filter((candidate): candidate is string => typeof candidate === 'string')
   for (const candidate of candidates) {
     try {
+      // oxlint-disable-next-line no-await-in-loop -- candidates are probed in PATH order; the first working one wins
       await run(candidate, ['version'])
       return candidate
     } catch {
@@ -104,6 +105,7 @@ const resolveDocker = async (): Promise<string> => {
   }
   for (const candidate of candidates) {
     try {
+      // oxlint-disable-next-line no-await-in-loop -- candidates are probed in PATH order; the first working one wins
       await fs.access(candidate, fs.constants.X_OK)
       return candidate
     } catch {
@@ -143,12 +145,20 @@ if (
   files.push('docker-compose.broker.yml')
 }
 files.push('docker-compose.prod.yml')
-for (const file of files) {
-  try {
-    await fs.access(path.join(repo, file))
-  } catch {
-    die(`${file} is missing next to tools/`)
-  }
+const missing = (
+  await Promise.all(
+    files.map(async file => {
+      try {
+        await fs.access(path.join(repo, file))
+        return undefined
+      } catch {
+        return file
+      }
+    }),
+  )
+).find(file => file !== undefined)
+if (missing !== undefined) {
+  die(`${missing} is missing next to tools/`)
 }
 const hasBroker = files.includes('docker-compose.broker.yml')
 
@@ -287,6 +297,7 @@ const waitForHealthy = async (): Promise<string> => {
   for (;;) {
     // Ask compose for the container it created: a name guessed here would be nobody's container.
     // `-a`: a container that failed to boot still exists, and its state is the diagnosis.
+    // oxlint-disable-next-line no-await-in-loop -- polls the container compose just created
     const id = await compose(['ps', '-a', '-q', 'dsh'])
       .then(output => (output.trim().split(/\r?\n/u)[0] ?? '').trim())
       .catch(() => '')
@@ -295,6 +306,7 @@ const waitForHealthy = async (): Promise<string> => {
       seen = 'no container'
     } else {
       try {
+        // oxlint-disable-next-line no-await-in-loop -- inspects the container's current state
         seen = (await docker(['inspect', id, '--format', stateFormat])).trim()
       } catch (error) {
         seen = `inspect failed: ${stderrOf(error)}`
@@ -315,17 +327,23 @@ const waitForHealthy = async (): Promise<string> => {
           ' — the previous container may be gone; fix the cause and re-run',
       )
     }
+    // oxlint-disable-next-line no-await-in-loop -- waits before the next readiness poll
     await new Promise(resolve => setTimeout(resolve, POLL_MS))
   }
 }
 const containerId = await waitForHealthy()
 
 // 4) Say what is running, from the container that just proved itself.
-for (const line of ['dsh', 'gcb'] as const) {
-  try {
-    const answer = await docker(['exec', containerId, line, '--version'], env)
-    console.log(`deploy:prod: dsh: ${line} ${answer.trim()}`)
-  } catch (error) {
-    console.log(`deploy:prod: warning — could not read ${line} — ${stderrOf(error)}`)
-  }
+const readings = await Promise.all(
+  (['dsh', 'gcb'] as const).map(async line => {
+    try {
+      const answer = await docker(['exec', containerId, line, '--version'], env)
+      return `deploy:prod: dsh: ${line} ${answer.trim()}`
+    } catch (error) {
+      return `deploy:prod: warning — could not read ${line} — ${stderrOf(error)}`
+    }
+  }),
+)
+for (const reading of readings) {
+  console.log(reading)
 }

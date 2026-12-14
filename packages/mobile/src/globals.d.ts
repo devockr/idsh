@@ -1,3 +1,4 @@
+/* oxlint-disable import/no-unassigned-import -- side-effect imports add the dsh client module augmentations */
 /// <reference types="typed-query-selector" />
 // The two globals a client bundle is written against, taken from dsh's own published declarations
 // rather than restated here: a change to either then shows up as a build failure instead of drifting
@@ -16,6 +17,7 @@ declare global {
   }
   // The same object, declared as a global binding so a bundle written against `globalThis`
   // type-checks too — in a browser the two are the same thing.
+  // oxlint-disable-next-line no-underscore-dangle -- dsh's global module loader name
   var __ModuleLoader__: {
     load(module: ClientBundleRegistration): void
   }

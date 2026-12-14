@@ -1,7 +1,9 @@
 import { lazy, Suspense, useMemo } from 'react'
 import { BrowserRouter as Router, Route, Routes, useParams } from 'react-router-dom'
 
+// oxlint-disable-next-line import/no-unassigned-import -- CSS is imported for its side effect
 import './global.css'
+// oxlint-disable-next-line import/no-unassigned-import -- CSS is imported for its side effect
 import 'github-markdown-css'
 
 /**
@@ -61,32 +63,36 @@ const Roadmap = () => {
 
 /* oxlint-enable react/static-components */
 
+const roadmap = <Roadmap />
+const changelog = <Changelog />
+const readme = <Readme />
+
 export const App = () => (
   <Router>
     <Routes>
       <Route
         path="/ROADMAP.md"
-        element={<Roadmap />}
+        element={roadmap}
       />
       <Route
         path="/CHANGELOG.md"
-        element={<Changelog />}
+        element={changelog}
       />
       <Route
         path="/:name/CHANGELOG.md"
-        element={<Changelog />}
+        element={changelog}
       />
       <Route
         path="/packages/:name/CHANGELOG.md"
-        element={<Changelog />}
+        element={changelog}
       />
       <Route
         path="/packages/:name"
-        element={<Readme />}
+        element={readme}
       />
       <Route
         path="/"
-        element={<Readme />}
+        element={readme}
       />
     </Routes>
   </Router>

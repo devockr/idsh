@@ -163,12 +163,8 @@ async function main(): Promise<void> {
 
   handlers.shutdown = () => {
     void broker.close().then(
-      () => {
-        process.exitCode = 0
-      },
-      () => {
-        process.exitCode = 1
-      },
+      () => (process.exitCode = 0),
+      () => (process.exitCode = 1),
     )
   }
 
