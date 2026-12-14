@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+
 /**
  * The agent-facing half: it asks the broker for its operation table at load time and registers one
  * dsh tool per operation, so the model sees the broker's own names and schemas.
@@ -514,8 +516,16 @@ function toolFor(
       const supportsLog = isRecord(properties) && typeof properties['log'] === 'object'
       if (supportsLog && FOLLOWS_BUILD_LOG.has(op.name)) {
         const id = enqueueDeploy(ctx, op, input, exec, call, endpointForCall, statePath)
+        // Following the build needs the broker's state directory mounted here. Without it the job
+        // starts and finishes silently, which reads exactly like a build that did nothing: say so
+        // instead of letting the caller discover it twelve minutes later.
+        const followable = existsSync(statePath)
         return {
-          text: `started ${id}: ${op.name} runs in the background; follow it with job_output`,
+          text:
+            `started ${id}: ${op.name} runs in the background; follow it with job_output` +
+            (followable
+              ? ''
+              : ` (the broker's state directory is not mounted at ${statePath}, so this job cannot stream the build log; mount it as docker-compose.example.yml does)`),
           truncated: false,
         }
       }

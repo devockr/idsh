@@ -91,8 +91,13 @@ export const SEND_TIMEOUT_MS = 5000
 /** A compose that never returns must not hold the deployment lock forever. */
 export const COMPOSE_TIMEOUT_MS = 15 * 60_000
 
-/** A build may take minutes; the per-program default is ten seconds. */
-export const BUILD_TIMEOUT_MS = 15 * 60_000
+/**
+ * A build may take minutes; the per-program default is ten seconds. Fifteen was measured too tight
+ * for a cold `:dev`: when the base stage is rebuilt the apt layer misses, and `dpkg` unpacking the
+ * browser libraries alone runs 12-15 minutes on a four-core box, so the operation was killed mid
+ * `apt-get install` and the deployment never got as far as a recreate.
+ */
+export const BUILD_TIMEOUT_MS = 30 * 60_000
 
 /** How long a deferred action waits after its answer is written, so the client can read it. */
 export const AFTER_RESPONSE_DELAY_MS = 500
