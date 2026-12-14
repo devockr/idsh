@@ -138,7 +138,6 @@ function replayCallback(request: RouteRequest, callback: URL): Promise<number> {
   // Replay over the transport the listener speaks: HTTPS requires TLS, and the certificate is
   // still verified — against the host name the incoming request named, not the bind address.
   const encrypted = socket?.encrypted === true
-  const servername = encrypted ? serverNameOf(request.headers) : undefined
   const transport = encrypted ? httpsRequest : httpRequest
   return new Promise<number>((resolve, reject) => {
     const upstream = transport(
@@ -149,7 +148,10 @@ function replayCallback(request: RouteRequest, callback: URL): Promise<number> {
         path: `${callback.pathname}${callback.search}`,
         headers: { host: callback.host },
         timeout: CALLBACK_TIMEOUT_MS,
-        ...(servername === undefined ? {} : { servername }),
+        // An IP Host has no TLS name: the empty string stops Node from taking the verification
+        // name from the replay's Host header (the loopback callback), leaving the bind address as
+        // the name the certificate is checked against.
+        ...(encrypted ? { servername: serverNameOf(request.headers) ?? '' } : {}),
       },
       response => {
         const status = response.statusCode ?? 0

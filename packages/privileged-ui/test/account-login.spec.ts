@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import type { AddressInfo } from 'node:net'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
+import { getCACertificates, setDefaultCACertificates } from 'node:tls'
 
 import { accountCallbackPath, apply, trustedPath } from '../src/index.ts'
 
@@ -104,14 +107,23 @@ async function dshServer(): Promise<DshServer> {
   }
 }
 
-function requestWith(server: Server, payload: string, method = 'POST'): unknown {
+function requestWith(
+  server: { address(): AddressInfo | string | null },
+  payload: string,
+  method = 'POST',
+  options: { encrypted?: boolean; host?: string } = {},
+): unknown {
   const address = server.address()
   assert.ok(address !== null && typeof address === 'object')
   const readable = Readable.from([Buffer.from(payload)])
   return Object.assign(readable, {
-    socket: { localAddress: address.address, localPort: address.port },
+    socket: {
+      localAddress: address.address,
+      localPort: address.port,
+      ...(options.encrypted === true ? { encrypted: true } : {}),
+    },
     method,
-    headers: { host: 'nas.example', 'content-type': 'application/json' },
+    headers: { host: options.host ?? 'nas.example', 'content-type': 'application/json' },
   })
 }
 
@@ -232,5 +244,77 @@ void test('the trusted marker follows the connection source policy', () => {
       JSON.parse(response.body ?? '{}'),
       trusted ? { trusted: true } : { trusted: false, reason: 'request-rejected:403' },
     )
+  }
+})
+
+// A test certificate whose only name is IP:127.0.0.1 (plus dsh.example so a named-SNI case can
+// complete); it exists to prove which name Node verifies against, not to look like a real one.
+const TLS_CERT = `-----BEGIN CERTIFICATE-----
+MIIBmzCCAUGgAwIBAgIUUUn0WSOHbmjGthjyqOHTsB41s6gwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJMTI3LjAuMC4xMB4XDTI2MTIxNDE1NDY0N1oXDTM2MTIxMTE1
+NDY0N1owFDESMBAGA1UEAwwJMTI3LjAuMC4xMFkwEwYHKoZIzj0CAQYIKoZIzj0D
+AQcDQgAExDMeRYnhrhqS7JP7QjnVdxm+XDjbt3Ud6YGFIpN6drclhtR3vj8qVpCa
+0cWKYwdiMShsFgOviM8pPAtfMGZ91aNxMG8wHQYDVR0OBBYEFJ02KZHQFvxcwbzH
+U/SRRuDdTGHlMB8GA1UdIwQYMBaAFJ02KZHQFvxcwbzHU/SRRuDdTGHlMBwGA1Ud
+EQQVMBOHBH8AAAGCC2RzaC5leGFtcGxlMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZI
+zj0EAwIDSAAwRQIgVUsFEMpNLvruYftGXn6XswBudNyILyQ0otVxvpj4zE4CIQCp
+gNj+qZbhHhQPKdszFTAfC8fd69VbRR/oq4Mv7bK3Mw==
+-----END CERTIFICATE-----`
+
+const TLS_KEY = `-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEIOQpFNjAAtgzR75In1jKp3PqHe86QkbiT9SPgUB9z+eBoAoGCCqGSM49
+AwEHoUQDQgAExDMeRYnhrhqS7JP7QjnVdxm+XDjbt3Ud6YGFIpN6drclhtR3vj8q
+VpCa0cWKYwdiMShsFgOviM8pPAtfMGZ91Q==
+-----END EC PRIVATE KEY-----`
+
+void test('an HTTPS listener is replayed over TLS, verified against its own name', async () => {
+  const previous = getCACertificates('default')
+  setDefaultCACertificates([...previous, TLS_CERT])
+  const names: unknown[] = []
+  const server = createHttpsServer({ cert: TLS_CERT, key: TLS_KEY }, (_request, response) => {
+    response.writeHead(FOUND)
+    response.end()
+  })
+  server.on('secureConnection', socket => {
+    names.push(socket.servername)
+  })
+  await new Promise<void>(resolve => {
+    server.listen(0, '127.0.0.1', resolve)
+  })
+  try {
+    const host = hostWith({ isTrustedRequest: () => true })
+    apply(host.ctx)
+    const route = host.routes.get(accountCallbackPath)
+    assert.ok(route !== undefined)
+    const address = server.address()
+    assert.ok(address !== null && typeof address === 'object')
+    // An IP Host has no name: SNI stays empty and the certificate is verified against the listener
+    // address, not against the loopback authority the callback Host header carries.
+    const ip = responseCapture()
+    await route.handler(
+      requestWith(server, callbackUrl('code=a&state=b'), 'POST', {
+        encrypted: true,
+        host: `${address.address}:${address.port}`,
+      }),
+      ip,
+    )
+    assert.equal(ip.status, OK)
+    assert.deepEqual(JSON.parse(ip.body ?? '{}'), { ok: true })
+    const named = responseCapture()
+    await route.handler(
+      requestWith(server, callbackUrl('code=a&state=b'), 'POST', {
+        encrypted: true,
+        host: `dsh.example:${address.port}`,
+      }),
+      named,
+    )
+    assert.equal(named.status, OK)
+    assert.deepEqual(JSON.parse(named.body ?? '{}'), { ok: true })
+    assert.equal(names.length, 2)
+    assert.ok(!names[0])
+    assert.equal(names[1], 'dsh.example')
+  } finally {
+    setDefaultCACertificates(previous)
+    server.close()
   }
 })
