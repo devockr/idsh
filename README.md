@@ -56,7 +56,6 @@ sudo chown -R "$(id -u):$(id -g)" ~/.local/state/idsh-host
 Compose creates a missing bind source as root, and the broker then cannot write its socket, its audit
 or a build's log there — a deployment that looks healthy until the first operation needs the broker.
 
-
 1. Provide the host uid/gid (export them, or drop them in a `.env`
    in this directory):
 
