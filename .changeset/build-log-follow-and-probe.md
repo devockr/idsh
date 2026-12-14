@@ -1,7 +1,7 @@
 ---
-'@idsh/host-broker': patch
-'@idsh/host-ops': patch
-'@idsh/image': patch
+"@idsh/host-broker": patch
+"@idsh/host-ops": patch
+"@idsh/image": patch
 ---
 
 Say when a build log cannot be followed, and give a cold `:dev` room to build
