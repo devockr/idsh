@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+
 /**
  * The agent-facing half: it asks the broker for its operation table at load time and registers one
  * dsh tool per operation, so the model sees the broker's own names and schemas.
@@ -11,7 +13,6 @@ import {
   DEFAULT_TIMEOUT_MS,
   MAX_TIMER_MS,
 } from './constants.ts'
-import { existsSync } from 'node:fs'
 import { callBroker, type BrokerAnswer, type BrokerEndpoint } from './socket.ts'
 import { startDeployJob, type Jobs } from './stream.ts'
 import { isRecord, readField } from './values.ts'
