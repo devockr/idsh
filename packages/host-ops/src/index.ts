@@ -396,7 +396,6 @@ function endpointOf(config: Config): BrokerEndpoint {
  * `idsh_` prefix namespaces them, so a sanitized name such as `read` or `bash` cannot collide with
  * a built-in tool or another plugin's.
  */
-/** Start one long operation as a job and return its id. */
 interface DeployJob {
   readonly id: string
   /** Whether the broker's state directory is reachable here, so this job can stream its log. */
@@ -413,6 +412,7 @@ function canRead(directory: string): boolean {
   }
 }
 
+/** Start one long operation as a job and return its id. */
 function enqueueDeploy(
   ctx: HostContext,
   op: DescribedOp,
@@ -425,13 +425,11 @@ function enqueueDeploy(
   const jobs = ctx.get('jobs')
   // The caller's id names the file when it gave one: that is the only name it can look up
   // afterwards.
-  const requested = args['log']
+  const requested = typeof args['log'] === 'string' ? args['log'] : exec.callId
   const log =
-    typeof requested === 'string' && /^[\w-]{1,64}$/u.test(requested)
+    requested !== undefined && /^[\w-]{1,64}$/u.test(requested)
       ? requested
-      : exec.callId !== undefined && /^[\w-]{1,64}$/u.test(exec.callId)
-        ? exec.callId
-        : `build-${String(Date.now())}${String(logSequence++)}`
+      : `build-${String(Date.now())}${String(logSequence++)}`
   const agentId = readField(exec.agent, 'id')
   const agent = typeof agentId === 'string' ? { id: agentId } : undefined
   // The log is read from the broker's state directory; without the mount every read is empty, and a
