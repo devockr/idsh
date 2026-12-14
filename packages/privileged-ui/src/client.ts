@@ -72,8 +72,8 @@ globalThis.__ModuleLoader__.load({
     const PANEL_CSS = `
 .${PANEL_CLASS} { display: flex; flex-direction: column; gap: 8px; margin: 12px 24px 0; font-size: 14px; line-height: 22px; }
 .${PANEL_CLASS}-row { display: flex; gap: 8px; }
-.${PANEL_CLASS} input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: .5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l3, #0000001f)); border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-bg-layer-3, transparent); color: inherit; font: inherit; }
-.${PANEL_CLASS} button { height: 36px; min-width: 72px; padding: 0 16px; border: 0; border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-button-primary-fill, #0f1115); color: var(--dsw-alias-label-primary-foreground, #fff); font: inherit; font-weight: 500; cursor: pointer; }
+.${PANEL_CLASS} input { flex: 1; min-width: 0; box-sizing: border-box; height: 36px; padding: 0 12px; border: .5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l3, #0000001f)); border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-bg-layer-3, transparent); color: inherit; font: inherit; }
+.${PANEL_CLASS} button { box-sizing: border-box; height: 36px; min-width: 72px; padding: 0 16px; border: 0; border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-button-primary-fill, #0f1115); color: var(--dsw-alias-label-primary-foreground, #fff); font: inherit; font-weight: 500; cursor: pointer; }
 `
 
     /** Set when this plugin is disposed, and read again before the flag is written. */
