@@ -1,4 +1,5 @@
 import { defineConfig } from '@1stg/simple-git-hooks'
 
-// This repository has no commitlint configuration, so only the staged-file hook applies.
-export default { 'pre-commit': defineConfig()['pre-commit'] }
+// `runner` is explicit: detection reads the lockfile from the working directory, so a worktree or a
+// shallow checkout can leave it guessing `npx`.
+export default defineConfig({ runner: 'pnpm' })

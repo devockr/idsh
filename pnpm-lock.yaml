@@ -185,6 +185,9 @@ importers:
 
   .:
     devDependencies:
+      '@1stg/commitlint-config':
+        specifier: ^8.0.0
+        version: 8.0.0(@commitlint/types@21.3.0)
       '@1stg/eslint-config':
         specifier: ^12.0.1
         version: 12.2.0(@types/estree@1.0.11)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(oxlint@1.97.0)(supports-color@11.0.0)(typescript-eslint@8.75.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)(typescript@7.0.2))
@@ -215,6 +218,9 @@ importers:
       '@changesets/cli':
         specifier: ^3.0.3
         version: 3.2.0
+      '@commitlint/cli':
+        specifier: ^21.3.0
+        version: 21.3.0(@typescript/typescript6@6.0.2)(conventional-commits-parser@7.1.5)
       '@mdx-js/rollup':
         specifier: ^3.1.1
         version: 3.1.1(rollup@4.70.2)(supports-color@11.0.0)
@@ -349,6 +355,15 @@ importers:
   packages/remote-access: {}
 
 packages:
+
+  '@1stg/commitlint-config@8.0.0':
+    resolution: {integrity: sha512-RQhFDec5/UOxGAXmtRSdHFuCKIjfRnuunHqM40gPhX0x4vO2vVD7AIqM3pPSHMPYlANoM83/A1ZPSl+nwJoGQA==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      '@commitlint/types': ^21.2.3
+    peerDependenciesMeta:
+      '@commitlint/types':
+        optional: true
 
   '@1stg/config@1.2.2':
     resolution: {integrity: sha512-fjWaEJziTitxeX/E5JQCW+D3J2VDL9ajdSzt8EVsVwXSExG0vHFXlvgFg0mZ/PrDtj5C7WJLjZIEnNljds9LYg==}
@@ -589,6 +604,10 @@ packages:
 
   '@commitlint/config-validator@21.3.0':
     resolution: {integrity: sha512-7xpkUIhTOrkZAZ89Qdflb3FuZNFe1wFLF17qqxCUJUtw6X6jLZk1ziIj+fzAeW64KaMW/T5MHHa/KaQCoCghqw==}
+    engines: {node: '>=22.12.0'}
+
+  '@commitlint/config-workspace-scopes@21.3.0':
+    resolution: {integrity: sha512-uPA4rc2MFoAxfKYoX6175kqbBA5+gNTv+XnlYVBLflp9lA2sjaelvLoUPy49IXloHbyvNClv45YwV+oRh7zlUg==}
     engines: {node: '>=22.12.0'}
 
   '@commitlint/ensure@21.3.0':
@@ -3520,6 +3539,14 @@ packages:
 
 snapshots:
 
+  '@1stg/commitlint-config@8.0.0(@commitlint/types@21.3.0)':
+    dependencies:
+      '@commitlint/config-conventional': 21.3.0
+      '@commitlint/config-workspace-scopes': 21.3.0
+      '@pkgr/utils': 4.1.0
+    optionalDependencies:
+      '@commitlint/types': 21.3.0
+
   '@1stg/config@1.2.2': {}
 
   '@1stg/eslint-config@12.2.0(@types/estree@1.0.11)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(oxlint@1.97.0)(supports-color@11.0.0)(typescript-eslint@8.75.0(@typescript/typescript6@6.0.2)(eslint@10.17.0(jiti@2.7.0)(supports-color@11.0.0))(supports-color@11.0.0)(typescript@7.0.2))':
@@ -3753,6 +3780,8 @@ snapshots:
     dependencies:
       '@commitlint/types': 21.3.0
       ajv: 8.20.0
+
+  '@commitlint/config-workspace-scopes@21.3.0': {}
 
   '@commitlint/ensure@21.3.0':
     dependencies:
