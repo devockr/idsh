@@ -1,3 +1,5 @@
+import { request as httpRequest } from 'node:http'
+
 /**
  * Host half. The decision this package carries is made in the browser (see ./client), because that
  * is where dsh decides whether the privileged surface belongs to the page. The browser cannot
@@ -11,12 +13,32 @@ export const name = '@idsh/privileged-ui'
 /** The path the browser half reads. Read-only, and no secret: it is one boolean about the caller. */
 export const trustedPath = '/idsh/trusted'
 
+/**
+ * Where the browser half posts the callback address it copied from the loopback page that could not
+ * load.
+ */
+export const accountCallbackPath = '/idsh/account/callback'
+
 const HTTP_OK = 200
+const HTTP_FOUND = 302
+const HTTP_BAD_REQUEST = 400
 const HTTP_FORBIDDEN = 403
 const HTTP_METHOD_NOT_ALLOWED = 405
+const HTTP_NOT_FOUND = 404
+const HTTP_CONFLICT = 409
+const HTTP_GONE = 410
+const HTTP_BAD_GATEWAY = 502
+const MAX_CALLBACK_BODY = 8192
+const CALLBACK_TIMEOUT_MS = 15_000
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 interface RouteRequest {
   method?: string
+  socket?: { localAddress?: string; localPort?: number }
+}
+
+interface CallbackRequest extends RouteRequest {
+  [Symbol.asyncIterator]?(): AsyncIterator<unknown>
 }
 
 interface RouteResponse {
@@ -29,6 +51,146 @@ interface HostContext {
   get(name: string): unknown
   inject(names: string[], callback: (ctx: HostContext) => void): void
   effect(body: () => (() => void) | void): void
+}
+
+/** One parsed callback address: exactly the loopback /oauth/callback dsh's own listener answers. */
+function callbackOf(value: unknown): URL | undefined {
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    return undefined
+  }
+  if (
+    url.protocol !== 'http:' ||
+    !LOOPBACK_HOSTNAMES.has(url.hostname) ||
+    url.username !== '' ||
+    url.password !== '' ||
+    url.pathname !== '/oauth/callback' ||
+    url.searchParams.getAll('code').length !== 1 ||
+    url.searchParams.getAll('state').length !== 1 ||
+    !url.searchParams.get('code') ||
+    !url.searchParams.get('state')
+  ) {
+    return undefined
+  }
+  return url
+}
+
+/** Read and parse the one field the paste box sends, bounded so a body cannot hold the route open. */
+async function bodyOf(request: CallbackRequest): Promise<unknown> {
+  if (request[Symbol.asyncIterator] === undefined) {
+    return undefined
+  }
+  const decoder = new TextDecoder()
+  let size = 0
+  let text = ''
+  for await (const value of request as AsyncIterable<unknown>) {
+    const chunk =
+      typeof value === 'string'
+        ? value
+        : value instanceof Uint8Array
+          ? decoder.decode(value, { stream: true })
+          : ''
+    size += chunk.length
+    if (size > MAX_CALLBACK_BODY) {
+      return undefined
+    }
+    text += chunk
+  }
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Replay the copied callback into dsh's own web server, under the Host the sign-in attempt expects.
+ * Its temporary `webserver/request` listener answers before route admission, so this is the same
+ * request the browser would have made had the loopback address been reachable from it.
+ */
+function replayCallback(request: RouteRequest, callback: URL): Promise<number> {
+  const socket = request.socket
+  const host = socket?.localAddress
+  const port = socket?.localPort
+  if (host === undefined || port === undefined) {
+    return Promise.reject(new Error('the request carries no local listener address'))
+  }
+  return new Promise<number>((resolve, reject) => {
+    const upstream = httpRequest(
+      {
+        host,
+        port,
+        method: 'GET',
+        path: `${callback.pathname}${callback.search}`,
+        headers: { host: callback.host },
+        timeout: CALLBACK_TIMEOUT_MS,
+      },
+      response => {
+        const status = response.statusCode ?? 0
+        response.resume()
+        resolve(status)
+      },
+    )
+    upstream.on('timeout', () => {
+      upstream.destroy(new Error('callback replay timed out'))
+    })
+    upstream.on('error', reject)
+    upstream.end()
+  })
+}
+
+function answer(response: RouteResponse, status: number, body: Record<string, unknown>): void {
+  response.writeHead(status, {
+    'cache-control': 'no-store',
+    'content-type': 'application/json; charset=utf-8',
+  })
+  response.end(JSON.stringify(body))
+}
+
+/** Answer the paste box by replaying the callback it carries into dsh's sign-in listener. */
+async function answerAccountCallback(
+  ctx: HostContext,
+  request: CallbackRequest,
+  response: RouteResponse,
+): Promise<void> {
+  if (request.method !== 'POST') {
+    response.writeHead(HTTP_METHOD_NOT_ALLOWED, { allow: 'POST' })
+    response.end()
+    return
+  }
+  const rejection = rejectionFor(ctx, request)
+  if (rejection !== undefined) {
+    response.writeHead(rejection, { 'cache-control': 'no-store' })
+    response.end()
+    return
+  }
+  const body = await bodyOf(request)
+  const callback = callbackOf(isObject(body) ? body.url : undefined)
+  if (callback === undefined) {
+    answer(response, HTTP_BAD_REQUEST, { ok: false, reason: 'invalid-callback' })
+    return
+  }
+  let status: number
+  try {
+    status = await replayCallback(request, callback)
+  } catch {
+    answer(response, HTTP_BAD_GATEWAY, { ok: false, reason: 'replay-failed' })
+    return
+  }
+  if (status === HTTP_FOUND) {
+    answer(response, HTTP_OK, { ok: true })
+  } else if (status === HTTP_BAD_REQUEST) {
+    answer(response, HTTP_BAD_REQUEST, { ok: false, reason: 'invalid-callback' })
+  } else if (status === HTTP_GONE || status === HTTP_NOT_FOUND) {
+    answer(response, HTTP_CONFLICT, { ok: false, reason: 'not-waiting' })
+  } else {
+    answer(response, HTTP_BAD_GATEWAY, { ok: false, reason: 'replay-failed' })
+  }
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -93,6 +255,14 @@ export function apply(ctx: HostContext): void {
               ),
             )
           },
+        }),
+      )
+      ctx.effect(() =>
+        webServer.register({
+          kind: 'exact',
+          path: accountCallbackPath,
+          handler: (request: CallbackRequest, response: RouteResponse) =>
+            answerAccountCallback(ctx, request, response),
         }),
       )
     }

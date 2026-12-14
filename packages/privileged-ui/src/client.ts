@@ -60,6 +60,14 @@ globalThis.__ModuleLoader__.load({
 
     const MARK = 'idshPrivileged'
 
+    // dsh's sign-in accepts only an http loopback callback with an explicit port; a reverse-proxied
+    // page cannot offer its own origin, so the wrapper names one the Platform accepts and carries the
+    // address the browser ends on back by hand.
+    const ACCOUNT_CALLBACK_ORIGIN = 'http://localhost:15081'
+    const ACCOUNT_LOGIN_MARK = 'idshAccountLogin'
+    const LOOPBACK_ORIGIN = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+\/?$/iu
+    const ACCOUNT_CALLBACK_PATH = '/idsh/account/callback'
+
     /** Set when this plugin is disposed, and read again before the flag is written. */
     let disposed = false
 
@@ -71,6 +79,13 @@ globalThis.__ModuleLoader__.load({
         document.body.dataset[MARK] = state
       } catch {}
       console.log('[privileged-ui] ' + state)
+    }
+
+    function markAccountLogin(state: string): void {
+      try {
+        document.body.dataset[ACCOUNT_LOGIN_MARK] = state
+      } catch {}
+      console.log('[privileged-ui] account login: ' + state)
     }
 
     exports.name = '@idsh/privileged-ui'
@@ -115,7 +130,240 @@ globalThis.__ModuleLoader__.load({
           return
         }
         grant(ctx)
+        installAccountLogin(ctx)
       })
+    }
+
+    /** Read one service off a scope without naming a type this bundle does not import. */
+    function serviceOf(host: unknown, name: string): unknown {
+      const get = isObject(host) ? host.get : undefined
+      return typeof get === 'function'
+        ? (get as (this: unknown, service: string) => unknown).call(host, name)
+        : undefined
+    }
+
+    /**
+     * Make the built-in sign-in usable from a reverse-proxied page. dsh's flow only accepts a
+     * loopback callback origin, so the page origin is rewritten to one; the browser cannot reach
+     * that loopback listener, so the address it ends on is pasted back into a panel and replayed
+     * through the host half.
+     */
+    function installAccountLogin(ctx: PluginContext): void {
+      // A page dsh already serves on a loopback http origin needs no wrapper: its own origin is the
+      // callback the Platform accepts, and the browser can reach it.
+      if (LOOPBACK_ORIGIN.test(location.origin)) {
+        return
+      }
+      ctx.inject(['remote.account'], scope => {
+        const account = serviceOf(scope, 'remote.account')
+        if (!isObject(account)) {
+          markAccountLogin('SELF-CHECK-FAILED remote.account is ' + typeof account)
+          return
+        }
+        const descriptor = Object.getOwnPropertyDescriptor(account, 'startSignIn')
+        if (
+          descriptor === null ||
+          descriptor === undefined ||
+          typeof descriptor.get !== 'function'
+        ) {
+          markAccountLogin('SELF-CHECK-FAILED startSignIn has no accessor')
+          return
+        }
+        const getter = descriptor.get
+        try {
+          Object.defineProperty(account, 'startSignIn', {
+            configurable: true,
+            enumerable: true,
+            get(this: unknown): unknown {
+              const original = getter.call(this) as (...args: unknown[]) => unknown
+              return (client: unknown, callbackOrigin: unknown, loginSource: unknown): unknown => {
+                const origin =
+                  typeof callbackOrigin === 'string' && !LOOPBACK_ORIGIN.test(callbackOrigin)
+                    ? ACCOUNT_CALLBACK_ORIGIN
+                    : callbackOrigin
+                return original(client, origin, loginSource)
+              }
+            },
+          })
+        } catch (error) {
+          markAccountLogin(
+            'SELF-CHECK-FAILED not writable: ' +
+              (error instanceof Error ? error.message : String(error)),
+          )
+          return
+        }
+        markAccountLogin('patched:' + ACCOUNT_CALLBACK_ORIGIN)
+        scope.effect(() => () => {
+          try {
+            Object.defineProperty(account, 'startSignIn', descriptor)
+          } catch {}
+        })
+      })
+      ctx.inject(['accountUi'], scope => {
+        const accountUi = serviceOf(scope, 'accountUi')
+        if (!isObject(accountUi)) {
+          return
+        }
+        installAccountPanel(scope, accountUi)
+      })
+    }
+
+    interface PanelText {
+      hint: string
+      submit: string
+      submitting: string
+      ok: string
+      fail: string
+    }
+
+    function panelText(): PanelText {
+      return (navigator.language || '').toLowerCase().startsWith('zh')
+        ? {
+            hint: '登录完成后，浏览器会停在一个打不开的 localhost 页面；把地址栏里的完整地址复制到这里：',
+            submit: '完成登录',
+            submitting: '正在验证…',
+            ok: '已登录',
+            fail: '验证失败：',
+          }
+        : {
+            hint: 'After signing in, the browser stops on a localhost page that cannot load. Copy its full address and paste it here:',
+            submit: 'Complete sign-in',
+            submitting: 'Checking…',
+            ok: 'Signed in',
+            fail: 'Failed: ',
+          }
+    }
+
+    function subscribe(
+      host: unknown,
+      event: string,
+      listener: () => void,
+    ): (() => void) | undefined {
+      const on = isObject(host) ? host.on : undefined
+      if (typeof on !== 'function') {
+        return undefined
+      }
+      const off: unknown = (
+        on as (this: unknown, event: string, listener: () => void) => unknown
+      ).call(host, event, listener)
+      return typeof off === 'function'
+        ? () => {
+            ;(off as () => void).call(host)
+          }
+        : undefined
+    }
+
+    function isWaiting(accountUi: Record<string, unknown>): boolean {
+      const getSnapshot = accountUi.getSnapshot
+      if (typeof getSnapshot !== 'function') {
+        return false
+      }
+      try {
+        const snapshot = (getSnapshot as () => unknown).call(accountUi)
+        if (!isObject(snapshot)) {
+          return false
+        }
+        const view = snapshot.view
+        const attempt = isObject(view) ? view.attempt : undefined
+        return isObject(attempt) && attempt.phase === 'waiting-browser'
+      } catch {
+        return false
+      }
+    }
+
+    async function submitPanel(
+      input: HTMLInputElement,
+      button: HTMLButtonElement,
+      status: HTMLElement,
+      text: PanelText,
+    ): Promise<void> {
+      const value = input.value.trim()
+      if (value === '') {
+        return
+      }
+      button.disabled = true
+      status.textContent = text.submitting
+      try {
+        const response = await fetch(ACCOUNT_CALLBACK_PATH, {
+          method: 'POST',
+          headers: { accept: 'application/json', 'content-type': 'application/json' },
+          body: JSON.stringify({ url: value }),
+        })
+        const body = (await response.json()) as { ok?: unknown; reason?: unknown }
+        if (body.ok === true) {
+          status.textContent = text.ok
+          input.value = ''
+        } else {
+          status.textContent =
+            text.fail + (typeof body.reason === 'string' ? body.reason : String(response.status))
+        }
+      } catch (error) {
+        status.textContent = text.fail + (error instanceof Error ? error.message : String(error))
+      } finally {
+        button.disabled = false
+      }
+    }
+
+    function buildPanel(text: PanelText): HTMLFormElement {
+      const form = document.createElement('form')
+      form.style.cssText =
+        'position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:2147483000;' +
+        'display:flex;flex-direction:column;gap:8px;width:min(560px,calc(100vw - 24px));' +
+        'box-sizing:border-box;margin:0;padding:12px;border:1px solid rgba(128,128,128,.4);' +
+        'border-radius:10px;background:Canvas;color:CanvasText;box-shadow:0 4px 24px rgba(0,0,0,.35);' +
+        'font:13px/1.5 system-ui,sans-serif'
+      const label = document.createElement('label')
+      label.textContent = text.hint
+      const row = document.createElement('div')
+      row.style.cssText = 'display:flex;gap:8px'
+      const input = document.createElement('input')
+      input.type = 'url'
+      input.inputMode = 'url'
+      input.placeholder = ACCOUNT_CALLBACK_ORIGIN + '/oauth/callback?...'
+      input.autocomplete = 'off'
+      input.style.cssText =
+        'flex:1;min-width:0;padding:6px 8px;border:1px solid rgba(128,128,128,.5);' +
+        'border-radius:6px;background:transparent;color:inherit;font:inherit'
+      const button = document.createElement('button')
+      button.type = 'submit'
+      button.textContent = text.submit
+      button.style.cssText =
+        'flex:none;padding:6px 10px;border:0;border-radius:6px;background:#3b6ef6;' +
+        'color:#fff;font:inherit;cursor:pointer'
+      const status = document.createElement('div')
+      status.setAttribute('role', 'status')
+      status.style.cssText = 'min-height:1.5em'
+      row.append(input, button)
+      form.append(label, row, status)
+      form.addEventListener('submit', event => {
+        event.preventDefault()
+        void submitPanel(input, button, status, text)
+      })
+      return form
+    }
+
+    function installAccountPanel(scope: PluginContext, accountUi: Record<string, unknown>): void {
+      const text = panelText()
+      let panel: HTMLFormElement | undefined
+      const update = (): void => {
+        if (isWaiting(accountUi)) {
+          if (panel === undefined) {
+            panel = buildPanel(text)
+            document.body.append(panel)
+          }
+          panel.hidden = false
+        } else if (panel !== undefined) {
+          panel.remove()
+          panel = undefined
+        }
+      }
+      const off = subscribe(scope, 'account-ui/change', update)
+      scope.effect(() => () => {
+        off?.()
+        panel?.remove()
+        panel = undefined
+      })
+      update()
     }
 
     /**

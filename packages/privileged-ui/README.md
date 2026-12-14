@@ -45,14 +45,47 @@ surface off, and `document.body.dataset.idshPrivileged` reads
   `$host` facts, those facts are written back to `true` and the marker still reports
   `SELF-CHECK-FAILED … host:false` — the repair is best effort, the report is not. On
   disposal it restores the original value, and the original facts when it wrote them.
-- Host half: empty. The decision belongs to the browser, because that is where dsh
-  makes it.
+  - Host half (`lib/index.js`): answers `GET /idsh/trusted` with the verdict dsh's own
+    API fence gives the caller, and answers `POST /idsh/account/callback` by replaying a
+    pasted sign-in callback into dsh's own web server (see the next section).
 
 The image this package was extracted from did the same thing at build time by
 patching dsh's installed files (`isLoopbackHostname` was made to return `true`
 unconditionally, and the document controller was disabled separately). Moving it
 here means: no patched JavaScript in the image, installable and removable per
 profile, and the exception is visible in one file instead of a build step.
+
+## DeepSeek account sign-in behind a reverse proxy
+
+dsh's DeepSeek account sign-in is a browser flow whose callback must be an
+`http://localhost:<port>` (or `127.0.0.1` / `[::1]`) origin: dsh refuses any other
+`callbackOrigin`, and the Platform's `auth_init` refuses the same set. A page served over a
+reverse proxy therefore cannot sign in — the click fails before the authorization page
+opens.
+
+This package makes the built-in sign-in button work anyway, from a laptop or a phone,
+without an SSH tunnel:
+
+1. The browser half replaces the page's own origin with `http://localhost:15081` when the
+   account client calls `startSignIn`, so the authorization page opens as usual.
+2. After the platform login the browser is redirected to that loopback address, which
+   cannot load on the device — the full address is in the address bar.
+3. While the attempt is waiting, a small panel appears on the page. Paste that address
+   into it.
+4. The panel posts it to the host half, which validates the loopback `/oauth/callback`
+   address and replays it into dsh's own web server with that loopback authority in the
+   `Host` header. dsh's temporary `webserver/request` listener, registered by the account
+   plugin, runs before route admission and completes the PKCE exchange as if the browser
+   had reached it.
+
+`document.body.dataset.idshAccountLogin` reports `patched:http://localhost:15081` when the
+rewrite is in place, or `SELF-CHECK-FAILED …` when a dsh change removed the accessor it
+patches. A page already on a loopback origin needs no wrapper and does not get one. The
+15081 loopback port is only a redirect target: nothing listens there.
+
+This depends on dsh internals (the `remote.account` namespace accessor and `accountUi`
+service, and the account plugin's `webserver/request` callback listener). A dsh upgrade can
+invalidate it; the self-check marker and the tests fail loudly instead of a silent no-op.
 
 ## Install
 
