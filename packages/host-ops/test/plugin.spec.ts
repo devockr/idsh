@@ -744,14 +744,20 @@ void test('apply carries the configured state path into the job', async () => {
     assert.equal(source.read(0).text, '')
     // An unreadable directory is not a followed log: say so when the job starts, rather than leaving
     // the caller to watch a job that reports nothing.
-    await chmod(host, 0o000)
-    const ownerOnly = 0o700
-    try {
-      const unreadable = await built.tools[0].execute({}, { signal: new AbortController().signal })
-      assert.ok(typeof unreadable === 'object' && unreadable !== null && 'text' in unreadable)
-      assert.match(String(unreadable.text), /state directory is not mounted/u)
-    } finally {
-      await chmod(host, ownerOnly)
+    // Root ignores the mode bits, so the 000 case only means something for an unprivileged process.
+    if (process.getuid?.() !== 0) {
+      await chmod(host, 0o000)
+      const ownerOnly = 0o700
+      try {
+        const unreadable = await built.tools[0].execute(
+          {},
+          { signal: new AbortController().signal },
+        )
+        assert.ok(typeof unreadable === 'object' && unreadable !== null && 'text' in unreadable)
+        assert.match(String(unreadable.text), /state directory is not mounted/u)
+      } finally {
+        await chmod(host, ownerOnly)
+      }
     }
   } finally {
     await broker.close()
