@@ -6,9 +6,9 @@ import { isIP } from 'node:net'
  * Host half. The decision this package carries is made in the browser (see ./client), because that
  * is where dsh decides whether the privileged surface belongs to the page. The browser cannot
  * answer it alone: what counts as this deployment's own authority is the host's business, and dsh
- * already answers it — `connection.requestRejection` is the fence its own API runs, browser login
- * included. This half asks it and hands the verdict over, so the browser never re-implements
- * authority matching (and never gets it subtly wrong).
+ * already answers it — `connection.isTrustedRequest` on 0.3+, `connection.requestRejection` before,
+ * is the fence its own API runs, browser login included. This half asks it and hands the verdict
+ * over, so the browser never re-implements authority matching (and never gets it subtly wrong).
  */
 export const name = '@idsh/privileged-ui'
 
@@ -91,18 +91,22 @@ async function bodyOf(request: CallbackRequest): Promise<unknown> {
   const decoder = new TextDecoder()
   let size = 0
   let text = ''
-  for await (const value of request as AsyncIterable<unknown>) {
-    const chunk =
-      typeof value === 'string'
-        ? value
-        : value instanceof Uint8Array
-          ? decoder.decode(value, { stream: true })
-          : ''
-    size += chunk.length
-    if (size > MAX_CALLBACK_BODY) {
-      return undefined
+  try {
+    for await (const value of request as AsyncIterable<unknown>) {
+      const chunk =
+        typeof value === 'string'
+          ? value
+          : value instanceof Uint8Array
+            ? decoder.decode(value, { stream: true })
+            : ''
+      size += chunk.length
+      if (size > MAX_CALLBACK_BODY) {
+        return undefined
+      }
+      text += chunk
     }
-    text += chunk
+  } catch {
+    return undefined
   }
   try {
     return JSON.parse(text) as unknown
@@ -111,23 +115,25 @@ async function bodyOf(request: CallbackRequest): Promise<unknown> {
   }
 }
 
-/**
- * Replay the copied callback into dsh's own web server, under the Host the sign-in attempt expects.
- * Its temporary `webserver/request` listener answers before route admission, so this is the same
- * request the browser would have made had the loopback address been reachable from it.
- */
+/** The TLS verification name an incoming request names, or nothing when its Host is an IP. */
 function serverNameOf(headers: RouteRequest['headers']): string | undefined {
   const raw = headers?.host
-  const host = Array.isArray(raw) ? raw[0] : raw
-  if (host === undefined) {
+  const authority = Array.isArray(raw) ? raw[0] : raw
+  if (authority === undefined) {
     return undefined
   }
-  const bracketed = /^\[([^\]]+)\](?::\d+)?$/u.exec(host)
-  const name = bracketed?.[1] ?? host.replace(/:\d+$/u, '')
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/u.exec(authority)
+  const hostname = bracketed?.[1] ?? authority.replace(/:\d+$/u, '')
   // An IP has no name to verify a certificate against; the host option stays the verification name.
-  return name === '' || isIP(name) !== 0 ? undefined : name
+  return hostname === '' || isIP(hostname) !== 0 ? undefined : hostname
 }
 
+/**
+ * Replay the copied callback into dsh's own web server, under the Host the sign-in attempt expects.
+ * Its account callback listener — `webserver/request` before route admission on 0.3, an exact route
+ * on earlier lines — answers it, so this is the same request the browser would have made had the
+ * loopback address been reachable from it.
+ */
 function replayCallback(request: RouteRequest, callback: URL): Promise<number> {
   const socket = request.socket
   const host = socket?.localAddress

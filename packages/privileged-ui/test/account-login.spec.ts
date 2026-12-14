@@ -136,7 +136,7 @@ void test('the host serves the shell marker and the account callback', () => {
   apply(host.ctx)
   assert.ok(host.routes.has(trustedPath))
   assert.ok(host.routes.has(accountCallbackPath))
-  for (const off of host.cleanups.reverse()) {
+  for (const off of host.cleanups.toReversed()) {
     off()
   }
   assert.equal(host.routes.size, 0)
@@ -196,6 +196,30 @@ void test('a non-POST call and a rejected request are both answered without a re
     const rejected = responseCapture()
     await route.handler(requestWith(dsh.server, callbackUrl('code=a&state=b')), rejected)
     assert.equal(rejected.status, FORBIDDEN)
+    assert.equal(dsh.requests.length, 0)
+  } finally {
+    dsh.server.close()
+  }
+})
+
+void test('an aborted paste body is answered, not left as an unhandled rejection', async () => {
+  const dsh = await dshServer()
+  try {
+    const host = hostWith({ isTrustedRequest: () => true })
+    apply(host.ctx)
+    const route = host.routes.get(accountCallbackPath)
+    assert.ok(route !== undefined)
+    const request = requestWith(dsh.server, callbackUrl('code=a&state=b')) as Record<
+      PropertyKey,
+      unknown
+    >
+    request[Symbol.asyncIterator] = () => ({
+      next: () => Promise.reject(new Error('aborted')),
+    })
+    const response = responseCapture()
+    await route.handler(request, response)
+    assert.equal(response.status, BAD_REQUEST)
+    assert.deepEqual(JSON.parse(response.body ?? '{}'), { ok: false, reason: 'invalid-callback' })
     assert.equal(dsh.requests.length, 0)
   } finally {
     dsh.server.close()
