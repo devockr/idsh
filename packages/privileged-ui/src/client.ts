@@ -70,17 +70,10 @@ globalThis.__ModuleLoader__.load({
     const PANEL_CLASS = 'idsh-account-login'
     const PANEL_STYLE_ID = 'idsh-account-login-style'
     const PANEL_CSS = `
-.${PANEL_CLASS} { display: flex; flex-direction: column; gap: 8px; width: 100%; box-sizing: border-box; margin: 12px 0 0; padding: 0 24px; color: var(--dsw-alias-label-primary, inherit); font: inherit; }
-.${PANEL_CLASS} label { color: var(--dsw-alias-label-secondary, inherit); font-size: 13px; line-height: 18px; }
-.${PANEL_CLASS}-row { display: flex; gap: 8px; align-items: center; }
-.${PANEL_CLASS}-input { flex: 1; min-width: 0; height: 36px; box-sizing: border-box; padding: 0 12px; border: .5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l3, #0000001f)); border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-2, transparent)); color: inherit; font: inherit; font-size: 14px; line-height: 22px; outline: none; }
-.${PANEL_CLASS}-input:focus-visible { border-color: var(--dsw-alias-state-business-primary, #4176e6); }
-.${PANEL_CLASS}-input::placeholder { color: var(--dsw-alias-label-tertiary, inherit); }
-.${PANEL_CLASS}-submit { flex: none; height: 36px; min-width: 72px; white-space: nowrap; box-sizing: border-box; padding: 0 16px; border: 0; border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-label-primary, #0f1115)); color: var(--dsw-alias-label-primary-foreground, #fff); font: inherit; font-size: 14px; line-height: 22px; font-weight: 500; cursor: pointer; }
-.${PANEL_CLASS}-submit:disabled { cursor: not-allowed; opacity: .4; }
-@media (hover: hover) { .${PANEL_CLASS}-submit:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, #43454a); } }
-.${PANEL_CLASS}-status { color: var(--dsw-alias-label-secondary, inherit); font-size: 12px; line-height: 18px; }
-.${PANEL_CLASS}-status:empty { display: none; }
+.${PANEL_CLASS} { display: flex; flex-direction: column; gap: 8px; margin: 12px 24px 0; font-size: 14px; line-height: 22px; }
+.${PANEL_CLASS}-row { display: flex; gap: 8px; }
+.${PANEL_CLASS} input { flex: 1; min-width: 0; height: 36px; padding: 0 12px; border: .5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l3, #0000001f)); border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-bg-layer-3, transparent); color: inherit; font: inherit; }
+.${PANEL_CLASS} button { height: 36px; min-width: 72px; padding: 0 16px; border: 0; border-radius: var(--dsw-radius-md, 12px); background: var(--dsw-alias-button-primary-fill, #0f1115); color: var(--dsw-alias-label-primary-foreground, #fff); font: inherit; font-weight: 500; cursor: pointer; }
 `
 
     /** Set when this plugin is disposed, and read again before the flag is written. */
@@ -321,8 +314,12 @@ globalThis.__ModuleLoader__.load({
       if (value === '') {
         return
       }
+      const say = (message: string): void => {
+        status.hidden = false
+        status.textContent = message
+      }
       button.disabled = true
-      status.textContent = text.submitting
+      say(text.submitting)
       try {
         const response = await fetch(ACCOUNT_CALLBACK_PATH, {
           method: 'POST',
@@ -331,14 +328,13 @@ globalThis.__ModuleLoader__.load({
         })
         const body = (await response.json()) as { ok?: unknown; reason?: unknown }
         if (body.ok === true) {
-          status.textContent = text.ok
+          say(text.ok)
           input.value = ''
         } else {
-          status.textContent =
-            text.fail + (typeof body.reason === 'string' ? body.reason : String(response.status))
+          say(text.fail + (typeof body.reason === 'string' ? body.reason : String(response.status)))
         }
       } catch (error) {
-        status.textContent = text.fail + (error instanceof Error ? error.message : String(error))
+        say(text.fail + (error instanceof Error ? error.message : String(error)))
       } finally {
         button.disabled = false
       }
@@ -354,17 +350,15 @@ globalThis.__ModuleLoader__.load({
       row.className = PANEL_CLASS + '-row'
       const input = document.createElement('input')
       input.id = 'idsh-account-callback-url'
-      input.className = PANEL_CLASS + '-input'
       input.type = 'url'
       input.inputMode = 'url'
       input.placeholder = ACCOUNT_CALLBACK_ORIGIN + '/oauth/callback?...'
       input.autocomplete = 'off'
       const button = document.createElement('button')
       button.type = 'submit'
-      button.className = PANEL_CLASS + '-submit'
       button.textContent = text.submit
       const status = document.createElement('div')
-      status.className = PANEL_CLASS + '-status'
+      status.hidden = true
       status.setAttribute('role', 'status')
       row.append(input, button)
       form.append(label, row, status)
