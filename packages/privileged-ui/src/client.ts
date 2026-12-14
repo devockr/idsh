@@ -406,15 +406,14 @@ globalThis.__ModuleLoader__.load({
           observer = new MutationObserver(update)
           observer.observe(document.body, { childList: true, subtree: true })
         }
-        if (panel !== undefined && panel.isConnected) {
+        if (panel?.isConnected === true) {
           return
         }
-        panel = undefined
         const dialog = dialogOf()
         if (dialog === undefined) {
           return
         }
-        panel = buildPanel(text)
+        panel ??= buildPanel(text)
         contentOf(dialog).append(panel)
       }
       refreshAccountPanel = update
