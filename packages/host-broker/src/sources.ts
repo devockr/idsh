@@ -2837,23 +2837,16 @@ export const OPS: readonly OpDefinition[] = [
       // timeout as itself.
       const main =
         target === 'base'
-          ? (pinned ??
-            (await resolveMainSource(ctx, deadline).catch((error: unknown) => {
-              throw boundKill(error, bound, deadline)
-            })))
+          ? (pinned ?? (await withinBound(bound, deadline, () => resolveMainSource(ctx, deadline))))
           : undefined
       const source =
         pinned ??
         (main === undefined
-          ? await resolveBuildSource(ctx, args, deadline).catch((error: unknown) => {
-              throw boundKill(error, bound, deadline)
-            })
+          ? await withinBound(bound, deadline, () => resolveBuildSource(ctx, args, deadline))
           : { label: 'main', sha: main.sha, mainSha: main.sha })
       const mainSha = source.mainSha
-      const { previous, failed } = await buildInto(ctx, source, deadline, log, target).catch(
-        (error: unknown) => {
-          throw boundKill(error, bound, deadline)
-        },
+      const { previous, failed } = await withinBound(bound, deadline, () =>
+        buildInto(ctx, source, deadline, log, target),
       )
       return target === 'base'
         ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
@@ -2906,20 +2899,15 @@ export const OPS: readonly OpDefinition[] = [
       }
       const pinned = resolvedPin.kind === 'ok' ? resolvedPin.source : undefined
       const source =
-        pinned ??
-        (await resolveMainSource(ctx, deadline).catch((error: unknown) => {
-          throw boundKill(error, bound, deadline)
-        }))
+        pinned ?? (await withinBound(bound, deadline, () => resolveMainSource(ctx, deadline)))
       if (typeof pin === 'string' && pin !== source.sha) {
         throw new BrokerFault(
           'unavailable',
           'main moved since the preview; preview again before building',
         )
       }
-      const { previous, failed } = await buildInto(ctx, source, deadline, log).catch(
-        (error: unknown) => {
-          throw boundKill(error, bound, deadline)
-        },
+      const { previous, failed } = await withinBound(bound, deadline, () =>
+        buildInto(ctx, source, deadline, log),
       )
       const before = await existingContainerId(ctx)
       const expectImage = (await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)) || undefined
@@ -3913,6 +3901,23 @@ function boundKill(error: unknown, boundMs: number, deadline: number): unknown {
     )
   }
   return error
+}
+
+/**
+ * Runs one step of a build inside the operation's bound. A timeout that arrives at the deadline is
+ * the bound expiring and gets the bound-specific report; a subprocess's own budget keeps its
+ * error.
+ */
+async function withinBound<T>(
+  boundMs: number,
+  deadline: number,
+  step: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await step()
+  } catch (error) {
+    throw boundKill(error, boundMs, deadline)
+  }
 }
 
 function optionalLog(args: Record<string, unknown>): string | undefined {
