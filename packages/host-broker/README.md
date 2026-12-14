@@ -236,7 +236,8 @@ to escape, nothing that can backtrack.
 - **Rate**: 60 requests per operation per minute by default; the refusal is `too-many-requests`.
 - **Time**: 10 seconds per operation by default; a program that outlives it answers `timeout`, and
   its process group is stopped with it, so whatever it started goes too. An operation may publish a
-  longer `timeoutMs` (the build takes up to 15 minutes), and the plugin then waits that long. A
+  longer `timeoutMs` (a build takes 30 minutes by default and may be given up to 60), and the plugin
+  then waits that long. A
   serialized operation that finds another deployment running answers `unavailable` — stop it or wait
   for it, then run the operation again; nothing queues. When the answer's deadline passes, the
   request's signal stops the program it started. `gcb.update` is the exception: its tag restore

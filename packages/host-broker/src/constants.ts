@@ -91,8 +91,31 @@ export const SEND_TIMEOUT_MS = 5000
 /** A compose that never returns must not hold the deployment lock forever. */
 export const COMPOSE_TIMEOUT_MS = 15 * 60_000
 
-/** A build may take minutes; the per-program default is ten seconds. */
-export const BUILD_TIMEOUT_MS = 15 * 60_000
+/**
+ * A build may take minutes; the per-program default is ten seconds. Fifteen was measured too tight
+ * for a cold `:dev`: when the base stage is rebuilt the apt layer misses, and `dpkg` unpacking the
+ * browser libraries alone runs 12-15 minutes on a four-core box, so the operation was killed mid
+ * `apt-get install` and the deployment never got as far as a recreate.
+ */
+/** The shortest a caller may bound a build to: below this it is not a build, it is a mistake. */
+export const BUILD_MIN_MS = 60_000
+
+export const BUILD_TIMEOUT_MS = 30 * 60_000
+
+/**
+ * The most a caller may hold a build open for, and the broker's own request bound for the deploy
+ * operations: a cold `:dev` on slow hardware needs more than the default, and the caller knows its
+ * own hardware. The request bound has to reach this ceiling, or the per-call argument cannot raise
+ * anything.
+ */
+export const BUILD_CEILING_MS = 60 * 60_000
+
+/**
+ * What the operations' request bound adds to the ceiling. A build stopped at its deadline still has
+ * to stop its container and reap images before it can answer; the wrapper's own bound must leave
+ * room for that, or the caller gets a generic timeout instead of the bound-specific report.
+ */
+export const BUILD_MARGIN_MS = 60_000
 
 /** How long a deferred action waits after its answer is written, so the client can read it. */
 export const AFTER_RESPONSE_DELAY_MS = 500

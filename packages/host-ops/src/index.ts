@@ -1,3 +1,5 @@
+import { accessSync, constants } from 'node:fs'
+
 /**
  * The agent-facing half: it asks the broker for its operation table at load time and registers one
  * dsh tool per operation, so the model sees the broker's own names and schemas.
@@ -32,7 +34,10 @@ const OP_TIMEOUT_SLACK_MS = 5000
  */
 let logSequence = 0
 
-const FOLLOWS_BUILD_LOG = new Set(['deploy.build', 'deploy.main', 'gcb.authorize'])
+const FOLLOWS_BUILD_LOG = new Set(['deploy.build', 'deploy.main', 'gcb.authorize', 'gcb.update'])
+
+/** What the broker accepts as a log id: it names the file the build writes. */
+const LOG_ID = /^[\w-]{1,64}$/u
 
 /** The option that approves a destructive operation. */
 const CONFIRM_OPTION = 'Run'
@@ -394,6 +399,22 @@ function endpointOf(config: Config): BrokerEndpoint {
  * `idsh_` prefix namespaces them, so a sanitized name such as `read` or `bash` cannot collide with
  * a built-in tool or another plugin's.
  */
+interface DeployJob {
+  readonly id: string
+  /** Whether the broker's state directory is reachable here, so this job can stream its log. */
+  readonly followable: boolean
+}
+
+/** Readable and searchable: an existing directory the process cannot open reads as empty, not error. */
+function canRead(directory: string): boolean {
+  try {
+    accessSync(directory, constants.R_OK | constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Start one long operation as a job and return its id. */
 function enqueueDeploy(
   ctx: HostContext,
@@ -403,32 +424,47 @@ function enqueueDeploy(
   call: BrokerCaller,
   endpoint: BrokerEndpoint,
   statePath: string,
-): string {
+): DeployJob {
   const jobs = ctx.get('jobs')
-  // The call id names the log when the broker accepts it; anything else would be refused.
+  // The caller's id names the file when it gave one: that is the only name it can look up
+  // afterwards. An id the broker would refuse is an error here, while the caller is still
+  // listening — falling back would start a job over a name it cannot use.
+  const requested = args['log']
+  if (requested !== undefined && (typeof requested !== 'string' || !LOG_ID.test(requested))) {
+    throw new Error('host-ops: log must be 1-64 letters, digits, "_" or "-"')
+  }
+  const candidate = typeof requested === 'string' ? requested : exec.callId
   const log =
-    exec.callId !== undefined && /^[\w-]{1,64}$/u.test(exec.callId)
-      ? exec.callId
+    candidate !== undefined && LOG_ID.test(candidate)
+      ? candidate
       : `build-${String(Date.now())}${String(logSequence++)}`
   const agentId = readField(exec.agent, 'id')
   const agent = typeof agentId === 'string' ? { id: agentId } : undefined
-  return startDeployJob(jobs, {
-    name: op.name,
-    args: { ...args, log },
-    call,
-    endpoint,
-    statePath,
-    logPath: `${statePath}/build-${log}.log`,
-    ...(agent?.id === undefined ? {} : { owner: agent.id }),
-    ...(exec.callId === undefined
-      ? {}
-      : {
-          toolCall: {
-            callId: exec.callId,
-            rootCallId: exec.rootCallId ?? exec.callId,
-          },
-        }),
-  })
+  // The log is read from the broker's state directory; without the mount every read is empty, and a
+  // job that looks silent for twelve minutes is worse than one that says why. Readable *and*
+  // searchable, because a directory that exists with the wrong owner reads as nothing, not as an
+  // error — the case where Compose created it as root and the mount looks present.
+  const followable = canRead(statePath)
+  return {
+    id: startDeployJob(jobs, {
+      name: op.name,
+      args: { ...args, log },
+      call,
+      endpoint,
+      statePath,
+      logPath: `${statePath}/build-${log}.log`,
+      ...(agent?.id === undefined ? {} : { owner: agent.id }),
+      ...(exec.callId === undefined
+        ? {}
+        : {
+            toolCall: {
+              callId: exec.callId,
+              rootCallId: exec.rootCallId ?? exec.callId,
+            },
+          }),
+    }),
+    followable,
+  }
 }
 
 function toolName(op: string): string {
@@ -513,9 +549,21 @@ function toolFor(
       const properties = readField(op.input, 'properties')
       const supportsLog = isRecord(properties) && typeof properties['log'] === 'object'
       if (supportsLog && FOLLOWS_BUILD_LOG.has(op.name)) {
-        const id = enqueueDeploy(ctx, op, input, exec, call, endpointForCall, statePath)
+        const { id, followable } = enqueueDeploy(
+          ctx,
+          op,
+          input,
+          exec,
+          call,
+          endpointForCall,
+          statePath,
+        )
         return {
-          text: `started ${id}: ${op.name} runs in the background; follow it with job_output`,
+          text:
+            `started ${id}: ${op.name} runs in the background; follow it with job_output` +
+            (followable
+              ? ''
+              : ` (the broker's state directory is not mounted at ${statePath}, so this job cannot stream the build log; mount it as docker-compose.example.yml does)`),
           truncated: false,
         }
       }

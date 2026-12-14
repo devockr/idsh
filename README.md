@@ -44,6 +44,21 @@ Markdown files are the source — there is nothing to keep in sync.
 
 ## Getting started
 
+Before the first `docker compose up` — on either channel — create the host broker's state directory
+as the user who runs the broker:
+
+```sh
+# mode 700 too: with umask 0002 'mkdir -p' gives 0775, which the broker refuses as group-writable
+install -d -m 700 ~/.local/state/idsh-host
+
+# already root-owned from an earlier rootful 'compose up'?
+sudo chown -R "$(id -u):$(id -g)" ~/.local/state/idsh-host
+chmod 700 ~/.local/state/idsh-host
+```
+
+Compose creates a missing bind source as root, and the broker then cannot write its socket, its audit
+or a build's log there — a deployment that looks healthy until the first operation needs the broker.
+
 1. Provide the host uid/gid (export them, or drop them in a `.env`
    in this directory):
 

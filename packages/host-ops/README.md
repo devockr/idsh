@@ -74,7 +74,8 @@ background deploy fails loudly instead of running synchronously.
 The deployment mounts the broker's state directory at `/run/idsh-host-state` (read-only) for that
 log — that directory also holds `audit.jsonl`. A build's file name cannot be known before the call,
 so mount the directory (or a known `build-<log>.log`), not `build.log`. `statePath` overrides where the log is read from. Killed jobs report `killed` and cancel the
-client call; the broker's own budget (15 minutes) still ends the build if nobody is watching.
+client call; the broker's own budget (30 minutes by default, up to the 60-minute ceiling the caller
+may name with `timeoutMs`) still ends the build if nobody is watching.
 
 ## Not in this package
 

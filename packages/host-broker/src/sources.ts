@@ -32,6 +32,9 @@ import path from 'node:path'
 
 import { openAppendLog } from './append-log.ts'
 import {
+  BUILD_CEILING_MS,
+  BUILD_MARGIN_MS,
+  BUILD_MIN_MS,
   BUILD_TIMEOUT_MS,
   COMPOSE_TIMEOUT_MS,
   DIRECTORY_MODE,
@@ -1776,7 +1779,21 @@ async function restoreClient(staged: Awaited<ReturnType<typeof stageClient>>): P
 async function updateBroker(
   ctx: OpContext,
   target: 'both' | 'container' | 'host',
+  logId: string | undefined,
 ): Promise<string> {
+  // One file per update: the job that started it follows this one, exactly like a build's.
+  const logPath = path.join(
+    ctx.stateDir,
+    logId === undefined ? 'gcb-update.log' : `build-${logId}.log`,
+  )
+  // Validate the destination before the first program. A FIFO at that path would block the first
+  // append inside 'open', and the deployment lock would wait for work that never finishes.
+  const preparedLog = await openAppendLog(logPath)
+  try {
+    await preparedLog.chmod(FILE_MODE)
+  } finally {
+    await preparedLog.close()
+  }
   const checkout = ctx.gcbCheckout
   const composeFiles = ctx.gcbCompose
   const repo = ctx.gcbProbeRepo
@@ -2042,6 +2059,7 @@ async function updateBroker(
       docker(ctx, ['build', '--target', 'client', '-t', clientImage, '.'], 'tail', {
         cwd: checkout,
         timeoutMs: BUILD_TIMEOUT_MS,
+        logPath,
       }),
     )
     done.push(`client: ${clientImage}`)
@@ -2059,6 +2077,7 @@ async function updateBroker(
       docker(ctx, ['build', '--target', 'host', '-t', image, '.'], 'tail', {
         cwd: checkout,
         timeoutMs: BUILD_TIMEOUT_MS,
+        logPath,
       }),
     )
     done.push('build: ok')
@@ -2707,16 +2726,23 @@ export const OPS: readonly OpDefinition[] = [
           enum: BUILD_TARGETS,
           description: 'The build target the preview is for.',
         },
+        timeoutMs: {
+          type: 'integer',
+          description:
+            'Checked like the target and the log, so a bound the build would refuse is seen before the confirmation.',
+        },
       },
       additionalProperties: false,
     },
     // git resolves refs in a second or two, but a slow origin is a build's problem, not a read's.
     timeoutMs: BUILD_TIMEOUT_MS,
     async run(args, ctx) {
-      rejectUnknown(args, ['pr', 'sha', 'for', 'log', 'target'])
+      rejectUnknown(args, ['pr', 'sha', 'for', 'log', 'target', 'timeoutMs'])
       // The whole request is checked here, not only the part this resolves: an argument the build
       // would refuse must not reach the person as a question they cannot answer usefully.
       optionalLog(args)
+      // Validated here too: a bound the build would refuse must not reach the person as a question.
+      buildBound(args)
       const deadline = Date.now() + BUILD_TIMEOUT_MS
       // `deploy.main` builds main; a pinned sha is allowed, a PR is not.
       if (args['for'] === 'deploy.main') {
@@ -2765,7 +2791,7 @@ export const OPS: readonly OpDefinition[] = [
     confirm: true,
     preview: 'deploy.source',
     serial: true,
-    timeoutMs: BUILD_TIMEOUT_MS,
+    timeoutMs: BUILD_CEILING_MS + BUILD_MARGIN_MS,
     input: {
       type: 'object',
       properties: {
@@ -2781,6 +2807,11 @@ export const OPS: readonly OpDefinition[] = [
           type: 'string',
           description: 'Log id this build writes as build-<log>.log; the client follows it.',
         },
+        timeoutMs: {
+          type: 'integer',
+          description:
+            'How long the build may take, in milliseconds (60000-3600000); default 1800000. Only this bound stops the build.',
+        },
         target: {
           type: 'string',
           enum: BUILD_TARGETS,
@@ -2791,13 +2822,14 @@ export const OPS: readonly OpDefinition[] = [
       additionalProperties: false,
     },
     async run(args, ctx) {
-      rejectUnknown(args, ['pr', 'sha', 'log', 'target'])
+      rejectUnknown(args, ['pr', 'sha', 'log', 'target', 'timeoutMs'])
       const log = optionalLog(args)
       const target = args['target'] === undefined ? 'dev' : choice(args, 'target', BUILD_TARGETS)
       if (target === 'base' && (args['pr'] !== undefined || args['sha'] !== undefined)) {
         throw new BrokerFault('bad-argument', 'target base builds main; do not pass pr or sha')
       }
-      const deadline = Date.now() + BUILD_TIMEOUT_MS
+      const bound = buildBound(args)
+      const deadline = Date.now() + bound
       // A base build's only inputs are main's root surface; the answer names what was built rather
       // than a source whose files are not in the image.
       const pin = takePin('deploy.build', args)
@@ -2805,15 +2837,22 @@ export const OPS: readonly OpDefinition[] = [
         throw new BrokerFault('unavailable', 'the preview expired; preview again before building')
       }
       const pinned = pin.kind === 'ok' ? pin.source : undefined
+      // Resolving the source runs inside the same bound, so a deadline reached while it runs is the
+      // build's bound expiring, reported like any other: boundKill keeps an unrelated subprocess
+      // timeout as itself.
       const main =
-        target === 'base' ? (pinned ?? (await resolveMainSource(ctx, deadline))) : undefined
+        target === 'base'
+          ? (pinned ?? (await withinBound(bound, deadline, () => resolveMainSource(ctx, deadline))))
+          : undefined
       const source =
         pinned ??
         (main === undefined
-          ? await resolveBuildSource(ctx, args, deadline)
+          ? await withinBound(bound, deadline, () => resolveBuildSource(ctx, args, deadline))
           : { label: 'main', sha: main.sha, mainSha: main.sha })
       const mainSha = source.mainSha
-      const { previous, failed } = await buildInto(ctx, source, deadline, log, target)
+      const { previous, failed } = await withinBound(bound, deadline, () =>
+        buildInto(ctx, source, deadline, log, target),
+      )
       return target === 'base'
         ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
         : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
@@ -2827,13 +2866,18 @@ export const OPS: readonly OpDefinition[] = [
     confirm: true,
     preview: 'deploy.source',
     serial: true,
-    timeoutMs: BUILD_TIMEOUT_MS,
+    timeoutMs: BUILD_CEILING_MS + BUILD_MARGIN_MS,
     input: {
       type: 'object',
       properties: {
         log: {
           type: 'string',
           description: 'Log id this build writes as build-<log>.log; the client follows it.',
+        },
+        timeoutMs: {
+          type: 'integer',
+          description:
+            'How long the build may take, in milliseconds (60000-3600000); default 1800000. Only this bound stops the build.',
         },
         sha: {
           type: 'string',
@@ -2844,28 +2888,32 @@ export const OPS: readonly OpDefinition[] = [
       additionalProperties: false,
     },
     async run(args, ctx) {
-      rejectUnknown(args, ['log', 'sha'])
+      rejectUnknown(args, ['log', 'sha', 'timeoutMs'])
       const log = optionalLog(args)
       const pin = args['sha']
       if (pin !== undefined && (typeof pin !== 'string' || !/^[0-9a-f]{40}$/u.test(pin))) {
         throw new BrokerFault('bad-argument', 'sha must be a full 40-character commit sha')
       }
       const checkout = requireCheckout(ctx)
-      const deadline = Date.now() + BUILD_TIMEOUT_MS
+      const bound = buildBound(args)
+      const deadline = Date.now() + bound
       const resolvedPin =
         typeof pin === 'string' ? { kind: 'none' as const } : takePin('deploy.main', args)
       if (resolvedPin.kind === 'expired') {
         throw new BrokerFault('unavailable', 'the preview expired; preview again before building')
       }
       const pinned = resolvedPin.kind === 'ok' ? resolvedPin.source : undefined
-      const source = pinned ?? (await resolveMainSource(ctx, deadline))
+      const source =
+        pinned ?? (await withinBound(bound, deadline, () => resolveMainSource(ctx, deadline)))
       if (typeof pin === 'string' && pin !== source.sha) {
         throw new BrokerFault(
           'unavailable',
           'main moved since the preview; preview again before building',
         )
       }
-      const { previous, failed } = await buildInto(ctx, source, deadline, log)
+      const { previous, failed } = await withinBound(bound, deadline, () =>
+        buildInto(ctx, source, deadline, log),
+      )
       const before = await existingContainerId(ctx)
       const expectImage = (await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)) || undefined
       return {
@@ -3056,11 +3104,16 @@ export const OPS: readonly OpDefinition[] = [
           description:
             'Which half to update; default both. A half that is not configured is an error when named.',
         },
+        log: {
+          type: 'string',
+          description: 'Log id this update writes as build-<log>.log; the client follows it.',
+        },
       },
       additionalProperties: false,
     },
     run(args, ctx) {
-      rejectUnknown(args, ['target'])
+      rejectUnknown(args, ['target', 'log'])
+      const log = optionalLog(args)
       const target = text(args, 'target', MAX_PATTERN_CHARS) ?? 'both'
       if (target !== 'both' && target !== 'container' && target !== 'host') {
         throw new BrokerFault(
@@ -3068,7 +3121,7 @@ export const OPS: readonly OpDefinition[] = [
           `target must be both, container or host, got ${JSON.stringify(target)}`,
         )
       }
-      return updateBroker(ctx, target)
+      return updateBroker(ctx, target, log)
     },
   },
   {
@@ -3623,7 +3676,7 @@ async function buildInto(
       return { failed: [] }
     }
     // Recorded before the build, so the tag moving is what makes this the rollback target.
-    const previous = await recordRollback(ctx)
+    const previous = await recordRollback(ctx, deadline)
     await buildImage(ctx, dir, deadline, logId, target)
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
@@ -3676,14 +3729,19 @@ async function prepareBuildSource(
 }
 
 /** Remember the image the container runs now, before a build retags `:dev`. */
-async function recordRollback(ctx: OpContext): Promise<string> {
+/**
+ * Records what a recreate would restore. Its budgets end with the operation's deadline: a budget of
+ * its own could expire after the deadline and be read as the build's bound expiring, which is a
+ * different answer.
+ */
+async function recordRollback(ctx: OpContext, deadline: number): Promise<string> {
   // RepoDigests lives on the image, not on the container: read the id first, then the image.
   const idText = await docker(
     ctx,
     ['inspect', '--type', 'container', '--format', '{{.Image}}', ctx.container],
     'head',
     // Parsed into the rollback target: a docker warning on stderr must not become part of it.
-    { stdoutOnly: true },
+    { stdoutOnly: true, timeoutMs: remaining(deadline) },
   )
   const id = idText.trim().split('\n')[0] ?? ''
   if (id === '') {
@@ -3695,7 +3753,7 @@ async function recordRollback(ctx: OpContext): Promise<string> {
       ctx,
       ['inspect', '--type', 'image', '--format', '{{json .RepoDigests}}', id],
       'head',
-      { stdoutOnly: true },
+      { stdoutOnly: true, timeoutMs: remaining(deadline) },
     )
     const parsed: unknown = JSON.parse(digestsText.trim().split('\n')[0] ?? '[]')
     // A pulled image is one pull away; a local one only exists as its id.
@@ -3815,6 +3873,58 @@ function reapNote(failed: readonly string[]): string {
 }
 
 /** The optional log id a caller picks, so its job can follow exactly this build. */
+/**
+ * The caller's bound for one build, kept inside what the broker will hold open. A cold `:dev` needs
+ * more than the default on slow hardware, and only the caller knows its own box; a bound it names
+ * is what the operation is stopped by, and that stop reads differently from a build that failed.
+ */
+function buildBound(args: Record<string, unknown>): number {
+  const value = args['timeoutMs']
+  if (value === undefined) {
+    return BUILD_TIMEOUT_MS
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new BrokerFault('bad-argument', 'timeoutMs must be an integer number of milliseconds')
+  }
+  if (value < BUILD_MIN_MS || value > BUILD_CEILING_MS) {
+    throw new BrokerFault(
+      'bad-argument',
+      `timeoutMs must be between ${String(BUILD_MIN_MS)} and ${String(BUILD_CEILING_MS)}`,
+    )
+  }
+  return value
+}
+
+/** A build stopped by its own bound, told apart from one that failed on its merits. */
+function boundKill(error: unknown, boundMs: number, deadline: number): unknown {
+  // A program's own timeout (a docker inspect budget, say) is not this build's bound expiring: only
+  // a timeout that arrives at the deadline the caller set is reported as one.
+  if (error instanceof BrokerFault && error.code === 'timeout' && Date.now() >= deadline) {
+    return new BrokerFault(
+      'timeout',
+      `the build was stopped at its ${String(Math.round(boundMs / 1000))} s bound; raise timeoutMs (max ${String(Math.round(BUILD_CEILING_MS / 1000))} s) for a slower box`,
+    )
+  }
+  return error
+}
+
+/**
+ * Runs one step of a build inside the operation's bound. A timeout that arrives at the deadline is
+ * the bound expiring and gets the bound-specific report; a subprocess's own budget keeps its
+ * error.
+ */
+async function withinBound<T>(
+  boundMs: number,
+  deadline: number,
+  step: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await step()
+  } catch (error) {
+    throw boundKill(error, boundMs, deadline)
+  }
+}
+
 function optionalLog(args: Record<string, unknown>): string | undefined {
   const log = args['log']
   if (log === undefined) {

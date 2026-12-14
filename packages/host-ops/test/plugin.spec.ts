@@ -742,6 +742,19 @@ void test('apply carries the configured state path into the job', async () => {
     assert.ok(source !== undefined)
     // The configured directory is where the baseline came from: its history is not replayed.
     assert.equal(source.read(0).text, '')
+    // A path that is not a searchable directory — a plain file, which no user may search, root included
+    // — is not a followed log: say so when the job starts, rather than leaving the caller to watch a
+    // job that reports nothing.
+    const notADirectory = path.join(host, 'not-a-directory')
+    await writeFile(notADirectory, '')
+    const second = context()
+    const secondCtx = withJobs(second.ctx, {
+      start: () => 'deploy-2',
+    })
+    await apply(secondCtx, { socketPath: broker.socketPath, statePath: notADirectory })
+    const unreadable = await second.tools[0].execute({}, { signal: new AbortController().signal })
+    assert.ok(typeof unreadable === 'object' && unreadable !== null && 'text' in unreadable)
+    assert.match(String(unreadable.text), /state directory is not mounted/u)
   } finally {
     await broker.close()
     await rm(host, { recursive: true, force: true })
@@ -803,6 +816,16 @@ void test('a call id the broker would reject is replaced by a safe log name', as
     const log = (JSON.parse(spec.label.slice('deploy.build '.length)) as { log: string }).log
     assert.match(log, /^build-[A-Za-z0-9]+$/u)
     assert.doesNotMatch(log, /call\.1/u)
+    // An id the caller supplied and the broker would refuse is an error, not a reason to start the
+    // job under a different name than the one it asked for.
+    await assert.rejects(
+      built.tools[0].execute(
+        { log: 'not a log id' },
+        { signal: new AbortController().signal, callId: 'call-2' },
+      ),
+      /log must be 1-64 letters/u,
+    )
+    assert.equal(started.length, 1)
   } finally {
     await broker.close()
     await rm(host, { recursive: true, force: true })
