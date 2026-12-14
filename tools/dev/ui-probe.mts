@@ -260,7 +260,6 @@ async function prepareProfile() {
     ...INSTALLS.map((spec): [string, string] => [spec, '--install']),
   ]
   for (const [spec, source] of specs) {
-    // oxlint-disable-next-line no-await-in-loop -- plugins are added to the profile one command at a time
     const r = await run(['plugin', '--profile', PROFILE, 'add', spec])
     process.stdout.write(`install (${source}) ${spec}: ${r.status === 0 ? 'ok' : 'FAILED'}\n`)
     if (r.status !== 0) {
@@ -422,7 +421,6 @@ if (flag('--no-browser')) {
   for (const u of urls) {
     const separator = u.startsWith('/') ? '' : '/'
     const target = u.startsWith('http') ? u : origin + separator + u
-    // oxlint-disable-next-line no-await-in-loop -- probes are requested in order so the report stays paired
     const response = await fetch(target)
     if (response.status >= HTTP_BAD_REQUEST) {
       failed = true

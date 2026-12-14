@@ -175,7 +175,6 @@ async function optionalPath(
 async function firstExisting(candidates: readonly string[]): Promise<string | undefined> {
   for (const candidate of candidates) {
     try {
-      // oxlint-disable-next-line no-await-in-loop -- candidates are probed in preference order; the first hit wins
       await access(candidate, fsConstants.X_OK)
       return candidate
     } catch {
@@ -343,7 +342,6 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     const deadline = Date.now() + DRAIN_TIMEOUT_MS
     // oxlint-disable-next-line no-unmodified-loop-condition -- inFlight is changed by request handlers while this drains
     while (inFlight > 0 && Date.now() < deadline) {
-      // oxlint-disable-next-line no-await-in-loop -- waits for in-flight requests to settle
       await new Promise(resolve => setTimeout(resolve, 50))
     }
   }

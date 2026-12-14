@@ -1,4 +1,3 @@
-/* oxlint-disable no-await-in-loop -- tests run their steps in order so failures and shared state stay deterministic */
 import { strict as assert } from 'node:assert'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'

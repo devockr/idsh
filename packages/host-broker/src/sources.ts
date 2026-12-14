@@ -544,13 +544,11 @@ async function procList(ctx: OpContext, lines: number): Promise<string> {
       continue
     }
     try {
-      // oxlint-disable-next-line no-await-in-loop -- reads /proc one process at a time to bound fd use
       const rawStat = await readFile(path.join(ctx.procDir, name, 'stat'), 'utf8')
       const parsed = parseProcStat(name, rawStat)
       if (parsed === undefined) {
         continue
       }
-      // oxlint-disable-next-line no-await-in-loop -- reads /proc one process at a time to bound fd use
       const status = await readFile(path.join(ctx.procDir, name, 'status'), 'utf8')
       entries.push({ ...parsed, rssKb: readRssKb(status) })
     } catch {
@@ -778,7 +776,6 @@ async function recreatedContainerId(
   deadline: number,
   retry = true,
 ): Promise<string | undefined> {
-  // oxlint-disable no-await-in-loop -- the container id is retried until compose creates it
   for (;;) {
     try {
       const id = (
@@ -801,7 +798,6 @@ async function recreatedContainerId(
     }
     await new Promise(resolve => setTimeout(resolve, RECREATE_POLL_MS))
   }
-  // oxlint-enable no-await-in-loop
 }
 
 /** Poll one container until it is healthy, terminal, or out of time. */
@@ -815,9 +811,7 @@ async function waitForState(
     if (Date.now() >= deadline) {
       break
     }
-    // oxlint-disable-next-line no-await-in-loop -- waits before the next health poll
     await new Promise(resolve => setTimeout(resolve, RECREATE_POLL_MS))
-    // oxlint-disable-next-line no-await-in-loop -- polls the container state
     state = await deploymentState(ctx, id)
   }
   return state
@@ -1050,7 +1044,6 @@ async function realOrResolved(value: string, hops = 0): Promise<string> {
   let head = resolved
   for (;;) {
     try {
-      // oxlint-disable-next-line no-await-in-loop -- walks up missing segments one level at a time
       return path.join(await realpath(head), ...missing.toReversed())
     } catch (error) {
       const parent = path.dirname(head)
@@ -1061,7 +1054,6 @@ async function realOrResolved(value: string, hops = 0): Promise<string> {
       }
       // A dangling link still names where it pointed: follow that instead of treating the link's
       // own name as the missing segment, because the target may be the tree being looked for.
-      // oxlint-disable-next-line no-await-in-loop -- follows a dangling link one hop at a time
       const target = hops < MAX_LINK_HOPS ? await danglingTarget(head) : undefined
       if (target !== undefined) {
         return realOrResolved(path.join(target, ...missing.toReversed()), hops + 1)
@@ -1416,7 +1408,6 @@ async function netSockets(ctx: OpContext, what: SocketWhat): Promise<string> {
       continue
     }
     const { label, args } = SOCKET_RENDER[table]
-    // oxlint-disable-next-line no-await-in-loop -- one command per table, in table order
     const output = await runFixed(ctx, ctx.ssPath, args)
     sections.push(`## ${label}`, output.trimEnd())
   }
@@ -1450,7 +1441,6 @@ async function netStatus(ctx: OpContext, what: NetWhat): Promise<string> {
       continue
     }
     for (const section of NET_RENDER[table]) {
-      // oxlint-disable-next-line no-await-in-loop -- commands run in table order
       const output = await runFixed(ctx, ctx.ipPath, section.args)
       sections.push(`## ${section.label}`, output.trimEnd())
     }
@@ -2376,7 +2366,6 @@ async function ownsDeployment(deployDir: string, pid: number): Promise<boolean> 
       return false
     }
     for (let current = value; ; current = path.dirname(current)) {
-      // oxlint-disable-next-line no-await-in-loop -- walks up the ancestry one directory at a time
       if ((await realpath(current).catch(() => current)) === realDeployment) {
         return true
       }
@@ -2386,7 +2375,6 @@ async function ownsDeployment(deployDir: string, pid: number): Promise<boolean> 
     }
   }
   for (const arg of cmdline.split('\0')) {
-    // oxlint-disable-next-line no-await-in-loop -- arguments are checked in order; the first match wins
     if (await namesDeployment(arg)) {
       return true
     }
@@ -2464,9 +2452,7 @@ async function pinHostBroker(ctx: OpContext, deployDir: string, sha: string): Pr
   const pinned = `app.ref is pinned to ${sha.slice(0, 12)}`
   try {
     for (;;) {
-      // oxlint-disable-next-line no-await-in-loop -- polled until the host broker stages the commit
       const pid = await readPid()
-      // oxlint-disable-next-line no-await-in-loop -- reads the staged commit after the pid appears
       if (pid !== before && alive(pid) && (await stagedSha()) === sha) {
         return `pinned ${sha.slice(0, 12)}; host broker ${String(pid)} (was ${before === undefined ? 'not running' : String(before)})`
       }
@@ -2481,7 +2467,6 @@ async function pinHostBroker(ctx: OpContext, deployDir: string, sha: string): Pr
       }
       // Clamped: a poll that sleeps past the deadline would let the request's own timeout win, and
       // that answer is the one without the log path.
-      // oxlint-disable-next-line no-await-in-loop -- waits before the next pin poll
       await new Promise(resolve =>
         setTimeout(resolve, Math.max(0, Math.min(GCB_HOST_POLL_MS, deadline - Date.now()))),
       )
@@ -2644,7 +2629,6 @@ export const OPS: readonly OpDefinition[] = [
         ['gcb', ['gcb', '--version']],
       ] as const) {
         try {
-          // oxlint-disable-next-line no-await-in-loop -- sequential on purpose; see the note above
           const answer = await docker(ctx, ['exec', id, ...command], 'head', {
             stdoutOnly: true,
             timeoutMs: budget(),
@@ -3214,7 +3198,6 @@ export const OPS: readonly OpDefinition[] = [
       // Synchronous on purpose: a failed step must be the answer, not a silent no-op behind it.
       // Each step gets what is left of the one budget, like the build.
       for (const step of brokerUpdate(ctx, source)) {
-        // oxlint-disable-next-line no-await-in-loop -- steps run in order; a failure is the answer
         await runFixed(ctx, step.program, step.args, {
           timeoutMs: remaining(deadline),
           ...(step.cwd === undefined ? {} : { cwd: step.cwd }),
@@ -3872,7 +3855,6 @@ async function reapImages(
       break
     }
     try {
-      // oxlint-disable-next-line no-await-in-loop -- removes images one at a time and collects failures
       await docker(ctx, ['image', 'rm', id], 'tail', { timeoutMs: timeoutMs() })
     } catch (error) {
       failed.push(`${id}: ${messageOf(error)}`)

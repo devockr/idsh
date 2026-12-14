@@ -64,7 +64,6 @@ const resolveDocker = async (): Promise<string> => {
   ].filter((candidate): candidate is string => typeof candidate === 'string')
   for (const candidate of candidates) {
     try {
-      // oxlint-disable-next-line no-await-in-loop -- candidates are probed in PATH order; the first working one wins
       await run(candidate, ['version'])
       return candidate
     } catch {
@@ -73,7 +72,6 @@ const resolveDocker = async (): Promise<string> => {
   }
   for (const candidate of candidates) {
     try {
-      // oxlint-disable-next-line no-await-in-loop -- candidates are probed in PATH order; the first working one wins
       await fs.access(candidate, fs.constants.X_OK)
       return candidate
     } catch {
@@ -237,7 +235,6 @@ if (warned.length > 0) {
 // is called `gcb` by default, which is now this overlay's name for it as well), and a strict bind
 // source that is not there.
 const project = resolved.name ?? ''
-// oxlint-disable no-await-in-loop -- services are checked in declared order; the first failure is the answer
 for (const [name, other] of Object.entries(resolved.services ?? {})) {
   if (name === 'dsh') {
     continue
@@ -293,7 +290,6 @@ for (const [name, other] of Object.entries(resolved.services ?? {})) {
     }
   }
 }
-// oxlint-enable no-await-in-loop
 
 if (dry) {
   console.log('deploy:dev: --dry, stopping before the recreate')
@@ -356,14 +352,11 @@ const isReady = async (): Promise<boolean> => {
 
 const attempts = Math.ceil(READINESS_WAIT_MS / READINESS_POLL_MS)
 for (let attempt = 1; attempt <= attempts; attempt++) {
-  // oxlint-disable-next-line no-await-in-loop -- readiness poll: each attempt depends on the previous
   if (await isReady()) {
-    // oxlint-disable-next-line no-await-in-loop -- reads the image only after readiness
     const runningImage = await docker(['inspect', 'dsh', '--format', '{{.Config.Image}}'])
     console.log(`deploy:dev: up — ${runningImage.trim()}`)
     process.exit(0)
   }
-  // oxlint-disable-next-line no-await-in-loop -- waits before the next readiness poll
   await sleep(READINESS_POLL_MS)
 }
 

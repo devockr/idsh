@@ -223,7 +223,6 @@ if (liveModule) {
   const wasInstalled = new Set(Object.keys(dependencies))
   let changed = false
 
-  // oxlint-disable no-await-in-loop -- companions are synced one at a time so logs and filesystem updates stay ordered
   for (const [name, spec] of Object.entries(bakedManifest.dependencies)) {
     const target = path.join(live, 'node_modules', name)
     const present = await exists(target)
@@ -281,7 +280,6 @@ if (liveModule) {
       changed = true
     }
   }
-  // oxlint-enable no-await-in-loop
 
   if (changed) {
     await atomicReplace(liveManifest, staging =>

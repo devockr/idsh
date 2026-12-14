@@ -96,7 +96,6 @@ const resolveDocker = async (): Promise<string> => {
   ].filter((candidate): candidate is string => typeof candidate === 'string')
   for (const candidate of candidates) {
     try {
-      // oxlint-disable-next-line no-await-in-loop -- candidates are probed in PATH order; the first working one wins
       await run(candidate, ['version'])
       return candidate
     } catch {
@@ -105,7 +104,6 @@ const resolveDocker = async (): Promise<string> => {
   }
   for (const candidate of candidates) {
     try {
-      // oxlint-disable-next-line no-await-in-loop -- candidates are probed in PATH order; the first working one wins
       await fs.access(candidate, fs.constants.X_OK)
       return candidate
     } catch {
@@ -297,7 +295,6 @@ const waitForHealthy = async (): Promise<string> => {
   for (;;) {
     // Ask compose for the container it created: a name guessed here would be nobody's container.
     // `-a`: a container that failed to boot still exists, and its state is the diagnosis.
-    // oxlint-disable-next-line no-await-in-loop -- polls the container compose just created
     const id = await compose(['ps', '-a', '-q', 'dsh'])
       .then(output => (output.trim().split(/\r?\n/u)[0] ?? '').trim())
       .catch(() => '')
@@ -306,7 +303,6 @@ const waitForHealthy = async (): Promise<string> => {
       seen = 'no container'
     } else {
       try {
-        // oxlint-disable-next-line no-await-in-loop -- inspects the container's current state
         seen = (await docker(['inspect', id, '--format', stateFormat])).trim()
       } catch (error) {
         seen = `inspect failed: ${stderrOf(error)}`
@@ -327,7 +323,6 @@ const waitForHealthy = async (): Promise<string> => {
           ' — the previous container may be gone; fix the cause and re-run',
       )
     }
-    // oxlint-disable-next-line no-await-in-loop -- waits before the next readiness poll
     await new Promise(resolve => setTimeout(resolve, POLL_MS))
   }
 }
