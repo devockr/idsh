@@ -79,7 +79,7 @@ globalThis.__ModuleLoader__.load({
     /** Set when this plugin is disposed, and read again before the flag is written. */
     let disposed = false
 
-    // A sign-in attempt this browser started; the host attempt is shared, so another client's
+    // A sign-in attempt this tab started or joined; the host attempt is shared, so another client's
     // waiting attempt must not put the paste panel on a page that has no dialog open.
     let ownAttemptId: string | undefined
     /**
@@ -326,7 +326,7 @@ globalThis.__ModuleLoader__.load({
           headers: { accept: 'application/json', 'content-type': 'application/json' },
           body: JSON.stringify({ url: value }),
         })
-        const body = (await response.json()) as { ok?: unknown; reason?: unknown }
+        const body = (await response.json().catch(() => ({}))) as { ok?: unknown; reason?: unknown }
         if (body.ok === true) {
           say(text.ok)
           input.value = ''
