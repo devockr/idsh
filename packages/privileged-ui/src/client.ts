@@ -71,6 +71,10 @@ globalThis.__ModuleLoader__.load({
     /** Set when this plugin is disposed, and read again before the flag is written. */
     let disposed = false
 
+    // A sign-in attempt this browser started; the host attempt is shared, so another client's
+    // waiting attempt must not put the paste panel on a page that has no dialog open.
+    let ownAttemptId: string | undefined
+
     // A one-glance marker and a console line: the image's build-time patch fails the
     // build when dsh moves, and a runtime patch has to fail just as loudly instead of
     // rotting quietly. `document.body.dataset.idshPrivileged` is the whole report.
@@ -181,7 +185,19 @@ globalThis.__ModuleLoader__.load({
                   typeof callbackOrigin === 'string' && !LOOPBACK_ORIGIN.test(callbackOrigin)
                     ? ACCOUNT_CALLBACK_ORIGIN
                     : callbackOrigin
-                return original(client, origin, loginSource)
+                const remember = (value: unknown): unknown => {
+                  if (isObject(value) && value.ok === true && isObject(value.value)) {
+                    const attempt = value.value.attempt
+                    if (isObject(attempt) && typeof attempt.id === 'string') {
+                      ownAttemptId = attempt.id
+                    }
+                  }
+                  return value
+                }
+                const outcome = original(client, origin, loginSource)
+                return isObject(outcome) && typeof outcome.then === 'function'
+                  ? (outcome as unknown as Promise<unknown>).then(remember)
+                  : remember(outcome)
               }
             },
           })
@@ -202,6 +218,7 @@ globalThis.__ModuleLoader__.load({
       ctx.inject(['accountUi'], scope => {
         const accountUi = serviceOf(scope, 'accountUi')
         if (!isObject(accountUi)) {
+          markAccountLogin('SELF-CHECK-FAILED accountUi is ' + typeof accountUi)
           return
         }
         installAccountPanel(scope, accountUi)
@@ -255,7 +272,7 @@ globalThis.__ModuleLoader__.load({
 
     function isWaiting(accountUi: Record<string, unknown>): boolean {
       const getSnapshot = accountUi.getSnapshot
-      if (typeof getSnapshot !== 'function') {
+      if (typeof getSnapshot !== 'function' || ownAttemptId === undefined) {
         return false
       }
       try {
@@ -265,7 +282,9 @@ globalThis.__ModuleLoader__.load({
         }
         const view = snapshot.view
         const attempt = isObject(view) ? view.attempt : undefined
-        return isObject(attempt) && attempt.phase === 'waiting-browser'
+        return (
+          isObject(attempt) && attempt.id === ownAttemptId && attempt.phase === 'waiting-browser'
+        )
       } catch {
         return false
       }
@@ -307,16 +326,15 @@ globalThis.__ModuleLoader__.load({
     function buildPanel(text: PanelText): HTMLFormElement {
       const form = document.createElement('form')
       form.style.cssText =
-        'position:fixed;left:50%;bottom:12px;transform:translateX(-50%);z-index:2147483000;' +
-        'display:flex;flex-direction:column;gap:8px;width:min(560px,calc(100vw - 24px));' +
-        'box-sizing:border-box;margin:0;padding:12px;border:1px solid rgba(128,128,128,.4);' +
-        'border-radius:10px;background:Canvas;color:CanvasText;box-shadow:0 4px 24px rgba(0,0,0,.35);' +
-        'font:13px/1.5 system-ui,sans-serif'
+        'display:flex;flex-direction:column;gap:8px;width:100%;box-sizing:border-box;' +
+        'margin:0;padding:8px 16px 16px;color:inherit;font:inherit'
       const label = document.createElement('label')
       label.textContent = text.hint
+      label.htmlFor = 'idsh-account-callback-url'
       const row = document.createElement('div')
       row.style.cssText = 'display:flex;gap:8px'
       const input = document.createElement('input')
+      input.id = 'idsh-account-callback-url'
       input.type = 'url'
       input.inputMode = 'url'
       input.placeholder = ACCOUNT_CALLBACK_ORIGIN + '/oauth/callback?...'
@@ -345,21 +363,45 @@ globalThis.__ModuleLoader__.load({
     function installAccountPanel(scope: PluginContext, accountUi: Record<string, unknown>): void {
       const text = panelText()
       let panel: HTMLFormElement | undefined
+      let observer: MutationObserver | undefined
+      const dialogOf = (): HTMLElement | undefined => {
+        const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]')
+        const dialog = dialogs[dialogs.length - 1]
+        return dialog instanceof HTMLElement ? dialog : undefined
+      }
+      const stopWatching = (): void => {
+        observer?.disconnect()
+        observer = undefined
+      }
       const update = (): void => {
-        if (isWaiting(accountUi)) {
-          if (panel === undefined) {
-            panel = buildPanel(text)
-            document.body.append(panel)
-          }
-          panel.hidden = false
-        } else if (panel !== undefined) {
-          panel.remove()
+        if (!isWaiting(accountUi)) {
+          stopWatching()
+          panel?.remove()
           panel = undefined
+          return
         }
+        // The dialog is rendered by the account plugin; the panel lives inside it so the modal's
+        // focus scope can reach the field. Watch for the dialog, and for it re-rendering over the
+        // panel while the attempt is still waiting.
+        if (observer === undefined) {
+          observer = new MutationObserver(update)
+          observer.observe(document.body, { childList: true, subtree: true })
+        }
+        if (panel !== undefined && panel.isConnected) {
+          return
+        }
+        panel = undefined
+        const dialog = dialogOf()
+        if (dialog === undefined) {
+          return
+        }
+        panel = buildPanel(text)
+        dialog.append(panel)
       }
       const off = subscribe(scope, 'account-ui/change', update)
       scope.effect(() => () => {
         off?.()
+        stopWatching()
         panel?.remove()
         panel = undefined
       })

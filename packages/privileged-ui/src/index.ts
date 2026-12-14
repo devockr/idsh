@@ -1,4 +1,6 @@
 import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import { isIP } from 'node:net'
 
 /**
  * Host half. The decision this package carries is made in the browser (see ./client), because that
@@ -34,7 +36,8 @@ const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
 
 interface RouteRequest {
   method?: string
-  socket?: { localAddress?: string; localPort?: number }
+  headers?: Record<string, string | string[] | undefined>
+  socket?: { localAddress?: string; localPort?: number; encrypted?: boolean }
 }
 
 interface CallbackRequest extends RouteRequest {
@@ -113,6 +116,18 @@ async function bodyOf(request: CallbackRequest): Promise<unknown> {
  * Its temporary `webserver/request` listener answers before route admission, so this is the same
  * request the browser would have made had the loopback address been reachable from it.
  */
+function serverNameOf(headers: RouteRequest['headers']): string | undefined {
+  const raw = headers?.host
+  const host = Array.isArray(raw) ? raw[0] : raw
+  if (host === undefined) {
+    return undefined
+  }
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/u.exec(host)
+  const name = bracketed?.[1] ?? host.replace(/:\d+$/u, '')
+  // An IP has no name to verify a certificate against; the host option stays the verification name.
+  return name === '' || isIP(name) !== 0 ? undefined : name
+}
+
 function replayCallback(request: RouteRequest, callback: URL): Promise<number> {
   const socket = request.socket
   const host = socket?.localAddress
@@ -120,8 +135,13 @@ function replayCallback(request: RouteRequest, callback: URL): Promise<number> {
   if (host === undefined || port === undefined) {
     return Promise.reject(new Error('the request carries no local listener address'))
   }
+  // Replay over the transport the listener speaks: HTTPS requires TLS, and the certificate is
+  // still verified — against the host name the incoming request named, not the bind address.
+  const encrypted = socket?.encrypted === true
+  const servername = encrypted ? serverNameOf(request.headers) : undefined
+  const transport = encrypted ? httpsRequest : httpRequest
   return new Promise<number>((resolve, reject) => {
-    const upstream = httpRequest(
+    const upstream = transport(
       {
         host,
         port,
@@ -129,6 +149,7 @@ function replayCallback(request: RouteRequest, callback: URL): Promise<number> {
         path: `${callback.pathname}${callback.search}`,
         headers: { host: callback.host },
         timeout: CALLBACK_TIMEOUT_MS,
+        ...(servername === undefined ? {} : { servername }),
       },
       response => {
         const status = response.statusCode ?? 0

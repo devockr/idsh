@@ -71,8 +71,11 @@ without an SSH tunnel:
    account client calls `startSignIn`, so the authorization page opens as usual.
 2. After the platform login the browser is redirected to that loopback address, which
    cannot load on the device — the full address is in the address bar.
-3. While the attempt is waiting, a small panel appears on the page. Paste that address
-   into it.
+3. While the attempt is waiting, a small panel appears inside the open sign-in dialog — only for
+   an attempt this tab started, since the host attempt is shared and another client's waiting
+   attempt must not put the panel on a page that has no dialog open. Paste that address into
+   it. The form lives inside the dialog so the modal's focus scope reaches its field and its
+   buttons.
 4. The panel posts it to the host half, which validates the loopback `/oauth/callback`
    address and replays it into dsh's own web server with that loopback authority in the
    `Host` header. dsh's temporary `webserver/request` listener, registered by the account
@@ -80,13 +83,16 @@ without an SSH tunnel:
    had reached it.
 
 `document.body.dataset.idshAccountLogin` reports `patched:http://localhost:15081` when the
-rewrite is in place, or `SELF-CHECK-FAILED …` when a dsh change removed the accessor it
-patches. A page already on a loopback origin needs no wrapper and does not get one. The
-15081 loopback port is only a redirect target: nothing listens there.
+accessor rewrite is in place, or `SELF-CHECK-FAILED …` when the accessor is missing, is not
+writable, or the `remote.account` / `accountUi` service resolves to something unexpected. A
+missing `accountUi` service or a changed snapshot shape simply leaves the panel absent without
+changing the marker. A page already on a loopback origin needs no wrapper and does not get one.
+The 15081 loopback port is only a redirect target: nothing listens there.
 
-This depends on dsh internals (the `remote.account` namespace accessor and `accountUi`
-service, and the account plugin's `webserver/request` callback listener). A dsh upgrade can
-invalidate it; the self-check marker and the tests fail loudly instead of a silent no-op.
+This depends on dsh internals (the `remote.account` namespace accessor, the `accountUi`
+service and the account plugin's `webserver/request` callback listener). A dsh upgrade can
+invalidate it. The marker covers the accessor patch only, and the tests run against a fabricated
+context and HTTP listener rather than dsh's real services, so they do not catch every such change.
 
 ## Install
 
