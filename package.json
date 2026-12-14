@@ -74,11 +74,6 @@
     "typescript-eslint": "^8.71.2",
     "vite": "^8.3.4"
   },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "simple-git-hooks"
-    ]
-  },
   "typeCoverage": {
     "atLeast": 100,
     "detail": true,

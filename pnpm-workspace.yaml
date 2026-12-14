@@ -5,6 +5,8 @@ packages:
   - image
 allowBuilds:
   unrs-resolver: false
+  # installs the git hooks from postinstall; a frozen install fails without it
+  simple-git-hooks: true
 minimumReleaseAgeExclude:
   - '@1stg/*'
   - '@deepseek-ai/*'
