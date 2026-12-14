@@ -1,6 +1,6 @@
 ---
-"@idsh/privileged-ui": patch
-"@idsh/image": patch
+"@idsh/privileged-ui": minor
+"@idsh/image": minor
 ---
 
 Let the DeepSeek account sign-in finish from a reverse-proxied page
