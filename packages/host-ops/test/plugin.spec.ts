@@ -816,6 +816,16 @@ void test('a call id the broker would reject is replaced by a safe log name', as
     const log = (JSON.parse(spec.label.slice('deploy.build '.length)) as { log: string }).log
     assert.match(log, /^build-[A-Za-z0-9]+$/u)
     assert.doesNotMatch(log, /call\.1/u)
+    // An id the caller supplied and the broker would refuse is an error, not a reason to start the
+    // job under a different name than the one it asked for.
+    await assert.rejects(
+      built.tools[0].execute(
+        { log: 'not a log id' },
+        { signal: new AbortController().signal, callId: 'call-2' },
+      ),
+      /log must be 1-64 letters/u,
+    )
+    assert.equal(started.length, 1)
   } finally {
     await broker.close()
     await rm(host, { recursive: true, force: true })

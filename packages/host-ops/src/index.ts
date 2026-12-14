@@ -36,6 +36,9 @@ let logSequence = 0
 
 const FOLLOWS_BUILD_LOG = new Set(['deploy.build', 'deploy.main', 'gcb.authorize', 'gcb.update'])
 
+/** What the broker accepts as a log id: it names the file the build writes. */
+const LOG_ID = /^[\w-]{1,64}$/u
+
 /** The option that approves a destructive operation. */
 const CONFIRM_OPTION = 'Run'
 
@@ -424,11 +427,16 @@ function enqueueDeploy(
 ): DeployJob {
   const jobs = ctx.get('jobs')
   // The caller's id names the file when it gave one: that is the only name it can look up
-  // afterwards.
-  const requested = typeof args['log'] === 'string' ? args['log'] : exec.callId
+  // afterwards. An id the broker would refuse is an error here, while the caller is still
+  // listening — falling back would start a job over a name it cannot use.
+  const requested = args['log']
+  if (requested !== undefined && (typeof requested !== 'string' || !LOG_ID.test(requested))) {
+    throw new Error('host-ops: log must be 1-64 letters, digits, "_" or "-"')
+  }
+  const candidate = typeof requested === 'string' ? requested : exec.callId
   const log =
-    requested !== undefined && /^[\w-]{1,64}$/u.test(requested)
-      ? requested
+    candidate !== undefined && LOG_ID.test(candidate)
+      ? candidate
       : `build-${String(Date.now())}${String(logSequence++)}`
   const agentId = readField(exec.agent, 'id')
   const agent = typeof agentId === 'string' ? { id: agentId } : undefined
