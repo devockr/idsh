@@ -1,6 +1,7 @@
 import type { ChangeRequestRef, ForgeRepository } from './types.ts'
 
 const SEGMENT = /^[A-Za-z0-9_.-]+$/u
+const GIT_SUFFIX = '.git'
 
 /** Whether a GitHub owner or repository name can be inlined into a gcb request. */
 export const isSegment = (value: string): boolean => SEGMENT.test(value)
@@ -28,19 +29,57 @@ export interface ParsedPullRequest {
  */
 export const parseRemoteUrl = (url: string): ParsedRemote | undefined => {
   const trimmed = url.trim()
-  const scheme =
-    /^https?:\/\/(?:[^@/]+@)?([^/:]+(?::\d+)?)\/(.+)$/iu.exec(trimmed) ??
-    /^(?:ssh|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/iu.exec(trimmed)
-  const scp = scheme === null ? /^(?:[^@/:]+@)?([^/:]+):(?!\/\/)(.+)$/u.exec(trimmed) : null
-  const match = scheme ?? scp
-  if (match === null) {
+  const scheme = /^(https?|ssh|git):\/\//iu.exec(trimmed)
+  let host: string
+  let path: string
+  if (scheme === null) {
+    const colon = trimmed.indexOf(':')
+    if (colon <= 0 || trimmed[colon + 1] === '/') {
+      return undefined
+    }
+    const authority = trimmed.slice(0, colon)
+    const at = authority.lastIndexOf('@')
+    host = at >= 0 ? authority.slice(at + 1) : authority
+    path = trimmed.slice(colon + 1)
+  } else {
+    const rest = trimmed.slice(scheme[0].length)
+    const slash = rest.indexOf('/')
+    if (slash <= 0) {
+      return undefined
+    }
+    const authority = rest.slice(0, slash)
+    const at = authority.lastIndexOf('@')
+    host = at >= 0 ? authority.slice(at + 1) : authority
+    if (scheme[1]?.toLowerCase() === 'http' || scheme[1]?.toLowerCase() === 'https') {
+      if (host === '') {
+        return undefined
+      }
+    } else {
+      const colon = host.indexOf(':')
+      if (colon >= 0) {
+        host = host.slice(0, colon)
+      }
+    }
+    path = rest.slice(slash + 1)
+  }
+  if (host === '' || host.includes('/') || host.includes('@') || /\s/u.test(host)) {
     return undefined
   }
-  const [, host = '', path = ''] = match
-  const parts = path
-    .replace(/\/+$/u, '')
-    .replace(/\.git$/iu, '')
-    .split('/')
+  const portColon = host.indexOf(':')
+  if (
+    portColon >= 0 &&
+    (host.indexOf(':', portColon + 1) >= 0 || !/^\d+$/u.test(host.slice(portColon + 1)))
+  ) {
+    return undefined
+  }
+  let trimmedPath = path
+  while (trimmedPath.endsWith('/')) {
+    trimmedPath = trimmedPath.slice(0, -1)
+  }
+  if (trimmedPath.toLowerCase().endsWith(GIT_SUFFIX)) {
+    trimmedPath = trimmedPath.slice(0, -GIT_SUFFIX.length)
+  }
+  const parts = trimmedPath.split('/')
   if (parts.length !== 2) {
     return undefined
   }
