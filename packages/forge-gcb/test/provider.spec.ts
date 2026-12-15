@@ -583,6 +583,19 @@ void test('fetchChecks reads a full inspect snapshot', async () => {
   })
 })
 
+void test('truncated gcb gh output becomes too-large instead of partial data', async () => {
+  await withFake(
+    { 'repo file': { stdout: 'part of the file\n[output truncated]\n' } },
+    async fake => {
+      const provider = createProvider(optionsFor(fake.command))
+      assert.deepEqual(await provider.fileText(ref(7), COMMIT, 'a.ts', signal), {
+        code: 'too-large',
+        message: 'gcb gh action output was truncated',
+      })
+    },
+  )
+})
+
 void test('read-only actions refuse without calling gcb', async () => {
   await withFake({}, async fake => {
     const provider = createProvider(optionsFor(fake.command))

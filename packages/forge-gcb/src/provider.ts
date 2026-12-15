@@ -40,6 +40,8 @@ export interface ProviderOptions {
 
 const READ_ONLY_MESSAGE =
   'the gcb gh forge provider is read-only in this build; markReady and merge are not available yet'
+const TRUNCATION_MARKER = '[output truncated]'
+const TRUNCATION_WARNING = 'the action output was truncated'
 
 const keyOf = (ref: ChangeRequestRef): ChangeRequestKey =>
   `${ref.repository.forge}:${ref.repository.host}/${ref.repository.owner}/${ref.repository.name}#${String(ref.number)}`.toLowerCase()
@@ -151,6 +153,12 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
   > => {
     try {
       const result = await client.run(args, signal)
+      if (result.stdout.includes(TRUNCATION_MARKER) || result.stderr.includes(TRUNCATION_WARNING)) {
+        return {
+          ok: false,
+          failure: { code: 'too-large', message: 'gcb gh action output was truncated' },
+        }
+      }
       if (result.exitCode !== 0) {
         return { ok: false, failure: failureFromResult(result) }
       }

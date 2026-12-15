@@ -46,4 +46,6 @@ This package owns the GitHub→DSH mapping: gcb returns GitHub-native PR fields 
 them to DSH's `ChangeRequestBrief`/`ChangeRequestSnapshot`, normalizes checks, reviewers and merge
 states, and turns gcb/gh errors into DSH's `ForgeFailure.code` values. A missing `gcb`, an
 unconfigured host or a malformed answer maps to a typed failure rather than throwing except where
-the DSH contract requires `findByHead` to throw.
+the DSH contract requires `findByHead` to throw. A `gcb gh` output marked as truncated (or with the
+broker's truncation warning) becomes `too-large` rather than being passed on as a partial snapshot,
+diff or file.
