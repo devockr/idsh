@@ -133,8 +133,6 @@ const optionsFor = (
   hosts: ['github.com'],
   timeoutMs: 2_000,
   maxOutputBytes: 1_000_000,
-  snapshotBatchSize: 8,
-  briefBatchSize: 25,
   ...overrides,
 })
 
@@ -156,8 +154,6 @@ void test('configuration applies defaults and validates values', () => {
     hosts: ['github.com'],
     timeoutMs: 30_000,
     maxOutputBytes: 8_388_608,
-    snapshotBatchSize: 8,
-    briefBatchSize: 25,
   })
   assert.deepEqual(resolveOptions({ hosts: ['GitHub.com', 'github.com'], account: ' alice ' }), {
     command: 'gcb',
@@ -165,14 +161,11 @@ void test('configuration applies defaults and validates values', () => {
     account: 'alice',
     timeoutMs: 30_000,
     maxOutputBytes: 8_388_608,
-    snapshotBatchSize: 8,
-    briefBatchSize: 25,
   })
   assert.throws(() => resolveOptions({ gcbCommand: ' ' }), /gcbCommand must not be empty/u)
   assert.throws(() => resolveOptions({ hosts: [] }), /at least one host/u)
   assert.throws(() => resolveOptions({ hosts: ['not a host'] }), /invalid host/u)
   assert.throws(() => resolveOptions({ timeoutMs: 0 }), /timeoutMs/u)
-  assert.throws(() => resolveOptions({ snapshotBatchSize: 101 }), /snapshotBatchSize/u)
 })
 
 void test('provider registers through the forge service with the configured hosts', () => {
@@ -189,6 +182,8 @@ void test('provider registers through the forge service with the configured host
   assert.equal(registered?.forge, 'github')
   assert.equal(registered?.label, 'GitHub')
   assert.deepEqual(registered?.hosts, ['github.com'])
+  assert.equal(registered?.snapshotBatchSize, 1)
+  assert.equal(registered?.briefBatchSize, 1)
 })
 
 void test('URL mapping only serves configured hosts', () => {
@@ -525,7 +520,6 @@ void test('diff checks the brief head and then calls pr diff', async () => {
         '--host',
         'github.com',
         '--as-user',
-        '--patch',
       ])
     },
   )

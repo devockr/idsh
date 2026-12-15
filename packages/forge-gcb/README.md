@@ -28,14 +28,14 @@ re-resolve bundles).
 `gcbCommand` defaults to `gcb` and the socket comes from the container's `GIT_BROKER_SOCKET`
 environment, just like any other gcb call. `hosts` defaults to `github.com`. `account` is an
 optional host gh account login, passed as `gcb gh --as-user=<login>`; absent passes bare
-`--as-user`, gcb's authorized person. `timeoutMs`, `maxOutputBytes`, `snapshotBatchSize` and
-`briefBatchSize` default to 30 seconds, 8 MiB, 8 and 25; the batch sizes cap the DSH registry's
-per-call refs and this provider never sends more than 100 refs in one DSH call.
+`--as-user`, gcb's authorized person. `timeoutMs` and `maxOutputBytes` default to 30 seconds and
+8 MiB. The provider advertises one ref per polling call: each ref is a separate `gcb gh`
+subprocess, and one ref per call keeps every part inside DSH's 30-second polling deadline.
 
 ## Shape
 
 Provider reads map to catalogued `gcb gh` actions: `pr inspect` (with `--brief` for briefs and the
-diff head check), `pr list --head` for `findByHead`, `pr diff --patch` for `diff`, `repo file` for
+diff head check), `pr list --head` for `findByHead`, `pr diff` (unified diff) for `diff`, `repo file` for
 `fileText` and `auth status --hostname` for `readiness`. gcb owns the fixed queries/endpoints, the
 repository allowlist, the identity and its audit; this plugin never sends a query or endpoint from
 the container. The first cut is read-only; `markReady` and `merge` report a typed failure and

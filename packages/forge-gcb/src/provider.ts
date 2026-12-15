@@ -36,8 +36,6 @@ export interface ProviderOptions {
   readonly account?: string
   readonly timeoutMs: number
   readonly maxOutputBytes: number
-  readonly snapshotBatchSize: number
-  readonly briefBatchSize: number
 }
 
 const READ_ONLY_MESSAGE =
@@ -219,8 +217,10 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
     hosts: [...served],
     label: 'GitHub',
     changeRequestNoun: 'pull-request',
-    snapshotBatchSize: options.snapshotBatchSize,
-    briefBatchSize: options.briefBatchSize,
+    // Each ref is a separate `gcb gh` subprocess; one ref per polling call keeps every part inside
+    // DSH's 30-second deadline.
+    snapshotBatchSize: 1,
+    briefBatchSize: 1,
 
     repositoryFromRemote(url: string): ForgeRepository | undefined {
       const parsed = parseRemoteUrl(url)
@@ -483,7 +483,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
           message: `the pull request head moved from ${headSha} to ${current.data.headRefOid}`,
         }
       }
-      const args = ['pr', 'diff', String(checkedRef(ref).number), ...repositoryArgs(ref), '--patch']
+      const args = ['pr', 'diff', String(checkedRef(ref).number), ...repositoryArgs(ref)]
       const outcome = await runText(args, signal)
       if (!outcome.ok) {
         return outcome.failure

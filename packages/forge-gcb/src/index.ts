@@ -38,19 +38,12 @@ export interface Config {
   readonly timeoutMs?: number
   /** The largest gcb stdout this process accepts, in bytes. */
   readonly maxOutputBytes?: number
-  /** Most pull requests one snapshot read asks for. */
-  readonly snapshotBatchSize?: number
-  /** Most pull requests one brief read asks for. */
-  readonly briefBatchSize?: number
 }
 
 const HOST = /^[a-z\d](?:[a-z\d-]*[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]*[a-z\d])?)*(?::\d+)?$/u
 const MAX_TIMER_MS = 2_147_483_647
 const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_OUTPUT_BYTES = 8_388_608
-const DEFAULT_SNAPSHOT_BATCH_SIZE = 8
-const DEFAULT_BRIEF_BATCH_SIZE = 25
-const MAX_FORGE_REFS = 100
 
 const positiveInteger = (
   value: number | undefined,
@@ -102,18 +95,6 @@ export const resolveOptions = (config: Config = {}): ProviderOptions => {
       DEFAULT_MAX_OUTPUT_BYTES,
       'maxOutputBytes',
       MAX_TIMER_MS,
-    ),
-    snapshotBatchSize: positiveInteger(
-      config.snapshotBatchSize,
-      DEFAULT_SNAPSHOT_BATCH_SIZE,
-      'snapshotBatchSize',
-      MAX_FORGE_REFS,
-    ),
-    briefBatchSize: positiveInteger(
-      config.briefBatchSize,
-      DEFAULT_BRIEF_BATCH_SIZE,
-      'briefBatchSize',
-      MAX_FORGE_REFS,
     ),
   }
 }
