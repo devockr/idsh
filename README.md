@@ -1,6 +1,6 @@
 # idsh
 
-[![GitHub Actions](https://github.com/devockr/idsh/workflows/CI/badge.svg)](https://github.com/devockr/idsh/actions/workflows/ci.yml)
+[![GitHub Actions](https://github.com/devockr/idsh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/devockr/idsh/actions/workflows/ci.yml?query=branch%3Amain)
 [![GitHub release](https://img.shields.io/github/release/devockr/idsh)](https://github.com/devockr/idsh/releases)
 [![Docker image version](https://img.shields.io/docker/v/devockr/idsh?sort=semver)](https://hub.docker.com/r/devockr/idsh/tags)
 [![Docker image size](https://img.shields.io/docker/image-size/devockr/idsh)](https://hub.docker.com/r/devockr/idsh)
