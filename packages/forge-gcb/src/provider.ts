@@ -40,7 +40,6 @@ export interface ProviderOptions {
 
 const READ_ONLY_MESSAGE =
   'the gcb gh forge provider is read-only in this build; markReady and merge are not available yet'
-const TRUNCATION_MARKER = '[output truncated]'
 const TRUNCATION_WARNING = 'the action output was truncated'
 
 const keyOf = (ref: ChangeRequestRef): ChangeRequestKey =>
@@ -91,13 +90,6 @@ const failureFromError = (error: unknown): ForgeFailure =>
   error instanceof GcbInvocationError
     ? { code: error.code, message: error.message }
     : { code: 'unavailable', message: error instanceof Error ? error.message : String(error) }
-
-const normalizeFailure = (value: unknown): ForgeFailure => {
-  if (!isRecord(value) || typeof value.code !== 'string' || typeof value.message !== 'string') {
-    return { code: 'unavailable', message: 'gcb returned an invalid failure' }
-  }
-  return { code: failureCodeFromMessage(value.message), message: value.message }
-}
 
 const checkedRef = (ref: ChangeRequestRef): ChangeRequestRef => {
   const { repository } = ref
@@ -153,7 +145,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
   > => {
     try {
       const result = await client.run(args, signal)
-      if (result.stdout.includes(TRUNCATION_MARKER) || result.stderr.includes(TRUNCATION_WARNING)) {
+      if (result.stderr.includes(TRUNCATION_WARNING)) {
         return {
           ok: false,
           failure: { code: 'too-large', message: 'gcb gh action output was truncated' },
@@ -272,14 +264,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
           results.set(key, outcome.failure)
           continue
         }
-        try {
-          results.set(key, snapshotOf(checkedRef(ref), outcome.data))
-        } catch (error) {
-          results.set(key, {
-            code: 'unavailable',
-            message: error instanceof Error ? error.message : String(error),
-          })
-        }
+        results.set(key, snapshotOf(checkedRef(ref), outcome.data))
       }
       return results
     },
@@ -298,14 +283,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
           results.set(key, outcome.failure)
           continue
         }
-        try {
-          results.set(key, briefOf(checkedRef(ref), outcome.data))
-        } catch (error) {
-          results.set(key, {
-            code: 'unavailable',
-            message: error instanceof Error ? error.message : String(error),
-          })
-        }
+        results.set(key, briefOf(checkedRef(ref), outcome.data))
       }
       return results
     },
@@ -319,14 +297,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       if (!outcome.ok) {
         return outcome.failure
       }
-      try {
-        return snapshotOf(checkedRef(ref), outcome.data)
-      } catch (error) {
-        return {
-          code: 'unavailable',
-          message: error instanceof Error ? error.message : String(error),
-        }
-      }
+      return snapshotOf(checkedRef(ref), outcome.data)
     },
 
     async findByHead(
@@ -363,7 +334,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       ]
       const outcome = await runGh(args, signal)
       if (!outcome.ok) {
-        throw new Error(normalizeFailure(outcome.failure).message)
+        throw new Error(outcome.failure.message)
       }
       let parsed: unknown
       try {
