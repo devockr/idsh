@@ -61,7 +61,8 @@ const checkedRef = (ref: ChangeRequestRef): ChangeRequestRef => {
 const checkedNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
 
-const resultsOf = (value: unknown): readonly unknown[] | undefined => arrayOf(value)
+const resultsOf = (value: unknown): readonly unknown[] | undefined =>
+  isRecord(value) ? arrayOf(value.results) : undefined
 
 const readinessOf = (value: unknown): ForgeReadiness | undefined => {
   if (!isRecord(value) || typeof value.state !== 'string') {

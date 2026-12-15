@@ -114,10 +114,12 @@ void test('fetch asks gcb snapshots and maps ordered results and per-ref failure
     {
       snapshots: {
         ok: true,
-        result: [
-          { snapshot: { ref: ref(1), title: 'One' } },
-          { failure: { code: 'not-found', message: 'no such pull request' } },
-        ],
+        result: {
+          results: [
+            { snapshot: { ref: ref(1), title: 'One' } },
+            { failure: { code: 'not-found', message: 'no such pull request' } },
+          ],
+        },
       },
     },
     async fake => {
@@ -174,7 +176,7 @@ void test('an operation-level failure fails every requested ref', async () => {
 })
 
 void test('a malformed snapshot result fails the requested refs', async () => {
-  await withFake({ snapshots: { ok: true, result: [] } }, async fake => {
+  await withFake({ snapshots: { ok: true, result: { results: [] } } }, async fake => {
     const provider = createProvider(optionsFor(fake.command))
     const results = await provider.fetch([ref(1)], signal)
     assert.deepEqual(results.get('github:github.com/owner/repo#1'), {
@@ -316,7 +318,7 @@ void test('fetchChecks reads a single snapshot', async () => {
     {
       snapshots: {
         ok: true,
-        result: [{ snapshot: { ref: ref(1), checksRollup: 'success' } }],
+        result: { results: [{ snapshot: { ref: ref(1), checksRollup: 'success' } }] },
       },
     },
     async fake => {
@@ -347,14 +349,17 @@ void test('read-only actions refuse without calling gcb', async () => {
 })
 
 void test('transport failures become typed failures', async () => {
-  await withFake({ snapshots: { __delayMs: 500, ok: true, result: [] } }, async fake => {
-    const provider = createProvider(optionsFor(fake.command, { timeoutMs: 50 }))
-    const results = await provider.fetch([ref(1)], signal)
-    assert.equal(
-      (results.get('github:github.com/owner/repo#1') as { code?: string })?.code,
-      'unavailable',
-    )
-  })
+  await withFake(
+    { snapshots: { __delayMs: 500, ok: true, result: { results: [] } } },
+    async fake => {
+      const provider = createProvider(optionsFor(fake.command, { timeoutMs: 50 }))
+      const results = await provider.fetch([ref(1)], signal)
+      assert.equal(
+        (results.get('github:github.com/owner/repo#1') as { code?: string })?.code,
+        'unavailable',
+      )
+    },
+  )
   const missing = createProvider(optionsFor('/nonexistent/forge-gcb-gcb'))
   const results = await missing.fetch([ref(1)], signal)
   assert.deepEqual(results.get('github:github.com/owner/repo#1'), {
