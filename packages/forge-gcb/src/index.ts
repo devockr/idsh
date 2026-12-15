@@ -41,6 +41,7 @@ const DEFAULT_TIMEOUT_MS = 30_000
 const DEFAULT_MAX_OUTPUT_BYTES = 8_388_608
 const DEFAULT_SNAPSHOT_BATCH_SIZE = 8
 const DEFAULT_BRIEF_BATCH_SIZE = 25
+const MAX_FORGE_REFS = 100
 
 const positiveInteger = (
   value: number | undefined,
@@ -97,11 +98,13 @@ export const resolveOptions = (config: Config = {}): ProviderOptions => {
       config.snapshotBatchSize,
       DEFAULT_SNAPSHOT_BATCH_SIZE,
       'snapshotBatchSize',
+      MAX_FORGE_REFS,
     ),
     briefBatchSize: positiveInteger(
       config.briefBatchSize,
       DEFAULT_BRIEF_BATCH_SIZE,
       'briefBatchSize',
+      MAX_FORGE_REFS,
     ),
   }
 }
