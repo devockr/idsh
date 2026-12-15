@@ -608,10 +608,12 @@ void test('transport failures become typed failures', async () => {
   await withFake({ 'pr inspect': { delayMs: 500, json: inspect() } }, async fake => {
     const provider = createProvider(optionsFor(fake.command, { timeoutMs: 50 }))
     const results = await provider.fetch([ref(7)], signal)
-    assert.equal(
-      (results.get('github:github.com/owner/repo#7') as { code?: string })?.code,
-      'unavailable',
-    )
+    const failure = results.get('github:github.com/owner/repo#7') as {
+      code?: string
+      message?: string
+    }
+    assert.equal(failure.code, 'unavailable')
+    assert.match(String(failure.message), /timed out/u)
   })
   const missing = createProvider(optionsFor('/nonexistent/forge-gcb-gcb'))
   const results = await missing.fetch([ref(7)], signal)

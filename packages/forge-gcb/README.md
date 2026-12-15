@@ -8,9 +8,10 @@ The plugin replaces the stock `gh`-backed provider: its bundle patch disables th
 `@deepseek-ai/dsh-experimental-forge-github` row and inserts `@idsh/forge-gcb` into the `forge`
 registry. The official forge registry, forge-session and panel UI stay in use. This layer must come
 after the official forge bundle layer, which inserts `forge-github`; the image bakes the forge bundle
-before the idsh packages. An existing profile that enables the forge bundle later keeps the old
-order, so move `@deepseek-ai/dsh-experimental-forge-bundle` before `@idsh/forge-gcb` in
-`dsh.profile.bundles` and restart (hot reload does not re-resolve bundles).
+before the idsh packages. An existing profile that does not list the official forge bundle must add
+`@deepseek-ai/dsh-experimental-forge-bundle` before `@idsh/forge-gcb` in `dsh.profile.bundles`; one
+that lists it after `@idsh/forge-gcb` must move it before. Restart afterwards (hot reload does not
+re-resolve bundles).
 
 ## Configure
 

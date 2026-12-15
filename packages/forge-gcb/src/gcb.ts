@@ -57,8 +57,8 @@ export class GcbClient {
       }
 
       let settled = false
-      let stdout = ''
-      let stderr = ''
+      const stdoutChunks: Buffer[] = []
+      const stderrChunks: Buffer[] = []
       let stdoutBytes = 0
       let stderrBytes = 0
 
@@ -122,16 +122,20 @@ export class GcbClient {
           finish(new GcbInvocationError('too-large', 'the gcb gh output exceeds maxOutputBytes'))
           return
         }
-        stdout += chunk.toString('utf8')
+        stdoutChunks.push(chunk)
       })
       childStderr.on('data', (chunk: Buffer) => {
         stderrBytes += chunk.length
         if (stderrBytes <= this.options.maxOutputBytes) {
-          stderr += chunk.toString('utf8')
+          stderrChunks.push(chunk)
         }
       })
       child.on('close', exitCode => {
-        finish(undefined, { stdout, stderr, exitCode })
+        finish(undefined, {
+          stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+          stderr: Buffer.concat(stderrChunks).toString('utf8'),
+          exitCode,
+        })
       })
     })
   }

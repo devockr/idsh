@@ -62,8 +62,10 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   no surprise.
 - **The forge panel reads through the broker too.** `@idsh/forge-gcb` replaces the stock
   `forge-github` provider: its bundle patch must follow the official forge bundle layer in
-  `dsh.profile.bundles`, the image enables that bundle before the idsh packages, and an existing
-  profile that enables it later must move it before `@idsh/forge-gcb` (restart, not hot reload).
+  `dsh.profile.bundles`, and the image enables that bundle before the idsh packages. An existing
+  profile that does not list the official forge bundle must add
+  `@deepseek-ai/dsh-experimental-forge-bundle` before `@idsh/forge-gcb`; one that lists it after
+  `@idsh/forge-gcb` must move it before. Restart afterwards (hot reload does not re-resolve bundles).
   Never install `gh` or a token in the container for it; reads use the typed `gcb gh` actions
   (`pr inspect`, `pr list`, `pr diff`, `repo file` and `auth status`).
 - **Machine specifics never get committed.** The real compose file is gitignored; what is tracked
