@@ -56,7 +56,7 @@ export function callBroker(
       onAbort?: () => void
     } = { settled: false }
 
-    const finish = (error: Error | null, answer?: BrokerAnswer): void => {
+    const finish = (error: Error | null, reply?: BrokerAnswer): void => {
       if (state.settled) {
         return
       }
@@ -68,8 +68,8 @@ export function callBroker(
         signal?.removeEventListener('abort', state.onAbort)
       }
       socket.destroy()
-      if (error === null && answer !== undefined) {
-        resolve(answer)
+      if (error === null && reply !== undefined) {
+        resolve(reply)
       } else {
         reject(error ?? new Error('the host broker gave no answer'))
       }

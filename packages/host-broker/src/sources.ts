@@ -315,19 +315,19 @@ function runFixed(
       // The program's own message is the useful part, and docker/df put the cause last: keep the
       // tail of the output, from a line boundary, rather than its opening lines.
       const failure = options.stdoutOnly === true && errors.length > 0 ? errors : buffer
-      const text = (failure.length > 0 ? failure : errors).toString('utf8').trim()
+      const errorText = (failure.length > 0 ? failure : errors).toString('utf8').trim()
       // Only a cut needs a boundary repair: a short message is complete as it stands.
-      const cut = text.length > MAX_ERROR_CHARS
-      let tail = cut ? text.slice(-MAX_ERROR_CHARS) : text
+      const cut = errorText.length > MAX_ERROR_CHARS
+      let messageTail = cut ? errorText.slice(-MAX_ERROR_CHARS) : errorText
       if (cut) {
         // A slice can start on the low half of a surrogate pair.
-        if (/^[\uDC00-\uDFFF]/u.test(tail)) {
-          tail = tail.slice(1)
+        if (/^[\uDC00-\uDFFF]/u.test(messageTail)) {
+          messageTail = messageTail.slice(1)
         }
-        const boundary = tail.indexOf('\n')
-        tail = boundary === -1 ? tail : tail.slice(boundary + 1)
+        const boundary = messageTail.indexOf('\n')
+        messageTail = boundary === -1 ? messageTail : messageTail.slice(boundary + 1)
       }
-      const message = tail.trim()
+      const message = messageTail.trim()
       settle(
         new BrokerFault(
           'unavailable',
@@ -501,15 +501,15 @@ interface ProcEntry {
   readonly comm: string
 }
 
-function parseProcStat(pid: string, stat: string): Omit<ProcEntry, 'rssKb'> | undefined {
-  const open = stat.indexOf('(')
-  const close = stat.lastIndexOf(')')
-  if (open === -1 || close === -1 || close < open) {
+function parseProcStat(pid: string, raw: string): Omit<ProcEntry, 'rssKb'> | undefined {
+  const openIndex = raw.indexOf('(')
+  const close = raw.lastIndexOf(')')
+  if (openIndex === -1 || close === -1 || close < openIndex) {
     return undefined
   }
   // A newline in a comm would add a line that looks like a row of its own; printable Unicode stays.
-  const comm = stat.slice(open + 1, close).replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
-  const fields = stat
+  const comm = raw.slice(openIndex + 1, close).replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
+  const fields = raw
     .slice(close + 2)
     .trim()
     .split(/\s+/u)
@@ -544,8 +544,8 @@ async function procList(ctx: OpContext, lines: number): Promise<string> {
       continue
     }
     try {
-      const stat = await readFile(path.join(ctx.procDir, name, 'stat'), 'utf8')
-      const parsed = parseProcStat(name, stat)
+      const rawStat = await readFile(path.join(ctx.procDir, name, 'stat'), 'utf8')
+      const parsed = parseProcStat(name, rawStat)
       if (parsed === undefined) {
         continue
       }
@@ -697,7 +697,7 @@ interface RecreateState {
 /** Ask docker about one container by id; a container mid-swap is not an error yet. */
 async function deploymentState(ctx: OpContext, id: string): Promise<RecreateState | undefined> {
   try {
-    const text = await docker(
+    const inspect = await docker(
       ctx,
       [
         'inspect',
@@ -709,9 +709,9 @@ async function deploymentState(ctx: OpContext, id: string): Promise<RecreateStat
       // Parsed, so a docker warning on stderr must not become part of the state.
       { stdoutOnly: true },
     )
-    const status = /status=(\S+)/u.exec(text)?.[1]
-    const health = /health=(\S+)/u.exec(text)?.[1] ?? 'none'
-    const image = /image=(\S+)/u.exec(text)?.[1] ?? ''
+    const status = /status=(\S+)/u.exec(inspect)?.[1]
+    const health = /health=(\S+)/u.exec(inspect)?.[1] ?? 'none'
+    const image = /image=(\S+)/u.exec(inspect)?.[1] ?? ''
     // A boot line proves nothing on its own — a container can print it and exit — so the check the
     // compose file declares is what counts, and a container that declares none is not healthy.
     const ok = status === 'running' && health === 'healthy'
@@ -1303,7 +1303,7 @@ function parseRun(tokens: readonly string[]): RunVerdict {
   if (declaration === undefined) {
     throw new BrokerFault(
       'bad-argument',
-      `${JSON.stringify(program)} is not a declared binary; ${Object.keys(RUN_BINARIES).sort().join(', ')}`,
+      `${JSON.stringify(program)} is not a declared binary; ${Object.keys(RUN_BINARIES).toSorted().join(', ')}`,
     )
   }
   const argv: string[] = [program]
@@ -1452,21 +1452,21 @@ async function netStatus(ctx: OpContext, what: NetWhat): Promise<string> {
 
 /** The image recorded before the last build; a build that never ran leaves no target. */
 async function rollbackTarget(ctx: OpContext): Promise<string> {
-  let text: string
+  let record: string
   try {
-    text = await readFile(path.join(ctx.stateDir, 'rollback'), 'utf8')
+    record = await readFile(path.join(ctx.stateDir, 'rollback'), 'utf8')
   } catch {
     throw new BrokerFault('unavailable', 'no rollback target recorded; run deploy.build first')
   }
   // One line, plus the newline recordRollback writes; any other break is a broken file.
-  const lines = text.split('\n')
+  const lines = record.split('\n')
   if (lines.at(-1) === '') {
     lines.pop()
   }
   if (lines.length !== 1) {
     throw new BrokerFault(
       'unavailable',
-      `the rollback file does not name one image: ${JSON.stringify(text)}`,
+      `the rollback file does not name one image: ${JSON.stringify(record)}`,
     )
   }
   const target = (lines[0] ?? '').trim()
@@ -1682,18 +1682,18 @@ async function stageClient(
   if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$/u.test(version)) {
     throw new BrokerFault('unavailable', 'the client image did not report a version')
   }
-  const imageId = (
+  const clientImageId = (
     await docker(ctx, ['image', 'inspect', '--format', '{{.Id}}', image], 'head', {
       stdoutOnly: true,
       timeoutMs: STAGE_QUERY_TIMEOUT_MS,
     })
   ).trim()
-  if (!/^sha256:[0-9a-f]{64}$/u.test(imageId)) {
+  if (!/^sha256:[0-9a-f]{64}$/u.test(clientImageId)) {
     throw new BrokerFault('unavailable', 'the client image has no usable id')
   }
   // A dev rebuild keeps the package version but changes the image id; key the immutable tree by
   // both, or the second build would be dropped as "already published".
-  const identity = `${version}-${imageId.slice('sha256:'.length, 'sha256:'.length + 12)}`
+  const identity = `${version}-${clientImageId.slice('sha256:'.length, 'sha256:'.length + 12)}`
   const root = path.join(mount, 'cache', 'gcb-client')
   await mkdir(root, { recursive: true })
   const uid = process.getuid?.() ?? 0
@@ -2011,8 +2011,8 @@ async function updateBroker(
   // The broker is one container, so a service that asks for replicas is a configuration this cannot
   // verify: `ps -q` lists only running containers, and one stopped replica among two would pass.
   const replicas = await step('read the replica count', async () => {
-    const text = await compose(['config', '--format', 'json'])
-    const parsed: unknown = JSON.parse(text)
+    const configText = await compose(['config', '--format', 'json'])
+    const parsed: unknown = JSON.parse(configText)
     const entry = fieldOf(parsed, 'services', service)
     // `scale` at the service's top level is the short form of `deploy.replicas`; either one asks
     // for more than the single container this operation can verify.
@@ -2393,8 +2393,8 @@ async function pinHostBroker(ctx: OpContext, deployDir: string, sha: string): Pr
   const stagedFile = path.join(deployDir, 'app', 'STAGED.json')
 
   const readPid = async (): Promise<number | undefined> => {
-    const text = await readFile(pidFile, 'utf8').catch(() => '')
-    const pid = Number(text.trim())
+    const pidText = await readFile(pidFile, 'utf8').catch(() => '')
+    const pid = Number(pidText.trim())
     return Number.isInteger(pid) && pid > 0 ? pid : undefined
   }
   const alive = (pid: number | undefined): boolean => {
@@ -2417,9 +2417,9 @@ async function pinHostBroker(ctx: OpContext, deployDir: string, sha: string): Pr
     }
   }
   const stagedSha = async (): Promise<string | undefined> => {
-    const text = await readFile(stagedFile, 'utf8').catch(() => '')
+    const stagedText = await readFile(stagedFile, 'utf8').catch(() => '')
     try {
-      const parsed = JSON.parse(text) as { sha?: unknown }
+      const parsed = JSON.parse(stagedText) as { sha?: unknown }
       return typeof parsed.sha === 'string' ? parsed.sha : undefined
     } catch {
       return undefined
@@ -3468,14 +3468,19 @@ export function findOp(name: string, context?: OpContext): OpDefinition | undefi
 export const DESCRIBE_PROTOCOL = 1
 
 function describeTable(context?: OpContext): unknown[] {
-  return available(context).map(({ name, summary, input, confirm, preview, timeoutMs }) => ({
-    name,
-    summary,
-    input,
-    ...(confirm === true ? { confirm: true } : {}),
-    ...(preview === undefined ? {} : { preview }),
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
-  }))
+  return available(context).map(({ name, summary, input, confirm, preview, timeoutMs }) => {
+    const described: Record<string, unknown> = { name, summary, input }
+    if (confirm === true) {
+      described['confirm'] = true
+    }
+    if (preview !== undefined) {
+      described['preview'] = preview
+    }
+    if (timeoutMs !== undefined) {
+      described['timeoutMs'] = timeoutMs
+    }
+    return described
+  })
 }
 
 /**
@@ -3575,8 +3580,8 @@ function findMain(heads: Array<{ sha: string; ref: string }>): string {
   return main.sha
 }
 
-function parseLsRemote(text: string): Array<{ sha: string; ref: string }> {
-  return text
+function parseLsRemote(output: string): Array<{ sha: string; ref: string }> {
+  return output
     .split('\n')
     .map(line => line.trim())
     .filter(line => line !== '')
@@ -3860,11 +3865,11 @@ async function reapImages(
 
 /** The id a reference resolves to on this daemon, or nothing when it does not resolve here. */
 async function imageId(ctx: OpContext, ref: string, timeoutMs: number): Promise<string> {
-  const text = await docker(ctx, ['image', 'inspect', '--format', '{{.Id}}', ref], 'head', {
+  const describedId = await docker(ctx, ['image', 'inspect', '--format', '{{.Id}}', ref], 'head', {
     stdoutOnly: true,
     timeoutMs,
   }).catch(() => '')
-  return text.trim()
+  return describedId.trim()
 }
 
 /** What the answer says about a sweep that could not finish. */

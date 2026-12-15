@@ -30,13 +30,17 @@ const workspacePackages = async (): Promise<Map<string, string>> => {
     withFileTypes: true,
   })
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) {
-      continue
-    }
-    const manifest = JSON.parse(
-      await fs.readFile(path.join(repo, 'packages', entry.name, 'package.json'), 'utf8'),
-    ) as { name?: string; version?: string }
+  const manifests = await Promise.all(
+    entries
+      .filter(entry => entry.isDirectory())
+      .map(
+        async entry =>
+          JSON.parse(
+            await fs.readFile(path.join(repo, 'packages', entry.name, 'package.json'), 'utf8'),
+          ) as { name?: string; version?: string },
+      ),
+  )
+  for (const manifest of manifests) {
     if (manifest.name && manifest.version) {
       packages.set(manifest.name, manifest.version)
     }

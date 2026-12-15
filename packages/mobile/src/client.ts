@@ -4,6 +4,7 @@
 // files at build time: two CSS rules injected into dist/index.html, a rewritten
 // dist/favicon.svg, and a sed-injected branch inside the composer's keydown handler.
 // Doing them here means the image can ship an untouched dsh and install a package.
+// oxlint-disable-next-line no-underscore-dangle -- dsh's global module loader name
 globalThis.__ModuleLoader__.load({
   id: '@idsh/mobile',
   factory: () => {
@@ -163,10 +164,11 @@ globalThis.__ModuleLoader__.load({
           // here: the teardown list was drained and would never see this one.
           if (disposed) {
             off()
-            return
+            return undefined
           }
           teardown.push(off)
           mark(state + ' icon:ok')
+          return undefined
         })
         .catch((error: unknown) =>
           mark(state + ' icon:' + (error instanceof Error ? error.message : String(error))),

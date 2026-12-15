@@ -20,6 +20,7 @@
 //
 // This is deliberately an exception to a designed boundary. Read the package README
 // before installing it.
+// oxlint-disable-next-line no-underscore-dangle -- dsh's global module loader name
 globalThis.__ModuleLoader__.load({
   id: '@idsh/privileged-ui',
   factory: () => {
@@ -140,14 +141,15 @@ globalThis.__ModuleLoader__.load({
       })
       void mayBePrivileged().then(allowed => {
         if (disposed) {
-          return
+          return undefined
         }
         if (!allowed) {
           mark('SELF-CHECK-FAILED not-a-served-authority:' + location.host)
-          return
+          return undefined
         }
         grant(ctx)
         installAccountLogin(ctx)
+        return undefined
       })
     }
 

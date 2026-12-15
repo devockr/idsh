@@ -2789,9 +2789,9 @@ void test('two sockets with the same name keep separate build roots', async () =
       procDir: host.procDir,
     })
     try {
-      const after = await readdir(path.join(host.root, 'build'))
-      assert.equal(after.length, 2)
-      assert.ok(after.includes(before[0]))
+      const afterBuild = await readdir(path.join(host.root, 'build'))
+      assert.equal(afterBuild.length, 2)
+      assert.ok(afterBuild.includes(before[0]))
     } finally {
       await second.close()
     }
@@ -4217,14 +4217,14 @@ void test('proc.list reads the process table, biggest resident set first', async
   ]) {
     await mkdir(path.join(procDir, pid), { recursive: true })
   }
-  const stat = (pid: string, comm: string, state: string, ppid: number) =>
+  const procStat = (pid: string, comm: string, state: string, ppid: number) =>
     `${pid} (${comm}) ${state} ${ppid} 1 1 0 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
 `
   // A process that exited between its stat and its status: skipped, not an error.
-  await writeFile(path.join(procDir, '30', 'stat'), stat('30', 'gone', 'S', 1))
-  await writeFile(path.join(procDir, '10', 'stat'), stat('10', 'small', 'S', 1))
+  await writeFile(path.join(procDir, '30', 'stat'), procStat('30', 'gone', 'S', 1))
+  await writeFile(path.join(procDir, '10', 'stat'), procStat('10', 'small', 'S', 1))
   await writeFile(path.join(procDir, '10', 'status'), 'VmRSS:\t  1200 kB\n')
-  await writeFile(path.join(procDir, '20', 'stat'), stat('20', 'big one', 'R', 1))
+  await writeFile(path.join(procDir, '20', 'stat'), procStat('20', 'big one', 'R', 1))
   await writeFile(path.join(procDir, '20', 'status'), 'VmRSS:\t  4096 kB\n')
   // A comm with an inner ')' proves the parse uses the last one: 'sd) pam' survives.
   await writeFile(
@@ -4235,12 +4235,12 @@ void test('proc.list reads the process table, biggest resident set first', async
   // A comm cannot forge a row: control characters become spaces.
   await writeFile(
     path.join(procDir, '50', 'stat'),
-    stat('50', 'evil\n   1       1 S      9999 spoofed', 'S', 1),
+    procStat('50', 'evil\n   1       1 S      9999 spoofed', 'S', 1),
   )
   await writeFile(path.join(procDir, '50', 'status'), 'VmRSS:\t  5 kB\n')
   // Equal resident sets are ordered by pid.
   for (const pid of ['60', '61']) {
-    await writeFile(path.join(procDir, pid, 'stat'), stat(pid, 'same', 'S', 1))
+    await writeFile(path.join(procDir, pid, 'stat'), procStat(pid, 'same', 'S', 1))
     await writeFile(path.join(procDir, pid, 'status'), 'VmRSS:\t  500 kB\n')
   }
   // A stat with nothing after the comm, and a non-numeric parent: both rows are dropped.
@@ -4249,20 +4249,20 @@ void test('proc.list reads the process table, biggest resident set first', async
   await writeFile(path.join(procDir, '42', 'stat'), '42 (badppid) S xx 1 0')
   await writeFile(path.join(procDir, '42', 'status'), 'VmRSS:\t  4 kB\n')
   // A line separator (U+2028) folds to a space too: a renderer would draw it as a line break.
-  await writeFile(path.join(procDir, '45', 'stat'), stat('45', 'line\u2028sep', 'S', 1))
+  await writeFile(path.join(procDir, '45', 'stat'), procStat('45', 'line\u2028sep', 'S', 1))
   await writeFile(path.join(procDir, '45', 'status'), 'VmRSS:\t  9 kB\n')
   // A paragraph separator (U+2029) folds as well.
-  await writeFile(path.join(procDir, '46', 'stat'), stat('46', 'para\u2029sep', 'S', 1))
+  await writeFile(path.join(procDir, '46', 'stat'), procStat('46', 'para\u2029sep', 'S', 1))
   await writeFile(path.join(procDir, '46', 'status'), 'VmRSS:\t  7 kB\n')
   // Format controls (Cf) are kept on purpose: ZWJ is one, and emoji names depend on it.
-  await writeFile(path.join(procDir, '47', 'stat'), stat('47', 'a\u200Db', 'S', 1))
+  await writeFile(path.join(procDir, '47', 'stat'), procStat('47', 'a\u200Db', 'S', 1))
   await writeFile(path.join(procDir, '47', 'status'), 'VmRSS:\t  6 kB\n')
   // A printable Unicode name keeps its characters; only control characters are replaced.
-  await writeFile(path.join(procDir, '44', 'stat'), stat('44', '中文', 'S', 1))
+  await writeFile(path.join(procDir, '44', 'stat'), procStat('44', '中文', 'S', 1))
   await writeFile(path.join(procDir, '44', 'status'), 'VmRSS:\t  8 kB\n')
   // A directory whose name is not a pid has a valid stat: only the filter can exclude it.
   await mkdir(path.join(procDir, 'not-a-pid'), { recursive: true })
-  await writeFile(path.join(procDir, 'not-a-pid', 'stat'), stat('1', 'nope', 'S', 1))
+  await writeFile(path.join(procDir, 'not-a-pid', 'stat'), procStat('1', 'nope', 'S', 1))
   await writeFile(path.join(procDir, 'not-a-pid', 'status'), 'VmRSS:\t  7 kB\n')
   const broker = await startBroker({
     socketPath: host.socketPath,
@@ -4307,10 +4307,10 @@ void test('proc.list reads the process table, biggest resident set first', async
     })
     assert.equal((one.result ?? '').split('\n').length, 2)
 
-    for (const lines of [0, MAX_PROC_LINES + 1]) {
+    for (const lineCount of [0, MAX_PROC_LINES + 1]) {
       const refused = await connection.request({
         op: 'proc.list',
-        args: { lines },
+        args: { lines: lineCount },
       })
       assert.equal(refused.ok, false)
       assert.equal(refused.error?.code, 'bad-argument')

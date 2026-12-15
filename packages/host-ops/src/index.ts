@@ -576,12 +576,12 @@ function asOp(value: unknown): DescribedOp {
   if (!isRecord(value)) {
     throw new Error('the broker described an operation that is not an object')
   }
-  const { name, summary, input, confirm, preview, timeoutMs } = value
-  if (typeof name !== 'string' || typeof summary !== 'string' || !isRecord(input)) {
+  const { name: opName, summary, input, confirm, preview, timeoutMs } = value
+  if (typeof opName !== 'string' || typeof summary !== 'string' || !isRecord(input)) {
     throw new Error('the broker described an operation without a name, summary or object input')
   }
   return {
-    name,
+    name: opName,
     summary,
     input,
     ...(confirm === true ? { confirm: true } : {}),

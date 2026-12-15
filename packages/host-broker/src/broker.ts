@@ -340,6 +340,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
   /** Let requests that are already being answered finish before the sockets go. */
   const drain = async (): Promise<void> => {
     const deadline = Date.now() + DRAIN_TIMEOUT_MS
+    // oxlint-disable-next-line no-unmodified-loop-condition -- inFlight is changed by request handlers while this drains
     while (inFlight > 0 && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 50))
     }
@@ -448,16 +449,15 @@ function serve(
         error: 'line-too-long',
       }
       void appendAudit(auditPath, record).then(
-        () => {
+        () =>
           endWith({
             ok: false,
             error: {
               code: 'line-too-long',
               message: `a request line is limited to ${String(MAX_LINE_BYTES)} bytes`,
             },
-          })
-        },
-        () => {
+          }),
+        () =>
           // An unaudited refusal must not look like a refusal that got away with it.
           endWith({
             ok: false,
@@ -465,8 +465,7 @@ function serve(
               code: 'internal',
               message: 'the audit log could not be written',
             },
-          })
-        },
+          }),
       )
     },
   })
@@ -716,11 +715,11 @@ function runOp(
     running.then(
       value => {
         clearTimeout(timer)
-        resolve(value)
+        return resolve(value)
       },
       (error: unknown) => {
         clearTimeout(timer)
-        reject(error)
+        return reject(error)
       },
     )
   })
@@ -802,7 +801,7 @@ function socketIsLive(socketPath: string): Promise<boolean> {
     socket.setTimeout(LIVENESS_TIMEOUT_MS, () => done(true))
     socket.once('connect', () => done(true))
     socket.once('error', (error: NodeJS.ErrnoException) => {
-      done(error.code === 'ECONNREFUSED' || error.code === 'ENOENT' ? false : true)
+      done(error.code !== 'ECONNREFUSED' && error.code !== 'ENOENT')
     })
   })
 }

@@ -264,10 +264,10 @@ function rejectionFor(ctx: HostContext, request: RouteRequest): number | undefin
 }
 
 export function apply(ctx: HostContext): void {
-  ctx.inject(['webServer'], ctx => {
-    const { webServer } = ctx
+  ctx.inject(['webServer'], scope => {
+    const { webServer } = scope
     if (webServer !== undefined) {
-      ctx.effect(() =>
+      scope.effect(() =>
         webServer.register({
           kind: 'exact',
           path: trustedPath,
@@ -292,7 +292,7 @@ export function apply(ctx: HostContext): void {
           },
         }),
       )
-      ctx.effect(() =>
+      scope.effect(() =>
         webServer.register({
           kind: 'exact',
           path: accountCallbackPath,

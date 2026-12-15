@@ -20,8 +20,8 @@ import { promisify } from 'node:util'
 
 const execFileAsync = promisify(execFile)
 const repo = fileURLToPath(new URL('../../', import.meta.url))
-const args = process.argv.slice(2)
-for (const arg of args) {
+const cliArgs = process.argv.slice(2)
+for (const arg of cliArgs) {
   if (!['--dry', '--no-pull'].includes(arg)) {
     console.error(
       `deploy:prod: unknown option ${arg}` +
@@ -32,8 +32,8 @@ for (const arg of args) {
     process.exit(2)
   }
 }
-const dry = args.includes('--dry')
-const noPull = args.includes('--no-pull')
+const dry = cliArgs.includes('--dry')
+const noPull = cliArgs.includes('--no-pull')
 
 const die = (message: string): never => {
   console.error(`deploy:prod: ${message}`)
@@ -143,12 +143,20 @@ if (
   files.push('docker-compose.broker.yml')
 }
 files.push('docker-compose.prod.yml')
-for (const file of files) {
-  try {
-    await fs.access(path.join(repo, file))
-  } catch {
-    die(`${file} is missing next to tools/`)
-  }
+const missing = (
+  await Promise.all(
+    files.map(async file => {
+      try {
+        await fs.access(path.join(repo, file))
+        return undefined
+      } catch {
+        return file
+      }
+    }),
+  )
+).find(file => file !== undefined)
+if (missing !== undefined) {
+  die(`${missing} is missing next to tools/`)
 }
 const hasBroker = files.includes('docker-compose.broker.yml')
 
@@ -321,11 +329,16 @@ const waitForHealthy = async (): Promise<string> => {
 const containerId = await waitForHealthy()
 
 // 4) Say what is running, from the container that just proved itself.
-for (const line of ['dsh', 'gcb'] as const) {
-  try {
-    const answer = await docker(['exec', containerId, line, '--version'], env)
-    console.log(`deploy:prod: dsh: ${line} ${answer.trim()}`)
-  } catch (error) {
-    console.log(`deploy:prod: warning — could not read ${line} — ${stderrOf(error)}`)
-  }
+const readings = await Promise.all(
+  (['dsh', 'gcb'] as const).map(async line => {
+    try {
+      const answer = await docker(['exec', containerId, line, '--version'], env)
+      return `deploy:prod: dsh: ${line} ${answer.trim()}`
+    } catch (error) {
+      return `deploy:prod: warning — could not read ${line} — ${stderrOf(error)}`
+    }
+  }),
+)
+for (const reading of readings) {
+  console.log(reading)
 }

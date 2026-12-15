@@ -24,8 +24,8 @@ interface Package {
   exports?: Record<string, unknown>
 }
 
-const exists = async (path: string): Promise<boolean> => {
-  const stat = await fs.stat(path).catch(() => null)
+const exists = async (target: string): Promise<boolean> => {
+  const stat = await fs.stat(target).catch(() => null)
 
   return stat !== null
 }

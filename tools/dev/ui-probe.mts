@@ -197,20 +197,20 @@ async function bakedSpecs(): Promise<string[]> {
     // Not the image that baked them; there is nothing to inherit.
     return []
   }
-  const specs: string[] = []
-  for (const dir of dirs) {
-    try {
-      const parsed = JSON.parse(
-        await fs.readFile(path.join(root, dir, 'package.json'), 'utf8'),
-      ) as { dsh?: unknown }
-      if (parsed.dsh) {
-        specs.push(`link:${path.join(root, dir)}`)
+  const pluginDirs = await Promise.all(
+    dirs.map(async dir => {
+      try {
+        const parsed = JSON.parse(
+          await fs.readFile(path.join(root, dir, 'package.json'), 'utf8'),
+        ) as { dsh?: unknown }
+        return parsed.dsh ? dir : undefined
+      } catch {
+        // A directory without a readable manifest is not a dsh plugin.
+        return undefined
       }
-    } catch {
-      // A directory without a readable manifest is not a dsh plugin.
-    }
-  }
-  return specs
+    }),
+  )
+  return pluginDirs.filter(dir => dir !== undefined).map(dir => `link:${path.join(root, dir)}`)
 }
 
 /** Say which set is in play: a silent default that installed nothing reads as success. */
@@ -372,14 +372,14 @@ if (flag('--no-browser')) {
   const html = await res.text()
   // The shell injects it as globalThis["__DSH_BOOT__"], with `<` and `&` escaped so a
   // plugin-controlled string cannot break out of the script element.
-  const boot = /globalThis\["__DSH_BOOT__"\]\s*=\s*(\S[\s\S]*?)<\/script>/.exec(html)
-  const graph = (boot?.[1] ?? '').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
+  const bootMatch = /globalThis\["__DSH_BOOT__"\]\s*=\s*(\S[\s\S]*?)<\/script>/.exec(html)
+  const graph = (bootMatch?.[1] ?? '').replaceAll('&quot;', '"').replaceAll('&amp;', '&')
   process.stdout.write(
     `shell       : ${res.status} ${res.headers.get('content-type') ?? ''} ${html.length} bytes\n`,
   )
-  const graphNote = boot ? `${graph.length} bytes` : 'NOT FOUND'
+  const graphNote = bootMatch ? `${graph.length} bytes` : 'NOT FOUND'
   process.stdout.write(`boot graph  : ${graphNote}\n`)
-  if (!boot) {
+  if (!bootMatch) {
     failed = true
     const at = html.search(/__DSH_BOOT__/)
     process.stdout.write(
@@ -421,11 +421,13 @@ if (flag('--no-browser')) {
   for (const u of urls) {
     const separator = u.startsWith('/') ? '' : '/'
     const target = u.startsWith('http') ? u : origin + separator + u
-    const res = await fetch(target)
-    if (res.status >= HTTP_BAD_REQUEST) {
+    const response = await fetch(target)
+    if (response.status >= HTTP_BAD_REQUEST) {
       failed = true
     }
-    process.stdout.write(`  ${res.status} ${res.headers.get('content-type') ?? ''} ${u}\n`)
+    process.stdout.write(
+      `  ${response.status} ${response.headers.get('content-type') ?? ''} ${u}\n`,
+    )
   }
   if (KEEP) {
     process.stdout.write(`kept: ${HOME} (pid ${child?.pid})\n`)

@@ -103,12 +103,20 @@ if (
 }
 files.push('docker-compose.dev.yml')
 const hasBroker = files.includes('docker-compose.broker.yml')
-for (const file of files) {
-  try {
-    await fs.access(path.join(repo, file))
-  } catch {
-    die(`${file} is missing next to tools/`)
-  }
+const missing = (
+  await Promise.all(
+    files.map(async file => {
+      try {
+        await fs.access(path.join(repo, file))
+        return undefined
+      } catch {
+        return file
+      }
+    }),
+  )
+).find(file => file !== undefined)
+if (missing !== undefined) {
+  die(`${missing} is missing next to tools/`)
 }
 
 const env = {
