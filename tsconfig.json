@@ -1,6 +1,7 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
+    "declaration": false,
     "lib": ["ES2023", "DOM"],
     "noEmit": true,
     "outDir": "dist"
