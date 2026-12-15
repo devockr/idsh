@@ -3,16 +3,25 @@ import type { ForgeProvider } from './types.ts'
 
 export type {
   ChangeRequestBrief,
+  ChangeRequestCheck,
+  ChangeRequestIssue,
   ChangeRequestKey,
   ChangeRequestRef,
+  ChangeRequestReviewer,
   ChangeRequestSnapshot,
+  ChangeRequestState,
+  ChecksRollup,
   ForgeActionFailure,
   ForgeFailure,
   ForgeFailureCode,
   ForgeProvider,
   ForgeReadiness,
   ForgeRepository,
+  Mergeability,
+  MergeMethod,
   MergeRequest,
+  ReviewDecision,
+  ReviewVerdict,
 } from './types.ts'
 export { createProvider, type ProviderOptions } from './provider.ts'
 export { changeRequestUrl, fileUrl, parsePullRequestUrl, parseRemoteUrl } from './url.ts'
@@ -23,9 +32,9 @@ export interface Config {
   readonly gcbCommand?: string
   /** The lowercase GitHub hosts this provider serves; `github.com` by default. */
   readonly hosts?: readonly string[]
-  /** A host gh account login the broker should use; absent means its configured default. */
+  /** The host gh account login; absent asks gcb to use its authorized person (`--as-user`). */
   readonly account?: string
-  /** How long one `gcb forge` read may take, in milliseconds. */
+  /** How long one `gcb gh` call may take, in milliseconds. */
   readonly timeoutMs?: number
   /** The largest gcb stdout this process accepts, in bytes. */
   readonly maxOutputBytes?: number

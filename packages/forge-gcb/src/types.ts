@@ -41,10 +41,62 @@ export interface ChangeRequestRef {
 /** Canonical identity of one change request, as DSH's `changeRequestKey` builds it. */
 export type ChangeRequestKey = string
 
-/** A DSH `ChangeRequestBrief` read from gcb; fields pass through unchanged. */
+/** Lifecycle state of a change request. */
+export type ChangeRequestState = 'open' | 'closed' | 'merged'
+
+/** Normalized outcome of one status check. */
+export type CheckState = 'pending' | 'success' | 'failure' | 'neutral' | 'skipped' | 'cancelled'
+
+/** Combined outcome of all checks on the head commit. */
+export type ChecksRollup = 'none' | 'pending' | 'success' | 'failure'
+
+/** Whether the change request can merge into its base without conflicts. */
+export type Mergeability = 'mergeable' | 'conflicting' | 'unknown'
+
+/** Aggregate review outcome required by the host's merge rules. */
+export type ReviewDecision = 'approved' | 'changes-requested' | 'review-required' | 'none'
+
+/** How a merge brings the commits of a change request into its base branch. */
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+
+/** Outcome of a reviewer's latest submitted review. */
+export type ReviewVerdict = 'approved' | 'changes-requested' | 'commented' | 'dismissed'
+
+/** One status check reported for the head commit of a change request. */
+export interface ChangeRequestCheck {
+  readonly name: string
+  readonly state: CheckState
+  readonly url: string | null
+  readonly workflow: string | null
+  readonly startedAt: string | null
+  readonly completedAt: string | null
+  readonly rerun: string | null
+}
+
+/** One account or team asked to review a change request, or one that reviewed it. */
+export interface ChangeRequestReviewer {
+  readonly kind: 'user' | 'bot' | 'team'
+  readonly login: string
+  readonly avatarUrl: string | null
+  readonly requested: boolean
+  readonly codeOwner: boolean
+  readonly verdict: ReviewVerdict | null
+  readonly reviewedSha: string | null
+}
+
+/** One issue linked to a change request. */
+export interface ChangeRequestIssue {
+  readonly repository: ForgeRepository
+  readonly number: number
+  readonly title: string
+  readonly state: 'open' | 'closed'
+  readonly url: string
+}
+
+/** A DSH `ChangeRequestBrief` mapped from a GitHub-native brief. */
 export type ChangeRequestBrief = Readonly<Record<string, unknown>>
 
-/** A DSH `ChangeRequestSnapshot` read from gcb; fields pass through unchanged. */
+/** A DSH `ChangeRequestSnapshot` mapped from a GitHub-native inspect result. */
 export type ChangeRequestSnapshot = Readonly<Record<string, unknown>>
 
 /** The outcome of an action the provider refuses before reaching a host. */

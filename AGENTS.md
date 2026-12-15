@@ -64,7 +64,8 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   `forge-github` provider: its bundle patch must follow the official forge bundle layer in
   `dsh.profile.bundles`, the image enables that bundle before the idsh packages, and an existing
   profile that enables it later must move it before `@idsh/forge-gcb` (restart, not hot reload).
-  Never install `gh` or a token in the container for it; reads use the typed `gcb forge` operations.
+  Never install `gh` or a token in the container for it; reads use the typed `gcb gh` actions
+  (`pr inspect`, `pr list`, `pr diff`, `repo file` and `auth status`).
 - **Machine specifics never get committed.** The real compose file is gitignored; what is tracked
   is `docker-compose.example.yml` for the deployment, `docker-compose.broker.yml` for the broker,
   and the two channel overlays (`docker-compose.dev.yml` for the browser settings,

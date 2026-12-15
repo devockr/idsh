@@ -4,11 +4,21 @@ import path from 'node:path'
 
 /** One request the fake gcb received. */
 export interface FakeRequest {
-  readonly operation: string
-  readonly request: Readonly<Record<string, unknown>>
+  readonly args: readonly string[]
 }
 
-/** A fake `gcb` executable that answers every operation from a fixture table. */
+/** A fixture the fake gcb answers for one command key. */
+export type FakeFixture =
+  | string
+  | {
+      readonly json?: unknown
+      readonly stdout?: string
+      readonly stderr?: string
+      readonly exitCode?: number
+      readonly delayMs?: number
+    }
+
+/** A fake `gcb` executable that answers `gcb gh` commands from a fixture table. */
 export interface FakeGcb {
   readonly command: string
   requests(): Promise<readonly FakeRequest[]>
@@ -23,37 +33,46 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const dir = dirname(fileURLToPath(import.meta.url))
-const [binary, operation, flag, source] = process.argv.slice(2)
-if (binary !== 'forge' || operation === undefined || flag !== '--input' || source !== '-') {
-  process.stdout.write(JSON.stringify({ ok: false, error: { code: 'unsupported', message: 'bad invocation' } }))
+const args = process.argv.slice(2)
+if (args[0] !== 'gh') {
+  process.stderr.write('the fake gcb only answers gcb gh\\n')
   process.exitCode = 2
 } else {
-  let input = ''
-  for await (const chunk of process.stdin) input += chunk
-  let request
-  try {
-    request = JSON.parse(input)
-  } catch {
-    process.stdout.write(JSON.stringify({ ok: false, error: { code: 'unavailable', message: 'bad JSON request' } }))
-    process.exitCode = 0
-    process.exit()
-  }
-  appendFileSync(join(dir, 'requests.jsonl'), JSON.stringify({ operation, request }) + '\\n')
+  appendFileSync(join(dir, 'requests.jsonl'), JSON.stringify({ args }) + '\\n')
+  const domain = args[1] ?? ''
+  const command = args[2] ?? ''
+  const key = domain === 'pr' && command === 'inspect' && args.includes('--brief')
+    ? 'pr inspect --brief'
+    : domain + ' ' + command
   const fixtures = JSON.parse(readFileSync(join(dir, 'fixtures.json'), 'utf8'))
-  const fixture = fixtures[operation]
+  const fixture = fixtures[key]
   if (fixture === undefined) {
-    process.stdout.write(JSON.stringify({ ok: false, error: { code: 'unsupported', message: 'no fixture for ' + operation } }))
+    process.stderr.write('no fixture for ' + key + '\\n')
+    process.exitCode = 1
+  } else if (typeof fixture === 'string') {
+    process.stdout.write(fixture)
   } else {
-    if (typeof fixture === 'object' && fixture !== null && typeof fixture.__delayMs === 'number') {
-      await new Promise(resolve => setTimeout(resolve, fixture.__delayMs))
+    if (typeof fixture.delayMs === 'number') {
+      await new Promise(resolve => setTimeout(resolve, fixture.delayMs))
     }
-    const envelope = typeof fixture === 'object' && fixture !== null && '__envelope' in fixture ? fixture.__envelope : fixture
-    process.stdout.write(JSON.stringify(envelope))
+    if (fixture.json !== undefined) {
+      process.stdout.write(JSON.stringify(fixture.json))
+    } else if (typeof fixture.stdout === 'string') {
+      process.stdout.write(fixture.stdout)
+    }
+    if (typeof fixture.stderr === 'string') {
+      process.stderr.write(fixture.stderr)
+    }
+    if (typeof fixture.exitCode === 'number') {
+      process.exitCode = fixture.exitCode
+    }
   }
 }
 `
 
-export const fakeGcb = async (fixtures: Readonly<Record<string, unknown>>): Promise<FakeGcb> => {
+export const fakeGcb = async (
+  fixtures: Readonly<Record<string, FakeFixture>>,
+): Promise<FakeGcb> => {
   const dir = await mkdtemp(path.join(tmpdir(), 'forge-gcb-test-'))
   const command = path.join(dir, 'gcb')
   await writeFile(path.join(dir, 'fixtures.json'), JSON.stringify(fixtures))

@@ -26,20 +26,22 @@ order, so move `@deepseek-ai/dsh-experimental-forge-bundle` before `@idsh/forge-
 
 `gcbCommand` defaults to `gcb` and the socket comes from the container's `GIT_BROKER_SOCKET`
 environment, just like any other gcb call. `hosts` defaults to `github.com`. `account` is an
-optional host gh account login (the same selection as `gcb --as-user <login>`); absent means the
-broker's configured default identity. `timeoutMs`, `maxOutputBytes`, `snapshotBatchSize` and
-`briefBatchSize` default to 30 seconds, 8 MiB, 8 and 25.
+optional host gh account login, passed as `gcb gh --as-user=<login>`; absent passes bare
+`--as-user`, gcb's authorized person. `timeoutMs`, `maxOutputBytes`, `snapshotBatchSize` and
+`briefBatchSize` default to 30 seconds, 8 MiB, 8 and 25; the batch sizes cap the DSH registry's
+per-call refs and this provider never sends more than 100 refs in one DSH call.
 
 ## Shape
 
-Each provider read maps to one typed `gcb forge <operation> --input -` call with a JSON request on
-stdin and a JSON envelope on stdout. gcb owns the fixed GraphQL/REST templates, the repository
-allowlist, the host account and its audit; this plugin never sends a query or endpoint from the
-container. The first cut is read-only: `readiness`, `findByHead`, `fetchBriefs`, `fetch`,
-`fetchChecks`, `diff` and `fileText`. `markReady` and `merge` report a typed failure and
+Provider reads map to catalogued `gcb gh` actions: `pr inspect` (with `--brief` for briefs and the
+diff head check), `pr list --head` for `findByHead`, `pr diff --patch` for `diff`, `repo file` for
+`fileText` and `auth status --hostname` for `readiness`. gcb owns the fixed queries/endpoints, the
+repository allowlist, the identity and its audit; this plugin never sends a query or endpoint from
+the container. The first cut is read-only; `markReady` and `merge` report a typed failure and
 review/comment writes are omitted until the gcb-side policy for writes is decided.
 
-The provider's shapes match DSH's `ForgeProvider`: briefs and snapshots pass through the JSON fields
-gcb returns, failures use DSH's `ForgeFailure.code` values, and a missing `gcb`, an unconfigured
-host or a malformed answer maps to a typed failure rather than throwing except where the DSH
-contract requires `findByHead` to throw.
+This package owns the GitHub→DSH mapping: gcb returns GitHub-native PR fields and this provider maps
+them to DSH's `ChangeRequestBrief`/`ChangeRequestSnapshot`, normalizes checks, reviewers and merge
+states, and turns gcb/gh errors into DSH's `ForgeFailure.code` values. A missing `gcb`, an
+unconfigured host or a malformed answer maps to a typed failure rather than throwing except where
+the DSH contract requires `findByHead` to throw.

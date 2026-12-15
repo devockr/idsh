@@ -1,4 +1,12 @@
-import { GcbClient, GcbInvocationError, type GcbResult } from './gcb.ts'
+import { GcbClient, GcbInvocationError, type GcbCommandResult } from './gcb.ts'
+import {
+  briefOf,
+  parseBrief,
+  parseInspect,
+  snapshotOf,
+  type GitHubBrief,
+  type GitHubInspect,
+} from './github.ts'
 import type {
   ChangeRequestBrief,
   ChangeRequestKey,
@@ -6,6 +14,7 @@ import type {
   ChangeRequestSnapshot,
   ForgeActionFailure,
   ForgeFailure,
+  ForgeFailureCode,
   ForgeProvider,
   ForgeReadiness,
   ForgeRepository,
@@ -18,7 +27,7 @@ import {
   parseRemoteUrl,
   repositoryHost,
 } from './url.ts'
-import { abortReason, arrayOf, asFailure, isRecord } from './values.ts'
+import { abortReason, arrayOf, isRecord } from './values.ts'
 
 /** Validated settings for one provider registration. */
 export interface ProviderOptions {
@@ -32,18 +41,63 @@ export interface ProviderOptions {
 }
 
 const READ_ONLY_MESSAGE =
-  'the gcb forge provider is read-only in this build; markReady and merge are not available yet'
+  'the gcb gh forge provider is read-only in this build; markReady and merge are not available yet'
 
 const keyOf = (ref: ChangeRequestRef): ChangeRequestKey =>
   `${ref.repository.forge}:${ref.repository.host}/${ref.repository.owner}/${ref.repository.name}#${String(ref.number)}`.toLowerCase()
 
-const failureOf = (error: unknown): ForgeFailure =>
+const abortError = (signal: AbortSignal): Error => {
+  const reason = abortReason(signal)
+  return reason instanceof Error ? reason : new Error('gcb gh request aborted')
+}
+
+const firstLine = (value: string): string => value.trim().split('\n')[0]?.trim() ?? ''
+
+const failureCodeFromMessage = (message: string): ForgeFailureCode => {
+  const lower = message.toLowerCase()
+  if (lower.includes('rate limit') || lower.includes('secondary rate')) {
+    return 'rate-limited'
+  }
+  if (
+    lower.includes('not found') ||
+    lower.includes('no pull request') ||
+    lower.includes('could not resolve')
+  ) {
+    return 'not-found'
+  }
+  if (
+    lower.includes('not logged in') ||
+    lower.includes('authentication') ||
+    lower.includes('bad credentials') ||
+    lower.includes('401')
+  ) {
+    return 'unauthenticated'
+  }
+  if (lower.includes('truncated') || lower.includes('too large') || lower.includes('exceeds')) {
+    return 'too-large'
+  }
+  return 'unavailable'
+}
+
+const failureFromResult = (result: GcbCommandResult): ForgeFailure => {
+  const message =
+    result.stderr.trim() ||
+    result.stdout.trim() ||
+    `gcb gh exited with code ${String(result.exitCode)}`
+  return { code: failureCodeFromMessage(message), message }
+}
+
+const failureFromError = (error: unknown): ForgeFailure =>
   error instanceof GcbInvocationError
     ? { code: error.code, message: error.message }
     : { code: 'unavailable', message: error instanceof Error ? error.message : String(error) }
 
-const normalizeFailure = (value: unknown): ForgeFailure =>
-  asFailure(value) ?? { code: 'unavailable', message: 'gcb returned an invalid failure' }
+const normalizeFailure = (value: unknown): ForgeFailure => {
+  if (!isRecord(value) || typeof value.code !== 'string' || typeof value.message !== 'string') {
+    return { code: 'unavailable', message: 'gcb returned an invalid failure' }
+  }
+  return { code: failureCodeFromMessage(value.message), message: value.message }
+}
 
 const checkedRef = (ref: ChangeRequestRef): ChangeRequestRef => {
   const { repository } = ref
@@ -61,49 +115,19 @@ const checkedRef = (ref: ChangeRequestRef): ChangeRequestRef => {
 const checkedNumber = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : undefined
 
-const resultsOf = (value: unknown): readonly unknown[] | undefined =>
-  isRecord(value) ? arrayOf(value.results) : undefined
+type ReadOutcome<T> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly failure: ForgeFailure }
 
-const readinessOf = (value: unknown): ForgeReadiness | undefined => {
-  if (!isRecord(value) || typeof value.state !== 'string') {
-    return undefined
-  }
-  if (
-    value.state !== 'ready' &&
-    value.state !== 'unauthenticated' &&
-    value.state !== 'tool-missing' &&
-    value.state !== 'unavailable'
-  ) {
-    return undefined
-  }
-  if (value.message !== null && typeof value.message !== 'string') {
-    return undefined
-  }
-  let signIn: { readonly command: string } | null = null
-  if (value.signIn !== null) {
-    if (!isRecord(value.signIn) || typeof value.signIn.command !== 'string') {
-      return undefined
-    }
-    signIn = { command: value.signIn.command }
-  }
-  return { state: value.state, message: value.message, signIn }
-}
+type TextOutcome =
+  | { readonly ok: true; readonly stdout: string }
+  | { readonly ok: false; readonly failure: ForgeFailure }
 
-const readinessFromFailure = (failure: ForgeFailure): ForgeReadiness => ({
-  state:
-    failure.code === 'unauthenticated'
-      ? 'unauthenticated'
-      : failure.code === 'tool-missing'
-        ? 'tool-missing'
-        : 'unavailable',
-  message: failure.message,
-  signIn: null,
-})
-
-/** Create the read-only DSH forge provider backed by `gcb forge`. */
+/** Create the read-only DSH forge provider backed by `gcb gh` actions. */
 export const createProvider = (options: ProviderOptions): ForgeProvider => {
   const client = new GcbClient(options)
   const served = new Set(options.hosts)
+  const identity = options.account === undefined ? ['--as-user'] : [`--as-user=${options.account}`]
 
   const assertHost = (repository: ForgeRepository): string => {
     const host = repositoryHost(repository)
@@ -113,76 +137,81 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
     return host
   }
 
-  const wireRef = (ref: ChangeRequestRef): Readonly<Record<string, unknown>> => {
+  const repositoryArgs = (ref: ChangeRequestRef): readonly string[] => {
     const checked = checkedRef(ref)
     const { repository } = checked
-    return {
-      repository: {
-        forge: 'github',
-        host: assertHost(repository),
-        owner: repository.owner,
-        name: repository.name,
-      },
-      number: checked.number,
-    }
+    const host = assertHost(repository)
+    return ['--repo', `${repository.owner}/${repository.name}`, '--host', host, ...identity]
   }
 
-  const call = async <T>(
-    operation: string,
-    request: Readonly<Record<string, unknown>>,
+  const runGh = async (
+    args: readonly string[],
     signal: AbortSignal,
-  ): Promise<GcbResult<T>> => {
+  ): Promise<
+    | { readonly ok: true; readonly result: GcbCommandResult }
+    | { readonly ok: false; readonly failure: ForgeFailure }
+  > => {
     try {
-      return await client.request<T>(operation, request, signal)
+      const result = await client.run(args, signal)
+      if (result.exitCode !== 0) {
+        return { ok: false, failure: failureFromResult(result) }
+      }
+      return { ok: true, result }
     } catch (error) {
       if (signal.aborted) {
-        const reason = abortReason(signal)
-        throw reason instanceof Error ? reason : new Error('gcb forge request aborted')
+        throw abortError(signal)
       }
-      return { ok: false, error: failureOf(error) }
+      return { ok: false, failure: failureFromError(error) }
     }
   }
 
-  const readResults = async <T extends ChangeRequestBrief | ChangeRequestSnapshot>(
-    operation: 'briefs' | 'snapshots',
-    refs: readonly ChangeRequestRef[],
+  const readInspectData = async <T>(
+    ref: ChangeRequestRef,
+    brief: boolean,
     signal: AbortSignal,
-    field: 'brief' | 'snapshot',
-  ): Promise<ReadonlyMap<ChangeRequestKey, T | ForgeFailure>> => {
-    const results = new Map<ChangeRequestKey, T | ForgeFailure>()
-    if (refs.length === 0) {
-      return results
+    parse: (value: unknown) => T,
+  ): Promise<ReadOutcome<T>> => {
+    const args = [
+      'pr',
+      'inspect',
+      String(ref.number),
+      ...repositoryArgs(ref),
+      ...(brief ? ['--brief'] : []),
+    ]
+    const outcome = await runGh(args, signal)
+    if (!outcome.ok) {
+      return outcome
     }
-    const failAll = (failure: ForgeFailure): void => {
-      for (const ref of refs) {
-        results.set(keyOf(ref), failure)
-      }
-    }
-    const response = await call<unknown>(operation, { refs: refs.map(ref => wireRef(ref)) }, signal)
-    if (!response.ok) {
-      failAll(normalizeFailure(response.error))
-      return results
-    }
-    const entries = resultsOf(response.result)
-    if (entries === undefined || entries.length !== refs.length) {
-      failAll({ code: 'unavailable', message: `gcb returned an invalid ${operation} result` })
-      return results
-    }
-    for (const [index, ref] of refs.entries()) {
-      const entry = entries[index]
-      const key = keyOf(ref)
-      if (isRecord(entry) && isRecord(entry[field])) {
-        results.set(key, entry[field] as T)
-      } else if (isRecord(entry) && 'failure' in entry) {
-        results.set(key, normalizeFailure(entry.failure))
-      } else {
-        results.set(key, {
+    try {
+      const parsed: unknown = JSON.parse(outcome.result.stdout)
+      return { ok: true, data: parse(parsed) }
+    } catch (error) {
+      return {
+        ok: false,
+        failure: {
           code: 'unavailable',
-          message: `gcb returned an invalid ${operation} entry`,
-        })
+          message: `gcb gh pr inspect returned an invalid answer: ${error instanceof Error ? error.message : String(error)}`,
+        },
       }
     }
-    return results
+  }
+
+  const readInspect = (
+    ref: ChangeRequestRef,
+    signal: AbortSignal,
+  ): Promise<ReadOutcome<GitHubInspect>> => readInspectData(ref, false, signal, parseInspect)
+
+  const readBrief = (
+    ref: ChangeRequestRef,
+    signal: AbortSignal,
+  ): Promise<ReadOutcome<GitHubBrief>> => readInspectData(ref, true, signal, parseBrief)
+
+  const runText = async (args: readonly string[], signal: AbortSignal): Promise<TextOutcome> => {
+    const outcome = await runGh(args, signal)
+    if (!outcome.ok) {
+      return outcome
+    }
+    return { ok: true, stdout: outcome.result.stdout }
   }
 
   const provider: ForgeProvider = {
@@ -226,7 +255,25 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       signal: AbortSignal,
     ): Promise<ReadonlyMap<ChangeRequestKey, ChangeRequestSnapshot | ForgeFailure>> {
       signal.throwIfAborted()
-      return readResults<ChangeRequestSnapshot>('snapshots', refs, signal, 'snapshot')
+      const results = new Map<ChangeRequestKey, ChangeRequestSnapshot | ForgeFailure>()
+      for (const ref of refs) {
+        signal.throwIfAborted()
+        const key = keyOf(ref)
+        const outcome = await readInspect(ref, signal)
+        if (!outcome.ok) {
+          results.set(key, outcome.failure)
+          continue
+        }
+        try {
+          results.set(key, snapshotOf(checkedRef(ref), outcome.data))
+        } catch (error) {
+          results.set(key, {
+            code: 'unavailable',
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+      return results
     },
 
     async fetchBriefs(
@@ -234,7 +281,25 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       signal: AbortSignal,
     ): Promise<ReadonlyMap<ChangeRequestKey, ChangeRequestBrief | ForgeFailure>> {
       signal.throwIfAborted()
-      return readResults<ChangeRequestBrief>('briefs', refs, signal, 'brief')
+      const results = new Map<ChangeRequestKey, ChangeRequestBrief | ForgeFailure>()
+      for (const ref of refs) {
+        signal.throwIfAborted()
+        const key = keyOf(ref)
+        const outcome = await readBrief(ref, signal)
+        if (!outcome.ok) {
+          results.set(key, outcome.failure)
+          continue
+        }
+        try {
+          results.set(key, briefOf(checkedRef(ref), outcome.data))
+        } catch (error) {
+          results.set(key, {
+            code: 'unavailable',
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
+      return results
     },
 
     async fetchChecks(
@@ -242,17 +307,18 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       signal: AbortSignal,
     ): Promise<ChangeRequestSnapshot | ForgeFailure> {
       signal.throwIfAborted()
-      const results = await readResults<ChangeRequestSnapshot>(
-        'snapshots',
-        [ref],
-        signal,
-        'snapshot',
-      )
-      const result = results.get(keyOf(ref))
-      if (result === undefined) {
-        return { code: 'unavailable', message: 'gcb returned no snapshot' }
+      const outcome = await readInspect(ref, signal)
+      if (!outcome.ok) {
+        return outcome.failure
       }
-      return result
+      try {
+        return snapshotOf(checkedRef(ref), outcome.data)
+      } catch (error) {
+        return {
+          code: 'unavailable',
+          message: error instanceof Error ? error.message : String(error),
+        }
+      }
     },
 
     async findByHead(
@@ -270,26 +336,48 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       if (branch.trim() === '') {
         throw new Error('forge-gcb: branch must not be empty')
       }
-      const response = await call<unknown>(
-        'findByHead',
-        { repository: { host, owner: repository.owner, name: repository.name }, branch },
-        signal,
-      )
-      if (!response.ok) {
-        throw new Error(normalizeFailure(response.error).message)
+      const args = [
+        'pr',
+        'list',
+        '--repo',
+        `${repository.owner}/${repository.name}`,
+        '--host',
+        host,
+        '--head',
+        branch,
+        '--state',
+        'open',
+        '--limit',
+        '100',
+        '--json',
+        'number,headRefName,headRefOid,isCrossRepository',
+        ...identity,
+      ]
+      const outcome = await runGh(args, signal)
+      if (!outcome.ok) {
+        throw new Error(normalizeFailure(outcome.failure).message)
       }
-      if (!isRecord(response.result)) {
-        throw new Error('gcb returned an invalid head lookup result')
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(outcome.result.stdout)
+      } catch {
+        throw new Error('gcb gh pr list returned invalid JSON')
       }
-      const refs = arrayOf(response.result.refs)
-      if (refs === undefined) {
-        throw new Error('gcb returned an invalid head lookup result')
+      const items = arrayOf(parsed)
+      if (items === undefined) {
+        throw new Error('gcb gh pr list returned an invalid list')
       }
       const found: ChangeRequestRef[] = []
-      for (const item of refs) {
-        const number = isRecord(item) ? checkedNumber(item.number) : undefined
+      for (const item of items) {
+        if (!isRecord(item)) {
+          throw new Error('gcb gh pr list returned an invalid pull request entry')
+        }
+        const number = checkedNumber(item.number)
         if (number === undefined) {
-          throw new Error('gcb returned an invalid pull request reference')
+          throw new Error('gcb gh pr list returned an invalid pull request number')
+        }
+        if (item.isCrossRepository === true) {
+          continue
         }
         found.push({
           repository: {
@@ -314,17 +402,57 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
           signIn: null,
         }
       }
-      const response = await call<unknown>('readiness', { host: normalized }, signal)
-      if (!response.ok) {
-        return readinessFromFailure(normalizeFailure(response.error))
-      }
-      return (
-        readinessOf(response.result) ?? {
+      let result: GcbCommandResult
+      try {
+        result = await client.run(['auth', 'status', '--hostname', normalized, ...identity], signal)
+      } catch (error) {
+        if (signal.aborted) {
+          throw abortError(signal)
+        }
+        if (error instanceof GcbInvocationError) {
+          return {
+            state: error.code === 'tool-missing' ? 'tool-missing' : 'unavailable',
+            message: error.message,
+            signIn: null,
+          }
+        }
+        return {
           state: 'unavailable',
-          message: 'gcb returned an invalid readiness result',
+          message: error instanceof Error ? error.message : String(error),
           signIn: null,
         }
-      )
+      }
+      if (result.exitCode === 0) {
+        return { state: 'ready', message: null, signIn: null }
+      }
+      const message =
+        firstLine(result.stderr) ||
+        firstLine(result.stdout) ||
+        `gh is not signed in to ${normalized}`
+      const lower = message.toLowerCase()
+      if (
+        lower.includes('not logged in') ||
+        lower.includes('no accounts') ||
+        lower.includes('authenticate') ||
+        lower.includes('gh auth login') ||
+        lower.includes('bad credentials') ||
+        lower.includes('401')
+      ) {
+        return {
+          state: 'unauthenticated',
+          message,
+          signIn: { command: `gh auth login --hostname ${normalized}` },
+        }
+      }
+      if (
+        lower.includes('not found') ||
+        lower.includes('command not found') ||
+        lower.includes('executable file not found') ||
+        lower.includes('gh was not found')
+      ) {
+        return { state: 'tool-missing', message, signIn: null }
+      }
+      return { state: 'unavailable', message, signIn: null }
     },
 
     markReady(): Promise<ForgeActionFailure | undefined> {
@@ -339,24 +467,28 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       ref: ChangeRequestRef,
       headSha: string,
       signal: AbortSignal,
-      base?: string,
+      _base?: string,
     ): Promise<string | ForgeFailure> {
       signal.throwIfAborted()
-      if (headSha.trim() === '' || (base !== undefined && base.trim() === '')) {
-        throw new Error('forge-gcb: commit must not be empty')
+      if (headSha.trim() === '') {
+        throw new Error('forge-gcb: head commit must not be empty')
       }
-      const request: Record<string, unknown> = { ref: wireRef(ref), headSha }
-      if (base !== undefined) {
-        request.base = base
+      const current = await readBrief(ref, signal)
+      if (!current.ok) {
+        return current.failure
       }
-      const response = await call<unknown>('diff', request, signal)
-      if (!response.ok) {
-        return normalizeFailure(response.error)
+      if (current.data.headRefOid.toLowerCase() !== headSha.toLowerCase()) {
+        return {
+          code: 'stale',
+          message: `the pull request head moved from ${headSha} to ${current.data.headRefOid}`,
+        }
       }
-      if (!isRecord(response.result) || typeof response.result.patch !== 'string') {
-        return { code: 'unavailable', message: 'gcb returned an invalid diff result' }
+      const args = ['pr', 'diff', String(checkedRef(ref).number), ...repositoryArgs(ref), '--patch']
+      const outcome = await runText(args, signal)
+      if (!outcome.ok) {
+        return outcome.failure
       }
-      return response.result.patch
+      return outcome.stdout
     },
 
     async fileText(
@@ -369,14 +501,12 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       if (commit.trim() === '' || path === '') {
         throw new Error('forge-gcb: commit and path must not be empty')
       }
-      const response = await call<unknown>('fileText', { ref: wireRef(ref), commit, path }, signal)
-      if (!response.ok) {
-        return normalizeFailure(response.error)
+      const args = ['repo', 'file', ...repositoryArgs(ref), '--ref', commit, '--path', path]
+      const outcome = await runText(args, signal)
+      if (!outcome.ok) {
+        return outcome.failure
       }
-      if (!isRecord(response.result) || typeof response.result.text !== 'string') {
-        return { code: 'unavailable', message: 'gcb returned an invalid file result' }
-      }
-      return response.result.text
+      return outcome.stdout
     },
 
     fileUrl(ref: ChangeRequestRef, commit: string, path: string): string {

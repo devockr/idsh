@@ -10,17 +10,119 @@ import {
   type ForgeProvider,
   type ProviderOptions,
 } from '../src/index.ts'
-import { fakeGcb, type FakeGcb } from './fake-gcb.ts'
+import { fakeGcb, type FakeFixture, type FakeGcb } from './fake-gcb.ts'
 
 const signal = new AbortController().signal
 // oxlint-disable-next-line no-magic-numbers -- a commit SHA is 40 hex characters
 const COMMIT = 'a'.repeat(40)
 // oxlint-disable-next-line no-magic-numbers -- a commit SHA is 40 hex characters
 const BASE = 'b'.repeat(40)
+// oxlint-disable-next-line no-magic-numbers -- a commit SHA is 40 hex characters
+const REVIEWED = 'c'.repeat(40)
+// oxlint-disable-next-line no-magic-numbers -- a second pull request number
+const SECOND = 8
 
 const ref = (number: number): ChangeRequestRef => ({
   repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
   number,
+})
+
+const inspect = (overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => ({
+  number: 7,
+  url: 'https://github.com/owner/repo/pull/7',
+  title: 'Improve the thing',
+  state: 'OPEN',
+  isDraft: false,
+  headRefName: 'feature',
+  headRefOid: COMMIT,
+  baseRefName: 'main',
+  baseRefOid: BASE,
+  additions: 10,
+  deletions: 2,
+  mergeable: 'MERGEABLE',
+  mergeStateStatus: 'CLEAN',
+  mergeReady: true,
+  mergeMethods: ['MERGE', 'SQUASH'],
+  branchUpdates: ['merge', 'rebase'],
+  reviewDecision: 'APPROVED',
+  author: { login: 'alice', avatarUrl: null },
+  reviewers: [
+    {
+      kind: 'user',
+      login: 'bob',
+      avatarUrl: 'https://avatars/bob',
+      requested: false,
+      codeOwner: true,
+      verdict: 'CHANGES_REQUESTED',
+      reviewedSha: REVIEWED,
+    },
+    {
+      kind: 'team',
+      login: 'org/team',
+      avatarUrl: null,
+      requested: true,
+      codeOwner: false,
+      verdict: null,
+      reviewedSha: null,
+    },
+  ],
+  reviewersTruncated: false,
+  checks: [
+    {
+      kind: 'check_run',
+      name: 'CI / test',
+      status: 'COMPLETED',
+      conclusion: 'SUCCESS',
+      url: 'https://checks/1',
+      workflow: 'CI',
+      startedAt: '2026-01-01T00:00:00Z',
+      completedAt: '2026-01-01T00:01:00Z',
+      workflowRunId: 42,
+    },
+    {
+      kind: 'check_run',
+      name: 'Lint',
+      status: 'IN_PROGRESS',
+      conclusion: null,
+      url: null,
+      workflow: null,
+      startedAt: null,
+      completedAt: null,
+      workflowRunId: null,
+    },
+    { kind: 'status', name: 'legacy', state: 'FAILURE', url: 'https://status/1' },
+  ],
+  checksSummary: 'failure',
+  checksTruncated: false,
+  reviewThreads: { total: 3, unresolved: 1, truncated: false },
+  canRequestReviews: false,
+  canRerunChecks: true,
+  closingIssues: [
+    {
+      repository: { owner: 'other', name: 'repo' },
+      number: 2,
+      title: 'Issue',
+      state: 'OPEN',
+      url: 'https://github.com/other/repo/issues/2',
+    },
+  ],
+  closingIssuesTruncated: false,
+  updatedAt: '2026-01-01T00:02:00Z',
+  closedAt: null,
+  ...overrides,
+})
+
+const brief = (overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => ({
+  number: 7,
+  url: 'https://github.com/owner/repo/pull/7',
+  title: 'Improve the thing',
+  state: 'OPEN',
+  isDraft: false,
+  headRefOid: COMMIT,
+  mergeable: 'MERGEABLE',
+  reviewDecision: 'APPROVED',
+  checksSummary: 'success',
+  ...overrides,
 })
 
 const optionsFor = (
@@ -37,7 +139,7 @@ const optionsFor = (
 })
 
 const withFake = async (
-  fixtures: Readonly<Record<string, unknown>>,
+  fixtures: Readonly<Record<string, FakeFixture>>,
   run: (fake: FakeGcb) => Promise<void>,
 ): Promise<void> => {
   const fake = await fakeGcb(fixtures)
@@ -70,6 +172,7 @@ void test('configuration applies defaults and validates values', () => {
   assert.throws(() => resolveOptions({ hosts: [] }), /at least one host/u)
   assert.throws(() => resolveOptions({ hosts: ['not a host'] }), /invalid host/u)
   assert.throws(() => resolveOptions({ timeoutMs: 0 }), /timeoutMs/u)
+  assert.throws(() => resolveOptions({ snapshotBatchSize: 101 }), /snapshotBatchSize/u)
 })
 
 void test('provider registers through the forge service with the configured hosts', () => {
@@ -109,151 +212,217 @@ void test('URL mapping only serves configured hosts', () => {
   )
 })
 
-void test('fetch asks gcb snapshots and maps ordered results and per-ref failures', async () => {
-  await withFake(
-    {
-      snapshots: {
-        ok: true,
-        result: {
-          results: [
-            { snapshot: { ref: ref(1), title: 'One' } },
-            { failure: { code: 'not-found', message: 'no such pull request' } },
-          ],
-        },
-      },
-    },
-    async fake => {
-      const provider = createProvider(optionsFor(fake.command, { account: 'alice' }))
-      const results = await provider.fetch([ref(1), ref(2)], signal)
-      assert.deepEqual(results.get('github:github.com/owner/repo#1'), { ref: ref(1), title: 'One' })
-      assert.deepEqual(results.get('github:github.com/owner/repo#2'), {
-        code: 'not-found',
-        message: 'no such pull request',
-      })
-      assert.deepEqual(await fake.requests(), [
+void test('fetch calls gcb gh pr inspect and maps the GitHub-native snapshot', async () => {
+  await withFake({ 'pr inspect': { json: inspect() } }, async fake => {
+    const provider = createProvider(optionsFor(fake.command, { account: 'alice' }))
+    const results = await provider.fetch([ref(7)], signal)
+    const expected = {
+      ref: ref(7),
+      url: 'https://github.com/owner/repo/pull/7',
+      title: 'Improve the thing',
+      state: 'open',
+      draft: false,
+      author: 'alice',
+      headBranch: 'feature',
+      headSha: COMMIT,
+      baseBranch: 'main',
+      baseSha: BASE,
+      additions: 10,
+      deletions: 2,
+      mergeability: 'mergeable',
+      mergeReady: true,
+      mergeMethods: ['merge', 'squash'],
+      branchUpdates: ['merge', 'rebase'],
+      reviewDecision: 'approved',
+      reviewers: [
         {
-          operation: 'snapshots',
-          request: {
-            account: 'alice',
-            refs: [
-              {
-                repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
-                number: 1,
-              },
-              {
-                repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
-                number: 2,
-              },
-            ],
-          },
+          kind: 'user',
+          login: 'bob',
+          avatarUrl: 'https://avatars/bob',
+          requested: false,
+          codeOwner: true,
+          verdict: 'changes-requested',
+          reviewedSha: REVIEWED,
         },
-      ])
-    },
-  )
-})
-
-void test('an operation-level failure fails every requested ref', async () => {
-  await withFake(
-    {
-      briefs: {
-        ok: false,
-        error: { code: 'unavailable', message: 'gcb unreachable' },
+        {
+          kind: 'team',
+          login: 'org/team',
+          avatarUrl: null,
+          requested: true,
+          codeOwner: false,
+          verdict: null,
+          reviewedSha: null,
+        },
+      ],
+      reviewersTruncated: false,
+      canRequestReviews: false,
+      checks: [
+        {
+          name: 'CI / test',
+          state: 'success',
+          url: 'https://checks/1',
+          workflow: 'CI',
+          startedAt: '2026-01-01T00:00:00Z',
+          completedAt: '2026-01-01T00:01:00Z',
+          rerun: 'actions:42',
+        },
+        {
+          name: 'Lint',
+          state: 'pending',
+          url: null,
+          workflow: null,
+          startedAt: null,
+          completedAt: null,
+          rerun: null,
+        },
+        {
+          name: 'legacy',
+          state: 'failure',
+          url: 'https://status/1',
+          workflow: null,
+          startedAt: null,
+          completedAt: null,
+          rerun: null,
+        },
+      ],
+      checksRollup: 'failure',
+      checksTruncated: false,
+      canRerunChecks: true,
+      unresolvedThreads: 1,
+      threadsTruncated: false,
+      closingIssues: [
+        {
+          repository: { forge: 'github', host: 'github.com', owner: 'other', name: 'repo' },
+          number: 2,
+          title: 'Issue',
+          state: 'open',
+          url: 'https://github.com/other/repo/issues/2',
+        },
+      ],
+      closingIssuesTruncated: false,
+      updatedAt: '2026-01-01T00:02:00Z',
+      closedAt: null,
+    }
+    assert.deepEqual(results.get('github:github.com/owner/repo#7'), expected)
+    assert.deepEqual(await fake.requests(), [
+      {
+        args: [
+          'gh',
+          'pr',
+          'inspect',
+          '7',
+          '--repo',
+          'owner/repo',
+          '--host',
+          'github.com',
+          '--as-user=alice',
+        ],
       },
-    },
-    async fake => {
-      const provider = createProvider(optionsFor(fake.command))
-      const results = await provider.fetchBriefs([ref(1), ref(2)], signal)
-      assert.deepEqual(results.get('github:github.com/owner/repo#1'), {
-        code: 'unavailable',
-        message: 'gcb unreachable',
-      })
-      assert.deepEqual(results.get('github:github.com/owner/repo#2'), {
-        code: 'unavailable',
-        message: 'gcb unreachable',
-      })
-    },
-  )
-})
-
-void test('a malformed snapshot result fails the requested refs', async () => {
-  await withFake({ snapshots: { ok: true, result: { results: [] } } }, async fake => {
-    const provider = createProvider(optionsFor(fake.command))
-    const results = await provider.fetch([ref(1)], signal)
-    assert.deepEqual(results.get('github:github.com/owner/repo#1'), {
-      code: 'unavailable',
-      message: 'gcb returned an invalid snapshots result',
-    })
+    ])
   })
 })
 
-void test('diff and fileText return their payloads and map typed failures', async () => {
-  await withFake(
-    {
-      diff: { ok: true, result: { patch: 'diff --git a/a b/a\n' } },
-      fileText: {
-        ok: false,
-        error: { code: 'too-large', message: 'file is too large' },
+void test('fetchBriefs uses pr inspect --brief and maps the brief subset', async () => {
+  await withFake({ 'pr inspect --brief': { json: brief() } }, async fake => {
+    const provider = createProvider(optionsFor(fake.command))
+    const results = await provider.fetchBriefs([ref(7)], signal)
+    assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
+      ref: ref(7),
+      url: 'https://github.com/owner/repo/pull/7',
+      title: 'Improve the thing',
+      state: 'open',
+      draft: false,
+      mergeability: 'mergeable',
+      reviewDecision: 'approved',
+      checksRollup: 'success',
+    })
+    assert.deepEqual(await fake.requests(), [
+      {
+        args: [
+          'gh',
+          'pr',
+          'inspect',
+          '7',
+          '--repo',
+          'owner/repo',
+          '--host',
+          'github.com',
+          '--as-user',
+          '--brief',
+        ],
       },
-    },
-    async fake => {
-      const provider = createProvider(optionsFor(fake.command))
-      assert.equal(await provider.diff(ref(1), COMMIT, signal, BASE), 'diff --git a/a b/a\n')
-      assert.deepEqual(await provider.fileText(ref(1), COMMIT, 'a.ts', signal), {
-        code: 'too-large',
-        message: 'file is too large',
-      })
-      const requests = await fake.requests()
-      assert.deepEqual(requests[0]?.request, {
-        ref: {
-          repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
-          number: 1,
-        },
-        headSha: COMMIT,
-        base: BASE,
-      })
-      assert.deepEqual(requests[1]?.request, {
-        ref: {
-          repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
-          number: 1,
-        },
-        commit: COMMIT,
-        path: 'a.ts',
-      })
-    },
-  )
+    ])
+  })
 })
 
-void test('readiness maps states, auth failures and a missing gcb executable', async () => {
+void test('gcb gh failures map to DSH failure codes per ref', async () => {
   await withFake(
     {
-      readiness: {
-        ok: true,
-        result: { state: 'ready', message: null, signIn: null },
+      'pr inspect': {
+        exitCode: 1,
+        stderr: 'error: refused [repo-not-allowed]: owner/repo is not allowed',
       },
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      assert.deepEqual(await provider.readiness('GitHub.com', signal), {
-        state: 'ready',
-        message: null,
-        signIn: null,
+      const results = await provider.fetch([ref(7), ref(SECOND)], signal)
+      assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
+        code: 'unavailable',
+        message: 'error: refused [repo-not-allowed]: owner/repo is not allowed',
       })
-      assert.equal((await provider.readiness('gitlab.com', signal)).state, 'unavailable')
+      assert.deepEqual(results.get('github:github.com/owner/repo#8'), {
+        code: 'unavailable',
+        message: 'error: refused [repo-not-allowed]: owner/repo is not allowed',
+      })
     },
   )
   await withFake(
+    { 'pr inspect': { exitCode: 1, stderr: 'API rate limit exceeded' } },
+    async fake => {
+      const provider = createProvider(optionsFor(fake.command))
+      const results = await provider.fetch([ref(7)], signal)
+      assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
+        code: 'rate-limited',
+        message: 'API rate limit exceeded',
+      })
+    },
+  )
+  await withFake({ 'pr inspect': { stdout: 'not json' } }, async fake => {
+    const provider = createProvider(optionsFor(fake.command))
+    const results = await provider.fetch([ref(7)], signal)
+    assert.match(
+      String((results.get('github:github.com/owner/repo#7') as { message?: string }).message),
+      /invalid answer/u,
+    )
+  })
+})
+
+void test('readiness maps auth status output, auth failure and a missing gcb', async () => {
+  await withFake({ 'auth status': { exitCode: 0 } }, async fake => {
+    const provider = createProvider(optionsFor(fake.command))
+    assert.deepEqual(await provider.readiness('GitHub.com', signal), {
+      state: 'ready',
+      message: null,
+      signIn: null,
+    })
+    assert.equal((await provider.readiness('gitlab.com', signal)).state, 'unavailable')
+    assert.deepEqual(await fake.requests(), [
+      { args: ['gh', 'auth', 'status', '--hostname', 'github.com', '--as-user'] },
+    ])
+  })
+  await withFake(
     {
-      readiness: {
-        ok: false,
-        error: { code: 'unauthenticated', message: 'no host gh account' },
+      'auth status': {
+        exitCode: 1,
+        stderr: 'You are not logged into any GitHub hosts. To log in, run: gh auth login',
       },
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
       assert.deepEqual(await provider.readiness('github.com', signal), {
         state: 'unauthenticated',
-        message: 'no host gh account',
-        signIn: null,
+        message: 'You are not logged into any GitHub hosts. To log in, run: gh auth login',
+        signIn: { command: 'gh auth login --hostname github.com' },
       })
     },
   )
@@ -261,19 +430,24 @@ void test('readiness maps states, auth failures and a missing gcb executable', a
   assert.equal((await missing.readiness('github.com', signal)).state, 'tool-missing')
 })
 
-void test('findByHead returns references of the requested repository', async () => {
+void test('findByHead calls pr list, drops cross-repository entries and keeps the input repo', async () => {
   await withFake(
     {
-      findByHead: {
-        ok: true,
-        result: {
-          refs: [
-            {
-              repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
-              number: 3,
-            },
-          ],
-        },
+      'pr list': {
+        json: [
+          {
+            number: 7,
+            headRefName: 'feature/x',
+            headRefOid: COMMIT,
+            isCrossRepository: false,
+          },
+          {
+            number: 8,
+            headRefName: 'feature/x',
+            headRefOid: BASE,
+            isCrossRepository: true,
+          },
+        ],
       },
     },
     async fake => {
@@ -284,85 +458,164 @@ void test('findByHead returns references of the requested repository', async () 
           'feature/x',
           signal,
         ),
-        [ref(3)],
+        [ref(7)],
       )
-      assert.deepEqual((await fake.requests())[0]?.request, {
-        repository: { host: 'github.com', owner: 'owner', name: 'repo' },
-        branch: 'feature/x',
-      })
+      assert.deepEqual((await fake.requests())[0]?.args, [
+        'gh',
+        'pr',
+        'list',
+        '--repo',
+        'owner/repo',
+        '--host',
+        'github.com',
+        '--head',
+        'feature/x',
+        '--state',
+        'open',
+        '--limit',
+        '100',
+        '--json',
+        'number,headRefName,headRefOid,isCrossRepository',
+        '--as-user',
+      ])
+    },
+  )
+  await withFake({ 'pr list': { exitCode: 1, stderr: 'rate limit exceeded' } }, async fake => {
+    const provider = createProvider(optionsFor(fake.command))
+    await assert.rejects(
+      provider.findByHead(
+        { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
+        'feature/x',
+        signal,
+      ),
+      /rate limit exceeded/u,
+    )
+  })
+})
+
+void test('diff checks the brief head and then calls pr diff', async () => {
+  await withFake(
+    {
+      'pr inspect --brief': { json: brief() },
+      'pr diff': { stdout: 'diff --git a/a b/a\n' },
+    },
+    async fake => {
+      const provider = createProvider(optionsFor(fake.command))
+      assert.equal(await provider.diff(ref(7), COMMIT, signal, BASE), 'diff --git a/a b/a\n')
+      const requests = await fake.requests()
+      assert.deepEqual(requests[0]?.args, [
+        'gh',
+        'pr',
+        'inspect',
+        '7',
+        '--repo',
+        'owner/repo',
+        '--host',
+        'github.com',
+        '--as-user',
+        '--brief',
+      ])
+      assert.deepEqual(requests[1]?.args, [
+        'gh',
+        'pr',
+        'diff',
+        '7',
+        '--repo',
+        'owner/repo',
+        '--host',
+        'github.com',
+        '--as-user',
+        '--patch',
+      ])
     },
   )
   await withFake(
     {
-      findByHead: {
-        ok: false,
-        error: { code: 'rate-limited', message: 'slow down' },
-      },
+      'pr inspect --brief': { json: brief({ headRefOid: BASE }) },
+      'pr diff': { stdout: 'unused' },
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      await assert.rejects(
-        provider.findByHead(
-          { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
-          'feature/x',
-          signal,
-        ),
-        /slow down/u,
-      )
+      assert.deepEqual(await provider.diff(ref(7), COMMIT, signal), {
+        code: 'stale',
+        message: `the pull request head moved from ${COMMIT} to ${BASE}`,
+      })
+      assert.equal((await fake.requests()).length, 1)
     },
   )
 })
 
-void test('fetchChecks reads a single snapshot', async () => {
+void test('fileText calls gcb gh repo file and maps failures', async () => {
+  await withFake({ 'repo file': 'export const answer = 42\n' }, async fake => {
+    const provider = createProvider(optionsFor(fake.command))
+    assert.equal(
+      await provider.fileText(ref(7), COMMIT, 'dir/a.ts', signal),
+      'export const answer = 42\n',
+    )
+    assert.deepEqual((await fake.requests())[0]?.args, [
+      'gh',
+      'repo',
+      'file',
+      '--repo',
+      'owner/repo',
+      '--host',
+      'github.com',
+      '--as-user',
+      '--ref',
+      COMMIT,
+      '--path',
+      'dir/a.ts',
+    ])
+  })
   await withFake(
-    {
-      snapshots: {
-        ok: true,
-        result: { results: [{ snapshot: { ref: ref(1), checksRollup: 'success' } }] },
-      },
-    },
+    { 'repo file': { exitCode: 1, stderr: 'no such file or directory: not found' } },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      assert.deepEqual(await provider.fetchChecks(ref(1), signal), {
-        ref: ref(1),
-        checksRollup: 'success',
+      assert.deepEqual(await provider.fileText(ref(7), COMMIT, 'missing.ts', signal), {
+        code: 'not-found',
+        message: 'no such file or directory: not found',
       })
     },
   )
+})
+
+void test('fetchChecks reads a full inspect snapshot', async () => {
+  await withFake({ 'pr inspect': { json: inspect({ checksSummary: 'success' }) } }, async fake => {
+    const provider = createProvider(optionsFor(fake.command))
+    const snapshot = await provider.fetchChecks(ref(7), signal)
+    assert.equal((snapshot as { checksRollup?: string }).checksRollup, 'success')
+  })
 })
 
 void test('read-only actions refuse without calling gcb', async () => {
   await withFake({}, async fake => {
     const provider = createProvider(optionsFor(fake.command))
-    assert.deepEqual(await provider.markReady(ref(1), signal), {
+    assert.deepEqual(await provider.markReady(ref(7), signal), {
       code: 'failed',
       message:
-        'the gcb forge provider is read-only in this build; markReady and merge are not available yet',
+        'the gcb gh forge provider is read-only in this build; markReady and merge are not available yet',
     })
-    assert.deepEqual(await provider.merge(ref(1), { method: 'squash', headSha: COMMIT }, signal), {
+    assert.deepEqual(await provider.merge(ref(7), { method: 'squash', headSha: COMMIT }, signal), {
       code: 'failed',
       message:
-        'the gcb forge provider is read-only in this build; markReady and merge are not available yet',
+        'the gcb gh forge provider is read-only in this build; markReady and merge are not available yet',
     })
     assert.deepEqual(await fake.requests(), [])
   })
 })
 
 void test('transport failures become typed failures', async () => {
-  await withFake(
-    { snapshots: { __delayMs: 500, ok: true, result: { results: [] } } },
-    async fake => {
-      const provider = createProvider(optionsFor(fake.command, { timeoutMs: 50 }))
-      const results = await provider.fetch([ref(1)], signal)
-      assert.equal(
-        (results.get('github:github.com/owner/repo#1') as { code?: string })?.code,
-        'unavailable',
-      )
-    },
-  )
+  await withFake({ 'pr inspect': { delayMs: 500, json: inspect() } }, async fake => {
+    const provider = createProvider(optionsFor(fake.command, { timeoutMs: 50 }))
+    const results = await provider.fetch([ref(7)], signal)
+    assert.equal(
+      (results.get('github:github.com/owner/repo#7') as { code?: string })?.code,
+      'unavailable',
+    )
+  })
   const missing = createProvider(optionsFor('/nonexistent/forge-gcb-gcb'))
-  const results = await missing.fetch([ref(1)], signal)
-  assert.deepEqual(results.get('github:github.com/owner/repo#1'), {
+  const results = await missing.fetch([ref(7)], signal)
+  assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
     code: 'tool-missing',
     message: 'gcb was not found: /nonexistent/forge-gcb-gcb',
   })

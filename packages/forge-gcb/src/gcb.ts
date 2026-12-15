@@ -1,14 +1,9 @@
 import { spawn } from 'node:child_process'
 
-import type { ForgeFailure, ForgeFailureCode } from './types.ts'
-import { abortReason, asFailure, isRecord } from './values.ts'
+import type { ForgeFailureCode } from './types.ts'
+import { abortReason } from './values.ts'
 
-/** A typed gcb reply: a result or a DSH-compatible failure. */
-export type GcbResult<T> =
-  | { readonly ok: true; readonly result: T }
-  | { readonly ok: false; readonly error: ForgeFailure }
-
-/** A failure to start or speak to the gcb process. */
+/** A typed failure to start or speak to the gcb process. */
 export class GcbInvocationError extends Error {
   readonly code: ForgeFailureCode
 
@@ -19,44 +14,26 @@ export class GcbInvocationError extends Error {
   }
 }
 
-/** Settings for the `gcb forge` child process. */
+/** Settings for the `gcb gh` child process. */
 export interface GcbClientOptions {
   readonly command: string
   readonly timeoutMs: number
   readonly maxOutputBytes: number
-  readonly account?: string
 }
 
-interface RunOutput {
+/** One finished `gcb gh` invocation. */
+export interface GcbCommandResult {
   readonly stdout: string
   readonly stderr: string
   readonly exitCode: number | null
-}
-
-const parseEnvelope = (stdout: string): GcbResult<unknown> | undefined => {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(stdout)
-  } catch {
-    return undefined
-  }
-  if (!isRecord(parsed) || typeof parsed.ok !== 'boolean') {
-    return undefined
-  }
-  if (parsed.ok) {
-    return { ok: true, result: parsed.result }
-  }
-  const failure = asFailure(parsed.error)
-  return failure === undefined ? undefined : { ok: false, error: failure }
 }
 
 const errorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error)
 
 /**
- * Runs `gcb forge <operation> --input -` with one JSON request on stdin and parses the JSON
- * envelope from stdout. The parent process never interprets a query or endpoint: gcb owns the
- * operation and its validation.
+ * Runs `gcb gh <args>` and returns its output and exit code. gcb owns the allowlist, host account,
+ * fixed queries and audit; this process only builds the command line and reads its answer.
  */
 export class GcbClient {
   private readonly options: GcbClientOptions
@@ -65,36 +42,14 @@ export class GcbClient {
     this.options = options
   }
 
-  /** Ask gcb for one typed read operation. */
-  async request<T>(
-    operation: string,
-    request: Readonly<Record<string, unknown>>,
-    signal: AbortSignal,
-  ): Promise<GcbResult<T>> {
-    signal.throwIfAborted()
-    const payload =
-      this.options.account === undefined ? request : { ...request, account: this.options.account }
-    const output = await this.run(operation, payload, signal)
-    const parsed = parseEnvelope(output.stdout)
-    if (parsed !== undefined) {
-      return parsed as GcbResult<T>
-    }
-    const detail =
-      output.stderr.trim() || `gcb forge ${operation} exited with code ${String(output.exitCode)}`
-    throw new GcbInvocationError('unavailable', detail)
-  }
-
-  private run(
-    operation: string,
-    payload: Readonly<Record<string, unknown>>,
-    signal: AbortSignal,
-  ): Promise<RunOutput> {
-    return new Promise<RunOutput>((resolve, reject) => {
+  /** Run one catalogued `gh` action through gcb. */
+  run(args: readonly string[], signal: AbortSignal): Promise<GcbCommandResult> {
+    return new Promise<GcbCommandResult>((resolve, reject) => {
       signal.throwIfAborted()
       let child: ReturnType<typeof spawn>
       try {
-        child = spawn(this.options.command, ['forge', operation, '--input', '-'], {
-          stdio: ['pipe', 'pipe', 'pipe'],
+        child = spawn(this.options.command, ['gh', ...args], {
+          stdio: ['ignore', 'pipe', 'pipe'],
         })
       } catch (error) {
         reject(new GcbInvocationError('unavailable', `gcb could not start: ${errorMessage(error)}`))
@@ -109,9 +64,8 @@ export class GcbClient {
 
       const childStdout = child.stdout
       const childStderr = child.stderr
-      const childStdin = child.stdin
 
-      const finish = (error: Error | undefined, output?: RunOutput): void => {
+      const finish = (error: Error | undefined, output?: GcbCommandResult): void => {
         if (settled) {
           return
         }
@@ -134,7 +88,7 @@ export class GcbClient {
       const onAbort = (): void => {
         kill()
         const reason = abortReason(signal)
-        finish(reason instanceof Error ? reason : new Error('gcb forge request aborted'))
+        finish(reason instanceof Error ? reason : new Error('gcb gh request aborted'))
       }
 
       const timer = setTimeout(() => {
@@ -142,14 +96,14 @@ export class GcbClient {
         finish(
           new GcbInvocationError(
             'unavailable',
-            `gcb forge ${operation} timed out after ${this.options.timeoutMs}ms`,
+            `gcb gh ${args[0] ?? ''} ${args[1] ?? ''} timed out after ${this.options.timeoutMs}ms`,
           ),
         )
       }, this.options.timeoutMs)
       signal.addEventListener('abort', onAbort, { once: true })
 
-      if (childStdout === null || childStderr === null || childStdin === null) {
-        finish(new GcbInvocationError('unavailable', `gcb could not start: pipes are unavailable`))
+      if (childStdout === null || childStderr === null) {
+        finish(new GcbInvocationError('unavailable', 'gcb could not start: pipes are unavailable'))
         return
       }
 
@@ -165,12 +119,7 @@ export class GcbClient {
         stdoutBytes += chunk.length
         if (stdoutBytes > this.options.maxOutputBytes) {
           kill()
-          finish(
-            new GcbInvocationError(
-              'too-large',
-              `gcb forge ${operation} output exceeds maxOutputBytes`,
-            ),
-          )
+          finish(new GcbInvocationError('too-large', 'the gcb gh output exceeds maxOutputBytes'))
           return
         }
         stdout += chunk.toString('utf8')
@@ -181,13 +130,9 @@ export class GcbClient {
           stderr += chunk.toString('utf8')
         }
       })
-      childStdin.on('error', () => {
-        // A child that exits before reading stdin reports EPIPE; the close event owns the outcome.
-      })
       child.on('close', exitCode => {
         finish(undefined, { stdout, stderr, exitCode })
       })
-      childStdin.end(JSON.stringify(payload))
     })
   }
 }
