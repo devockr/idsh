@@ -473,7 +473,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       if (headSha.trim() === '') {
         throw new Error('forge-gcb: head commit must not be empty')
       }
-      const current = await readBrief(ref, signal)
+      const current = await readInspect(ref, signal)
       if (!current.ok) {
         return current.failure
       }
@@ -483,7 +483,15 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
           message: `the pull request head moved from ${headSha} to ${current.data.headRefOid}`,
         }
       }
-      const args = ['pr', 'diff', String(checkedRef(ref).number), ...repositoryArgs(ref)]
+      const args = [
+        'repo',
+        'compare',
+        ...repositoryArgs(ref),
+        '--base',
+        current.data.baseRefOid,
+        '--head',
+        headSha,
+      ]
       const outcome = await runText(args, signal)
       if (!outcome.ok) {
         return outcome.failure

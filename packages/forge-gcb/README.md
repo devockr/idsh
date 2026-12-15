@@ -35,8 +35,9 @@ subprocess, and one ref per call keeps every part inside DSH's 30-second polling
 ## Shape
 
 Provider reads map to catalogued `gcb gh` actions: `pr inspect` (with `--brief` for briefs and the
-diff head check), `pr list --head` for `findByHead`, `pr diff` (unified diff) for `diff`, `repo file` for
-`fileText` and `auth status --hostname` for `readiness`. gcb owns the fixed queries/endpoints, the
+diff head/base check), `pr list --head` for `findByHead`, `repo compare` for a diff pinned to the
+requested head commit and its base, `repo file` for `fileText` and `auth status --hostname` for
+`readiness`. gcb owns the fixed queries/endpoints, the
 repository allowlist, the identity and its audit; this plugin never sends a query or endpoint from
 the container. The first cut is read-only; `markReady` and `merge` report a typed failure and
 review/comment writes are omitted until the gcb-side policy for writes is decided.

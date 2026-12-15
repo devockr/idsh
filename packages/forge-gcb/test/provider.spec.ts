@@ -488,11 +488,11 @@ void test('findByHead calls pr list, drops cross-repository entries and keeps th
   })
 })
 
-void test('diff checks the brief head and then calls pr diff', async () => {
+void test('diff pins the requested head and base through repo compare', async () => {
   await withFake(
     {
-      'pr inspect --brief': { json: brief() },
-      'pr diff': { stdout: 'diff --git a/a b/a\n' },
+      'pr inspect': { json: inspect() },
+      'repo compare': { stdout: 'diff --git a/a b/a\n' },
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
@@ -508,25 +508,27 @@ void test('diff checks the brief head and then calls pr diff', async () => {
         '--host',
         'github.com',
         '--as-user',
-        '--brief',
       ])
       assert.deepEqual(requests[1]?.args, [
         'gh',
-        'pr',
-        'diff',
-        '7',
+        'repo',
+        'compare',
         '--repo',
         'owner/repo',
         '--host',
         'github.com',
         '--as-user',
+        '--base',
+        BASE,
+        '--head',
+        COMMIT,
       ])
     },
   )
   await withFake(
     {
-      'pr inspect --brief': { json: brief({ headRefOid: BASE }) },
-      'pr diff': { stdout: 'unused' },
+      'pr inspect': { json: inspect({ headRefOid: BASE }) },
+      'repo compare': { stdout: 'unused' },
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))

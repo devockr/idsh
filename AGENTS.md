@@ -67,7 +67,7 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   `@deepseek-ai/dsh-experimental-forge-bundle` before `@idsh/forge-gcb`; one that lists it after
   `@idsh/forge-gcb` must move it before. Restart afterwards (hot reload does not re-resolve bundles).
   Never install `gh` or a token in the container for it; reads use the typed `gcb gh` actions
-  (`pr inspect`, `pr list`, `pr diff`, `repo file` and `auth status`).
+  (`pr inspect`, `pr list`, `repo compare`, `repo file` and `auth status`).
 - **Machine specifics never get committed.** The real compose file is gitignored; what is tracked
   is `docker-compose.example.yml` for the deployment, `docker-compose.broker.yml` for the broker,
   and the two channel overlays (`docker-compose.dev.yml` for the browser settings,
