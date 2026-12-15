@@ -116,8 +116,8 @@ RUN mkdir -p /opt/dsh/home \
   && export HOME=/opt/dsh/home \
   && printf 'registry=%s\n' "$NPM_REGISTRY" > "$HOME/.npmrc" \
   && dsh web --dump-config > /dev/null \
-  && dsh plugin --profile web add @idsh/mobile@0.0.5 \
-  && dsh plugin --profile web add @idsh/privileged-ui@0.1.0 \
+  && dsh plugin --profile web add @idsh/mobile@0.0.6 \
+  && dsh plugin --profile web add @idsh/privileged-ui@0.1.1 \
   && dsh plugin --profile web add @idsh/remote-access@0.0.2 \
-  && dsh plugin --profile web add @idsh/host-ops@0.4.3 \
+  && dsh plugin --profile web add @idsh/host-ops@0.4.4 \
   && test -f /opt/dsh/home/.dsh/profiles/web/package.json

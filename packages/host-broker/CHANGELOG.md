@@ -1,5 +1,13 @@
 # @idsh/host-broker
 
+## 0.6.2
+
+### Patch Changes
+
+- [#161](https://github.com/devockr/idsh/pull/161) [`8e9d2bf`](https://github.com/devockr/idsh/commit/8e9d2bf6048fd52dc385f5f8f5885548f21c77c1) Thanks [@JounQin](https://github.com/JounQin)! - Clear the remaining lint warnings: rename shadowed locals, return values from `.then()` handlers,
+  parallelise independent file reads, and turn off `no-await-in-loop` in the oxlint config because
+  every remaining hit is deliberate sequencing. No behaviour changes.
+
 ## 0.6.1
 
 ### Patch Changes
