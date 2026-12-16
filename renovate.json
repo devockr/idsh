@@ -16,7 +16,7 @@
     {
       "customType": "regex",
       "description": "Keep the plugin versions baked into the images up to date; one or several packages per `dsh plugin add` are read",
-      "managerFilePatterns": ["/(^|/)Dockerfile(\\.dev|\\.test)?$/"],
+      "managerFilePatterns": ["/(^|/)Dockerfile(\\.dev)?$/"],
       "matchStringsStrategy": "recursive",
       "matchStrings": [
         "dsh plugin --profile web add (?:\\\\\\n|[^\\n&])+",
