@@ -60,6 +60,16 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   the host's credential broker at push time, and nothing in this container holds a token. Without
   the mount the setup is skipped and the deployment behaves as before — no helper, no credentials,
   no surprise.
+- **The forge panel reads through the broker too.** `@idsh/forge-gcb` replaces the stock
+  `forge-github` provider: its bundle patch must follow the official forge bundle layer in
+  `dsh.profile.bundles`, and the image installs that bundle before the idsh packages. An existing
+  profile that does not list the official forge bundle must add
+  `@deepseek-ai/dsh-experimental-forge-bundle` before `@idsh/forge-gcb`; one that lists it after
+  `@idsh/forge-gcb` must move it before. Restart afterwards (hot reload does not re-resolve bundles).
+  Never install `gh` or a token in the container for it; reads use the typed `gcb gh` actions
+  (`pr inspect`, `pr list`, `repo compare`, `repo file` and `auth status`). Provider selection lives
+  in the persistent profile: rolling the image back does not remove `@idsh/forge-gcb` from
+  `dsh.profile.bundles`; drop that entry and restart to restore the stock `forge-github` row.
 - **Machine specifics never get committed.** The real compose file is gitignored; what is tracked
   is `docker-compose.example.yml` for the deployment, `docker-compose.broker.yml` for the broker,
   and the two channel overlays (`docker-compose.dev.yml` for the browser settings,
@@ -219,7 +229,7 @@ Observe the running thing; do not reason from source.
   like the rest but never baked into the profile — the image's plugin set is the packages that
   declare `dsh`.
 - **`lib/` is build output**, gitignored, produced by `pnpm build` — `tsc -b tsconfig.build.json`,
-  one project graph over the four packages that share `tsconfig.base.json` — _before_ the images
+  one project graph over the five packages that share `tsconfig.base.json` — _before_ the images
   are built — `Dockerfile.dev` ships those compiled files and refuses to build a package whose
   `lib/index.js` — or `lib/client.js`, when the package also has a browser half — is missing, or
   whose `src/` is newer than the `*.tsbuildinfo` of its build (the state `tsc -b` itself compares

@@ -110,14 +110,19 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com/
 # the dev image's apt install, ten minutes of it — for a change dev never uses. Dockerfile.dev
 # copies the client from the broker's own dev image instead.
 RUN --mount=type=cache,id=npm_cache,target=/root/.npm \
-  npm install -g --registry="$NPM_REGISTRY" gcb-client@0.11.5
+  npm install -g --registry="$NPM_REGISTRY" gcb-client@0.12.0
 
+# The official change-request bundle is installed like the idsh companions; keep its version aligned
+# with the @deepseek-ai/dsh release pinned in the base stage. It is added first so @idsh/forge-gcb can
+# follow it and replace its stock forge-github row.
 RUN mkdir -p /opt/dsh/home \
   && export HOME=/opt/dsh/home \
   && printf 'registry=%s\n' "$NPM_REGISTRY" > "$HOME/.npmrc" \
   && dsh web --dump-config > /dev/null \
+  && dsh plugin --profile web add @deepseek-ai/dsh-experimental-forge-bundle@0.3.0-rc.2 \
   && dsh plugin --profile web add @idsh/mobile@0.0.6 \
   && dsh plugin --profile web add @idsh/privileged-ui@0.1.1 \
   && dsh plugin --profile web add @idsh/remote-access@0.0.2 \
   && dsh plugin --profile web add @idsh/host-ops@0.4.4 \
+  && dsh plugin --profile web add @idsh/forge-gcb@0.0.0 \
   && test -f /opt/dsh/home/.dsh/profiles/web/package.json

@@ -16,7 +16,7 @@
     {
       "customType": "regex",
       "description": "Keep the plugin versions baked into the images up to date; one or several packages per `dsh plugin add` are read",
-      "managerFilePatterns": ["/(^|/)Dockerfile(\\.test)?$/"],
+      "managerFilePatterns": ["/(^|/)Dockerfile(\\.dev)?$/"],
       "matchStringsStrategy": "recursive",
       "matchStrings": [
         "dsh plugin --profile web add (?:\\\\\\n|[^\\n&])+",
@@ -27,8 +27,9 @@
   ],
   "packageRules": [
     {
-      "description": "Consider every dist-tag of @deepseek-ai/dsh (not only latest), but only stable/rc/beta releases",
-      "matchPackageNames": ["@deepseek-ai/dsh"],
+      "description": "Keep @deepseek-ai/dsh and its official forge bundle aligned; consider every dist-tag (not only latest), but only stable/rc/beta releases",
+      "matchPackageNames": ["@deepseek-ai/dsh", "@deepseek-ai/dsh-experimental-forge-bundle"],
+      "groupName": "dsh",
       "respectLatest": false,
       "ignoreUnstable": false,
       "allowedVersions": "/^\\d+\\.\\d+\\.\\d+(?:-(?:rc|beta)\\.\\d+)?$/"

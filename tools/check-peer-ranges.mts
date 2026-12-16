@@ -35,7 +35,7 @@ const pinned =
     .find((version): version is string => version !== undefined) ??
   fail('no @deepseek-ai/dsh pin found in Dockerfile')
 
-const packages = ['mobile', 'privileged-ui', 'remote-access', 'host-ops']
+const packages = ['mobile', 'privileged-ui', 'remote-access', 'host-ops', 'forge-gcb']
 let checked = 0
 
 const manifests = await Promise.all(
