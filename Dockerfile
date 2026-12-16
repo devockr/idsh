@@ -112,12 +112,15 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com/
 RUN --mount=type=cache,id=npm_cache,target=/root/.npm \
   npm install -g --registry="$NPM_REGISTRY" gcb-client@0.12.0
 
+# The official change-request bundle is installed like the idsh companions; keep its version aligned
+# with the @deepseek-ai/dsh release pinned in the base stage. It is added first so @idsh/forge-gcb can
+# follow it and replace its stock forge-github row.
 RUN mkdir -p /opt/dsh/home \
   && export HOME=/opt/dsh/home \
-    && printf 'registry=%s\n' "$NPM_REGISTRY" > "$HOME/.npmrc" \
-    && dsh web --dump-config > /dev/null \
-    && node -e 'const fs=require("node:fs"),p="/opt/dsh/home/.dsh/profiles/web/package.json",j=JSON.parse(fs.readFileSync(p,"utf8")),b=j.dsh.profile.bundles,f="@deepseek-ai/dsh-experimental-forge-bundle";if(!b.includes(f))b.push(f);fs.writeFileSync(p,JSON.stringify(j,null,2)+"\n")' \
-    && dsh plugin --profile web add @idsh/mobile@0.0.6 \
+  && printf 'registry=%s\n' "$NPM_REGISTRY" > "$HOME/.npmrc" \
+  && dsh web --dump-config > /dev/null \
+  && dsh plugin --profile web add @deepseek-ai/dsh-experimental-forge-bundle@0.3.0-rc.2 \
+  && dsh plugin --profile web add @idsh/mobile@0.0.6 \
   && dsh plugin --profile web add @idsh/privileged-ui@0.1.1 \
   && dsh plugin --profile web add @idsh/remote-access@0.0.2 \
   && dsh plugin --profile web add @idsh/host-ops@0.4.4 \
