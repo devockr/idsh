@@ -439,6 +439,24 @@ void test('readiness maps auth status output, auth failure and a missing gcb', a
       })
     },
   )
+  await withFake(
+    {
+      'auth status': {
+        exitCode: 1,
+        stderr:
+          'github.com\n  X Failed to log in to github.com account alice (keyring)\n  - The token in keyring is invalid.',
+      },
+    },
+    async fake => {
+      const provider = createProvider(optionsFor(fake.command, { account: 'alice' }))
+      assert.deepEqual(await provider.readiness('github.com', signal), {
+        state: 'unauthenticated',
+        message:
+          'the gcb broker has no authorized GitHub credential for github.com as alice; sign in that account on the host or update the configured account',
+        signIn: null,
+      })
+    },
+  )
   const missing = createProvider(optionsFor('/nonexistent/forge-gcb-gcb'))
   assert.equal((await missing.readiness('github.com', signal)).state, 'tool-missing')
 })

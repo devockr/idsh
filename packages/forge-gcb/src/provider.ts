@@ -412,11 +412,14 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
         firstLine(result.stderr) ||
         firstLine(result.stdout) ||
         `gh is not signed in to ${normalized}`
-      const lower = message.toLowerCase()
+      const lower = `${result.stderr}\n${result.stdout}`.toLowerCase()
       if (
         lower.includes('not logged in') ||
         lower.includes('no accounts') ||
         lower.includes('authenticate') ||
+        lower.includes('failed to log in') ||
+        lower.includes('no gh config') ||
+        lower.includes('is logged in as') ||
         lower.includes('gh auth login') ||
         lower.includes('bad credentials') ||
         lower.includes('401')
