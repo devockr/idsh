@@ -2781,13 +2781,13 @@ export const OPS: readonly OpDefinition[] = [
       // preview refuses it too, so the person is never asked about a build that cannot start.
       const source = await resolveBuildSource(ctx, args, deadline)
       rememberPin('deploy.build', args, source)
-      return `${source.label}; root files from main`
+      return `${source.label}; root files from main${rootChangesNote(source)}`
     },
   },
   {
     name: 'deploy.build',
     summary:
-      "Build the :dev image from a PR head or origin branch tip, or rebuild main's base image; the root files stay at main.",
+      "Build the :dev image from a PR head or origin branch tip, or rebuild main's base image; the root files stay at main and source root changes are reported.",
     confirm: true,
     preview: 'deploy.source',
     serial: true,
@@ -2848,7 +2848,7 @@ export const OPS: readonly OpDefinition[] = [
         pinned ??
         (main === undefined
           ? await withinBound(bound, deadline, () => resolveBuildSource(ctx, args, deadline))
-          : { label: 'main', sha: main.sha, mainSha: main.sha })
+          : { label: 'main', sha: main.sha, mainSha: main.sha, rootChanges: [] })
       const mainSha = source.mainSha
       const { previous, failed } = await withinBound(bound, deadline, () =>
         buildInto(ctx, source, deadline, log, target),
@@ -2856,6 +2856,7 @@ export const OPS: readonly OpDefinition[] = [
       return target === 'base'
         ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
         : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
+            rootChangesNote(source) +
             reapNote(failed)
     },
   },
@@ -3531,6 +3532,8 @@ interface BuildSource {
   /** `main` resolved at the same moment as the source, so the pin cannot drift. */
   readonly mainSha: string
   readonly label: string
+  /** Root-surface entries the source changes; the build still takes those paths from main. */
+  readonly rootChanges: readonly string[]
 }
 
 /** How long a preview's resolution remains the commitment its build uses. */
@@ -3636,6 +3639,7 @@ async function resolveBuildSource(
       sha: resolved,
       mainSha: main,
       label: branch === undefined ? `PR #${String(pr)}` : `PR #${String(pr)} (${branch})`,
+      rootChanges: await changedRootSurface(ctx, resolved, main, deadline),
     }
   }
   if (typeof sha !== 'string' || !SHA_PATTERN.test(sha)) {
@@ -3656,14 +3660,50 @@ async function resolveBuildSource(
     sha: matches[0] ?? '',
     mainSha: main,
     label: branch === undefined ? 'an origin branch' : `branch ${branch}`,
+    rootChanges: await changedRootSurface(ctx, matches[0] ?? '', main, deadline),
   }
 }
+
+/**
+ * Root-surface entries the requested source changes. The build never applies them — those files
+ * always come from main — so naming them is how a caller learns the resulting image lacks them.
+ */
+async function changedRootSurface(
+  ctx: OpContext,
+  sourceSha: string,
+  mainSha: string,
+  deadline: number,
+): Promise<readonly string[]> {
+  if (sourceSha === mainSha) {
+    return []
+  }
+  const checkout = requireCheckout(ctx)
+  await git(ctx, ['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) }, checkout)
+  const changed = await git(
+    ctx,
+    ['diff', '--name-only', '-z', mainSha, sourceSha, '--', ...ROOT_SURFACE],
+    { timeoutMs: remaining(deadline) },
+    checkout,
+  )
+  const files = changed
+    .split('\0')
+    .map(line => line.trim())
+    .filter(line => line !== '')
+  return ROOT_SURFACE.filter(entry =>
+    files.some(file => file === entry || file.startsWith(`${entry}/`)),
+  )
+}
+
+const rootChangesNote = (source: BuildSource): string =>
+  source.rootChanges.length === 0
+    ? ''
+    : `; root changes in source ignored: ${source.rootChanges.join(', ')}`
 
 /** The tip of main, resolved like any other source. */
 async function resolveMainSource(ctx: OpContext, deadline: number): Promise<BuildSource> {
   requireCheckout(ctx)
   const main = findMain(parseLsRemote(await lsRemote(ctx, 'refs/heads/*', deadline)))
-  return { sha: main, mainSha: main, label: 'main' }
+  return { sha: main, mainSha: main, label: 'main', rootChanges: [] }
 }
 
 /** Prepare, build and clean up; returns the previous image and what the sweep could not remove. */

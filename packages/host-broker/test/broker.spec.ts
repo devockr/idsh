@@ -2432,6 +2432,82 @@ esac
   }
 })
 
+void test('deploy.source and deploy.build report ignored root changes', async () => {
+  const host = await fakeHost()
+  const dockerLog = path.join(host.root, 'docker.log')
+  const dockerPath = path.join(host.root, 'docker')
+  const gitPath = path.join(host.root, 'git')
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+  case "$*" in
+    *"ls-remote origin refs/heads/*"*)
+      printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+      printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+      ;;
+    *"ls-remote origin refs/pull/82/head"*)
+      printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
+      ;;
+    *"diff --name-only"*)
+      printf 'Dockerfile.dev\\0tools/dev/probe.ts\\0README.md\\0'
+      ;;
+    *" clone "*)
+      for last; do :; done
+      mkdir -p "$last"
+      ;;
+  esac
+  `,
+    { mode: 0o755 },
+  )
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+  echo "$*" >> '${dockerLog}'
+  case "$*" in
+    *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
+    *inspect*) echo 'sha256:prev' ;;
+  esac
+  `,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    gitPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    assert.equal(
+      preview.result,
+      'PR #82 (feat); root files from main; root changes in source ignored: Dockerfile.dev, tools',
+    )
+    const shaPreview = await connection.request({
+      op: 'deploy.source',
+      args: { sha: 'bbbbbbbb2222' },
+    })
+    assert.equal(shaPreview.ok, true, JSON.stringify(shaPreview.error))
+    assert.equal(
+      shaPreview.result,
+      'branch feat; root files from main; root changes in source ignored: Dockerfile.dev, tools',
+    )
+    assert.equal(await readFile(dockerLog, 'utf8').catch(() => ''), '')
+    const built = await connection.request({ op: 'deploy.build', args: { pr: 82 } })
+    assert.equal(built.ok, true, JSON.stringify(built.error))
+    assert.match(built.result ?? '', /; root changes in source ignored: Dockerfile\.dev, tools$/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 /** A dev-build rig whose docker lists labelled images, so the sweep's keep set is exercised. */
 async function sweepRig(base: 'missing' | 'present'): Promise<{
   host: FakeHost
@@ -5409,7 +5485,7 @@ esac
     })
     assert.equal(main.ok, true, JSON.stringify(main.error))
     assert.equal(main.result, 'main')
-    // A preview resolves refs and nothing else: docker was never called.
+    // A preview never builds: docker was never called.
     assert.equal(await readFile(dockerLog, 'utf8').catch(() => ''), '')
     // A request that names a source is not a request for main, however it is labelled.
     const mixed = await connection.request({

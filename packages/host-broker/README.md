@@ -161,11 +161,15 @@ main's either way, and the base stage reads nothing else, so attributing it to a
 an image that does not contain that head. No compiled tree and no rollback bookkeeping — the base
 stage does not run the packages. It carries the `idsh.keep=1` label so a host prune keeps it, and
 the dev sweep keeps the base id explicitly, so a later `target: dev` build still has its parent.
+When the requested source changes one of those six root entries, `deploy.source` and the build
+result list the ignored entries — those paths still come from `main`, so merge the root change
+before verifying it this way.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a
 `target: base` build, where it answers `main at <sha> (base build)` — and names what
-would be built. `deploy.build` and `deploy.main` use it as their `preview`, so the confirmation
-asks about the resolved source rather than the request.
+would be built, including any source root changes the build will ignore. `deploy.build` and
+`deploy.main` use it as their `preview`, so the confirmation asks about the resolved source rather
+than the request.
 
 `gcb.update` fetches `--gcb-checkout` from `origin` (`git fetch --prune origin
 +refs/heads/main:refs/remotes/origin/main`, so a single-branch clone still gets a fresh

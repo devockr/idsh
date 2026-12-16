@@ -232,7 +232,9 @@ up and named in the answer rather than silently pinned to the preview. Everythin
 else comes from the PR, including `packages/`: the dev image copies that directory whole and
 links every package that declares itself a plugin, so **a new plugin needs no Dockerfile change
 and can be verified before it is merged**. Only a change to those six files must be merged first,
-because that is exactly the root surface.
+because that is exactly the root surface. When the requested source changes one of them,
+`deploy.source` and the build result name the ignored root entries, so an unmerged root change
+cannot pass for a verification image; merge it and rebuild `:base`/`:dev` to exercise it.
 
 **The build runs in a container, and it is a disposable one.** `pnpm install` and `pnpm build`
 execute scripts from `package.json`, and a pull request can change them — so they run in a

@@ -145,6 +145,9 @@ recreate) to exercise the entrypoint. A recreate from those locally built images
 deployment: it is outside `deploy.rollback`'s record, which still names the broker's last build.
 A change in `Dockerfile`'s **published** stages (the profile install, including `gcb-client`) is not
 in `:dev` at all; it ships through the published-image workflow.
+`deploy.build` takes the root surface from `main`; when a PR or branch changes any of those files,
+`deploy.source` and the build result list the ignored root changes. Merge the root change before
+trying to verify it with the deploy tools.
 
 - **The broker and the plugin are two lifecycles.** The plugin ships in the image; the broker runs
   from the deployment's checkout on the host. The plugin reads `ops.describe` at load and again every
