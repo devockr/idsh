@@ -417,7 +417,7 @@ void test('readiness maps auth status output, auth failure and a missing gcb', a
       assert.deepEqual(await provider.readiness('github.com', signal), {
         state: 'unauthenticated',
         message: 'You are not logged into any GitHub hosts. To log in, run: gh auth login',
-        signIn: { command: 'gh auth login --hostname github.com' },
+        signIn: null,
       })
     },
   )

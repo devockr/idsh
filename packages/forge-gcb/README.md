@@ -18,6 +18,16 @@ before the idsh packages. An existing profile that does not list the official fo
 that lists it after `@idsh/forge-gcb` must move it before. Restart afterwards (hot reload does not
 re-resolve bundles).
 
+Provider selection lives in the persistent DSH profile, so rolling the image back does not restore
+the previous selection by itself: remove `@idsh/forge-gcb` from `dsh.profile.bundles` (the official
+forge bundle then supplies the stock `forge-github` row) and restart DSH. On dev images a retained
+link may also point at a removed checkout.
+
+`readiness` checks the gcb broker's credential, not a `gh` login inside the container. When gcb
+reports no authorized credential it returns `unauthenticated` without a sign-in command; authorize
+or select the host account on the gcb side. The container has neither `gh` nor a token to sign in
+with.
+
 ## Configure
 
 ```yaml

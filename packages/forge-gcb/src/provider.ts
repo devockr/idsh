@@ -420,7 +420,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
         return {
           state: 'unauthenticated',
           message,
-          signIn: { command: `gh auth login --hostname ${normalized}` },
+          signIn: null,
         }
       }
       if (
