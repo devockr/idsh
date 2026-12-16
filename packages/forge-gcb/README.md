@@ -25,8 +25,9 @@ link may also point at a removed checkout.
 
 `readiness` checks the gcb broker's credential, not a `gh` login inside the container. When gcb
 reports no authorized credential it returns `unauthenticated` without a sign-in command; authorize
-or select the host account on the gcb side. The container has neither `gh` nor a token to sign in
-with.
+or select the host account on the gcb side. The message names the host (and configured account)
+rather than repeating `gh`'s login instruction; the container has neither `gh` nor a token to sign
+in with.
 
 ## Configure
 

@@ -120,6 +120,10 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
   const client = new GcbClient(options)
   const served = new Set(options.hosts)
   const identity = options.account === undefined ? ['--as-user'] : [`--as-user=${options.account}`]
+  const unauthenticatedMessage = (host: string): string =>
+    options.account === undefined
+      ? `the gcb broker has no authorized GitHub credential for ${host}; authorize the broker's person on the host`
+      : `the gcb broker has no authorized GitHub credential for ${host} as ${options.account}; sign in that account on the host or update the configured account`
 
   const assertHost = (repository: ForgeRepository): string => {
     const host = repositoryHost(repository)
@@ -419,7 +423,7 @@ export const createProvider = (options: ProviderOptions): ForgeProvider => {
       ) {
         return {
           state: 'unauthenticated',
-          message,
+          message: unauthenticatedMessage(normalized),
           signIn: null,
         }
       }

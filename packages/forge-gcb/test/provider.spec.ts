@@ -416,7 +416,25 @@ void test('readiness maps auth status output, auth failure and a missing gcb', a
       const provider = createProvider(optionsFor(fake.command))
       assert.deepEqual(await provider.readiness('github.com', signal), {
         state: 'unauthenticated',
-        message: 'You are not logged into any GitHub hosts. To log in, run: gh auth login',
+        message:
+          "the gcb broker has no authorized GitHub credential for github.com; authorize the broker's person on the host",
+        signIn: null,
+      })
+    },
+  )
+  await withFake(
+    {
+      'auth status': {
+        exitCode: 1,
+        stderr: 'You are not logged into any GitHub hosts. To log in, run: gh auth login',
+      },
+    },
+    async fake => {
+      const provider = createProvider(optionsFor(fake.command, { account: 'alice' }))
+      assert.deepEqual(await provider.readiness('github.com', signal), {
+        state: 'unauthenticated',
+        message:
+          'the gcb broker has no authorized GitHub credential for github.com as alice; sign in that account on the host or update the configured account',
         signIn: null,
       })
     },
