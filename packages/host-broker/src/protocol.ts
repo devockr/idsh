@@ -41,6 +41,8 @@ export interface BrokerResponse {
   readonly result?: string
   readonly error?: BrokerError
   readonly truncated?: boolean
+  /** Structured preview data; `result` stays the human-readable answer. */
+  readonly data?: unknown
 }
 
 /** A failure the caller is meant to see, with a code it can branch on. */

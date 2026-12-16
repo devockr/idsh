@@ -589,6 +589,7 @@ async function answer(
           ...(requestId === undefined ? {} : { id: requestId }),
           ok: true,
           result: execution.text,
+          ...(execution.data === undefined ? {} : { data: execution.data }),
           ...(execution.truncated ? { truncated: true } : {}),
         },
         {
@@ -632,7 +633,7 @@ async function execute(
   deadline: number,
   controller?: AbortController,
   onPending?: (work: Promise<unknown>) => void,
-): Promise<Capped & Pick<Execution, 'after'>> {
+): Promise<Capped & Pick<Execution, 'after' | 'data'>> {
   // Resolve before limiting: a caller-chosen name must not get a bucket of its own, or the limit
   // would only bound repeats of one spelling and the map would grow without limit.
   const definition = request.op === DESCRIBE_OP ? undefined : findOp(request.op, context)
@@ -657,6 +658,7 @@ async function execute(
     definition === undefined ? capOutput(value.text) : capOutput(value.text, definition.keep)
   return {
     ...capped,
+    ...(value.data === undefined ? {} : { data: value.data }),
     ...(value.after === undefined ? {} : { after: value.after }),
   }
 }

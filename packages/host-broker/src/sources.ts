@@ -113,6 +113,8 @@ export interface OpContext {
 /** An answer plus work that must not start until that answer has been written. */
 export interface Execution {
   readonly text: string
+  /** Structured preview data, carried beside the human-readable answer. */
+  readonly data?: unknown
   /** Runs on the host once the response is flushed; a recreate replaces the caller's container. */
   readonly after?: () => Promise<void> | void
 }
@@ -994,6 +996,9 @@ const BUILD_BASE_IMAGE = 'devockr/idsh:base'
 const BUILD_CONTAINER = BUILD_BASE_IMAGE
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
+/** Where a dev build takes the root surface from; base and main builds keep main's. */
+const ROOT_SOURCES = ['main', 'source'] as const
+type RootSource = (typeof ROOT_SOURCES)[number]
 
 /** The label every image this broker builds carries, so a prune keeps it and the sweep finds it. */
 const KEEP_LABEL = 'idsh.keep=1'
@@ -2781,13 +2786,19 @@ export const OPS: readonly OpDefinition[] = [
       // preview refuses it too, so the person is never asked about a build that cannot start.
       const source = await resolveBuildSource(ctx, args, deadline)
       rememberPin('deploy.build', args, source)
-      return `${source.label}; root files from main${rootChangesNote(source)}`
+      return {
+        text:
+          source.rootChanges.length === 0
+            ? `${source.label}; root files from main`
+            : `${source.label}; root changes in source: ${source.rootChanges.join(', ')}`,
+        data: { rootChanges: source.rootChanges },
+      }
     },
   },
   {
     name: 'deploy.build',
     summary:
-      "Build the :dev image from a PR head or origin branch tip, or rebuild main's base image; the root files stay at main and source root changes are reported.",
+      "Build the :dev image from a PR head or origin branch tip, or rebuild main's base image; root files come from main unless the person chooses the source root in the confirmation.",
     confirm: true,
     preview: 'deploy.source',
     serial: true,
@@ -2822,11 +2833,20 @@ export const OPS: readonly OpDefinition[] = [
       additionalProperties: false,
     },
     async run(args, ctx) {
-      rejectUnknown(args, ['pr', 'sha', 'log', 'target', 'timeoutMs'])
+      // `root` is internal: the host-ops confirmation sets it after the person chooses between
+      // main's root surface and the source's. It is deliberately absent from the input schema.
+      rejectUnknown(args, ['pr', 'sha', 'log', 'target', 'root', 'timeoutMs'])
       const log = optionalLog(args)
       const target = args['target'] === undefined ? 'dev' : choice(args, 'target', BUILD_TARGETS)
+      const root = args['root'] === undefined ? 'main' : choice(args, 'root', ROOT_SOURCES)
       if (target === 'base' && (args['pr'] !== undefined || args['sha'] !== undefined)) {
         throw new BrokerFault('bad-argument', 'target base builds main; do not pass pr or sha')
+      }
+      if (target === 'base' && root === 'source') {
+        throw new BrokerFault(
+          'bad-argument',
+          'target base builds main; root source is not available',
+        )
       }
       const bound = buildBound(args)
       const deadline = Date.now() + bound
@@ -2851,12 +2871,12 @@ export const OPS: readonly OpDefinition[] = [
           : { label: 'main', sha: main.sha, mainSha: main.sha, rootChanges: [] })
       const mainSha = source.mainSha
       const { previous, failed } = await withinBound(bound, deadline, () =>
-        buildInto(ctx, source, deadline, log, target),
+        buildInto(ctx, source, deadline, log, target, root),
       )
       return target === 'base'
         ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
         : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
-            rootChangesNote(source) +
+            buildRootNote(source, root) +
             reapNote(failed)
     },
   },
@@ -3532,7 +3552,7 @@ interface BuildSource {
   /** `main` resolved at the same moment as the source, so the pin cannot drift. */
   readonly mainSha: string
   readonly label: string
-  /** Root-surface entries the source changes; the build still takes those paths from main. */
+  /** Root-surface entries the source changes; the build can take them from main or the source. */
   readonly rootChanges: readonly string[]
 }
 
@@ -3694,10 +3714,19 @@ async function changedRootSurface(
   )
 }
 
-const rootChangesNote = (source: BuildSource): string =>
+const rootChangesNote = (source: BuildSource, root: RootSource): string =>
   source.rootChanges.length === 0
     ? ''
-    : `; root changes in source ignored: ${source.rootChanges.join(', ')}`
+    : root === 'source'
+      ? `; root changes from source: ${source.rootChanges.join(', ')}`
+      : `; root changes in source ignored: ${source.rootChanges.join(', ')}`
+
+const buildRootNote = (source: BuildSource, root: RootSource): string =>
+  root === 'source'
+    ? `; root files from source${rootChangesNote(source, root)}`
+    : source.rootChanges.length === 0
+      ? ''
+      : `; root files from main${rootChangesNote(source, root)}`
 
 /** The tip of main, resolved like any other source. */
 async function resolveMainSource(ctx: OpContext, deadline: number): Promise<BuildSource> {
@@ -3713,8 +3742,9 @@ async function buildInto(
   deadline: number,
   logId: string | undefined,
   target: 'dev' | 'base' = 'dev',
+  root: RootSource = 'main',
 ): Promise<{ previous?: string; failed: readonly string[] }> {
-  const dir = await prepareBuildSource(ctx, source, deadline)
+  const dir = await prepareBuildSource(ctx, source, deadline, root)
   try {
     if (target === 'base') {
       await buildImage(ctx, dir, deadline, logId, 'base')
@@ -3735,11 +3765,12 @@ async function buildInto(
   }
 }
 
-/** A clean clone of the source, with the root surface replaced exactly by main's. */
+/** A clean clone of the source; root files come from main unless root is source. */
 async function prepareBuildSource(
   ctx: OpContext,
   source: BuildSource,
   deadline: number,
+  rootSource: RootSource = 'main',
 ): Promise<string> {
   const checkout = requireCheckout(ctx)
   const root = ctx.buildRoot
@@ -3760,12 +3791,14 @@ async function prepareBuildSource(
       { timeoutMs: remaining(deadline) },
       dir,
     )
-    await git(
-      ctx,
-      ['checkout', '--no-overlay', source.mainSha, '--', ...ROOT_SURFACE],
-      { timeoutMs: remaining(deadline) },
-      dir,
-    )
+    if (rootSource === 'main') {
+      await git(
+        ctx,
+        ['checkout', '--no-overlay', source.mainSha, '--', ...ROOT_SURFACE],
+        { timeoutMs: remaining(deadline) },
+        dir,
+      )
+    }
     return dir
   } catch (error) {
     await rm(dir, { recursive: true, force: true }).catch(() => null)

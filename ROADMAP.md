@@ -222,19 +222,21 @@ both on the record. The model cannot answer the question, and it cannot deploy a
 the deployment is inside the same call. Approval cannot do this job: under the `never`
 policy it is rejected before anyone is asked.
 
-**The files that run as root are pinned to main.** The image starts as root and drops to the
+**The files that run as root default to main.** The image starts as root and drops to the
 deployment's uid; anything executed before that drop is root, and it can write the mounts. So
-the build takes `entrypoint.sh`, the tools it runs, both Dockerfiles and both ignore files from
-main, never from the PR — `Dockerfile.dev` is included because one `RUN` in it could rewrite the
+the default build takes `entrypoint.sh`, the tools it runs, both Dockerfiles and both ignore files
+from main, never from the PR — `Dockerfile.dev` is included because one `RUN` in it could rewrite the
 tool the entrypoint runs as root. `main` is resolved with the source before the question and both
 SHAs are shown, and the build resolves `main` again when it runs — a `main` that advances is picked
 up and named in the answer rather than silently pinned to the preview. Everything
 else comes from the PR, including `packages/`: the dev image copies that directory whole and
 links every package that declares itself a plugin, so **a new plugin needs no Dockerfile change
-and can be verified before it is merged**. Only a change to those six files must be merged first,
-because that is exactly the root surface. When the requested source changes one of them,
-`deploy.source` and the build result name the ignored root entries, so an unmerged root change
-cannot pass for a verification image; merge it and rebuild `:base`/`:dev` to exercise it.
+and can be verified before it is merged**. A PR that changes one of those six files can still be
+verified: the `deploy.source` preview reports the changed root entries, and the `deploy.build`
+confirmation asks the person to choose main's root surface or the source's root surface for that
+dev build (Cancel leaves the host untouched). The choice is the person's, not a model argument;
+base, published and `deploy.main` builds always use main's root. Without that choice, the preview
+and build result report the ignored source root changes, so nothing is silently omitted.
 
 **The build runs in a container, and it is a disposable one.** `pnpm install` and `pnpm build`
 execute scripts from `package.json`, and a pull request can change them — so they run in a

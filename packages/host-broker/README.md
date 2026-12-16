@@ -150,7 +150,7 @@ is why it answers versions rather than arbitrary paths inside the image. The sid
 through the configured compose files (`compose ps -q <service>` then `exec <id> gcb --version`), so
 it names the running broker, not the staged tree.
 
-`deploy.build` takes the six root-surface files from `main` and the rest from the requested commit,
+`deploy.build` takes the six root-surface files from `main` by default and the rest from the requested commit,
 records the previous image id for `deploy.rollback`, and then removes every `idsh.keep=1` image that
 is neither the image it produced, nor the base the dev build starts from, nor that recorded target.
 What it could not remove, could not list in full, could not resolve, or ran out of time for is
@@ -161,15 +161,18 @@ main's either way, and the base stage reads nothing else, so attributing it to a
 an image that does not contain that head. No compiled tree and no rollback bookkeeping — the base
 stage does not run the packages. It carries the `idsh.keep=1` label so a host prune keeps it, and
 the dev sweep keeps the base id explicitly, so a later `target: dev` build still has its parent.
-When the requested source changes one of those six root entries, `deploy.source` and the build
-result list the ignored entries — those paths still come from `main`, so merge the root change
-before verifying it this way.
+When the requested source changes one of those six root entries, `deploy.source` reports the
+changed entries as structured preview data beside its text; the person then chooses main's root
+or the source's root in the `deploy.build` confirmation (the selected root is an internal build
+argument, not a schema field). `target: base` and `deploy.main` accept only main's root. The
+default replacement is exact: `git checkout --no-overlay` removes source-only additions under
+those paths and restores main's files, and the root diff disables rename detection so both sides
+of a renamed root entry are named.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a
-`target: base` build, where it answers `main at <sha> (base build)` — and names what
-would be built, including any source root changes the build will ignore. `deploy.build` and
-`deploy.main` use it as their `preview`, so the confirmation asks about the resolved source rather
-than the request.
+`target: base` build, where it answers `main (base build)` — and names what
+would be built, including any changed root entries. `deploy.build` and `deploy.main` use it as
+their `preview`, so the confirmation asks about the resolved source rather than the request.
 
 `gcb.update` fetches `--gcb-checkout` from `origin` (`git fetch --prune origin
 +refs/heads/main:refs/remotes/origin/main`, so a single-branch clone still gets a fresh

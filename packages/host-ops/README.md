@@ -44,12 +44,15 @@ the deployment's to mount; this package names nothing else.
   first: the broker's read-only answer — the branch tip and the `main` sha — goes into the question,
   so the person approves a commit rather than `{"pr": 82}`. A preview that fails is the error the
   person sees; nothing is asked and the operation is never called.
-- A destructive operation (`confirm: true` in the broker's table) asks first, inside the tool call:
-  the question service blocks and holds the answer, so a model cannot fabricate a yes. Only the
-  "Run" option confirms it. A free-text answer is a reply, not an approval — the person may be
-  asking what the operation does — so it leaves the host untouched and is passed back in the error,
-  where the assistant can answer it and ask again. Cancel, a skipped question and an empty answer
-  behave the same.
+  - A destructive operation (`confirm: true` in the broker's table) asks first, inside the tool call:
+    the question service blocks and holds the answer, so a model cannot fabricate a yes. Only the
+    "Run" option confirms it. A free-text answer is a reply, not an approval — the person may be
+    asking what the operation does — so it leaves the host untouched and is passed back in the error,
+    where the assistant can answer it and ask again. Cancel, a skipped question and an empty answer
+    behave the same. When a `deploy.build` preview reports changed root files, the question offers
+    "Use main root" and "Use PR source root" instead of Run; the selected root is passed to the
+    broker internally and is not a tool argument. Other operations and previews without root changes
+    keep the plain Run/Cancel question.
 
 ## Long deploys as jobs
 
