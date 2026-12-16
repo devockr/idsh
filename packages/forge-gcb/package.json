@@ -1,6 +1,6 @@
 {
   "name": "@idsh/forge-gcb",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "description": "A dsh forge provider that reads GitHub pull requests through the gcb broker socket — no gh or token in the container",
   "repository": {
