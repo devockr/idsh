@@ -4,10 +4,10 @@ A dsh forge provider that reads GitHub pull requests through the gcb broker sock
 `gh` process in the container. It serves the `github` forge family so the official change-request
 panel can show status, checks, readiness and diffs without a GitHub credential in the container.
 
-It requires a gcb client and host that ship the read-only `gcb gh` actions (`pr inspect`,
-`repo compare`, `repo file` and `auth status`); until the image's `gcb-client` pin includes them,
-readiness reports unavailable. Host `gh` 2.103.0 or newer is required for the non-refreshing
-`auth status` check.
+It requires gcb client and host releases with the read-only `gcb gh` actions (`pr inspect`,
+`repo compare`, `repo file` and `auth status`): the published image pins `gcb-client@0.12.0`, and
+the broker host must be `gcb-host` 0.12.0 or newer. Host `gh` 2.103.0 or newer is required for the
+non-refreshing `auth status` check.
 
 The plugin replaces the stock `gh`-backed provider: its bundle patch disables the
 `@deepseek-ai/dsh-experimental-forge-github` row and inserts `@idsh/forge-gcb` into the `forge`
