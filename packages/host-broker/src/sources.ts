@@ -3681,7 +3681,7 @@ async function changedRootSurface(
   await git(ctx, ['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) }, checkout)
   const changed = await git(
     ctx,
-    ['diff', '--name-only', '-z', mainSha, sourceSha, '--', ...ROOT_SURFACE],
+    ['diff', '--name-only', '--no-renames', '-z', mainSha, sourceSha, '--', ...ROOT_SURFACE],
     { timeoutMs: remaining(deadline) },
     checkout,
   )
@@ -3735,7 +3735,7 @@ async function buildInto(
   }
 }
 
-/** A clean clone of the source, with the root surface replaced by main's. */
+/** A clean clone of the source, with the root surface replaced exactly by main's. */
 async function prepareBuildSource(
   ctx: OpContext,
   source: BuildSource,
@@ -3762,7 +3762,7 @@ async function prepareBuildSource(
     )
     await git(
       ctx,
-      ['checkout', source.mainSha, '--', ...ROOT_SURFACE],
+      ['checkout', '--no-overlay', source.mainSha, '--', ...ROOT_SURFACE],
       { timeoutMs: remaining(deadline) },
       dir,
     )

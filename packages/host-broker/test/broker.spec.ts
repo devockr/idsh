@@ -2367,7 +2367,7 @@ esac
     assert.match(git, /ls-remote origin refs\/pull\/7\/head/u)
     assert.match(
       git,
-      /checkout aaaaaaaa11111111111111111111111111111111 -- Dockerfile Dockerfile\.dev entrypoint\.sh tools \.dockerignore Dockerfile\.dev\.dockerignore/u,
+      /checkout --no-overlay aaaaaaaa11111111111111111111111111111111 -- Dockerfile Dockerfile\.dev entrypoint\.sh tools \.dockerignore Dockerfile\.dev\.dockerignore/u,
     )
     const docker = await readFile(dockerLog, 'utf8')
     assert.match(docker, /build --tag devockr\/idsh:dev/u)
@@ -2448,7 +2448,7 @@ void test('deploy.source and deploy.build report ignored root changes', async ()
     *"ls-remote origin refs/pull/82/head"*)
       printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
       ;;
-    *"diff --name-only"*)
+    *"diff --name-only --no-renames"*)
       printf 'Dockerfile.dev\\0tools/dev/probe.ts\\0README.md\\0'
       ;;
     *" clone "*)
