@@ -2451,6 +2451,7 @@ void test('deploy.source and deploy.build report ignored root changes', async ()
       printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
       ;;
     *"diff --name-only --no-renames"*)
+      echo "trace: git diff" >&2
       printf 'Dockerfile.dev\\0tools/dev/probe.ts\\0README.md\\0'
       ;;
     *" clone "*)

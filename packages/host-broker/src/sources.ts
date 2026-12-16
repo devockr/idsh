@@ -3702,7 +3702,7 @@ async function changedRootSurface(
   const changed = await git(
     ctx,
     ['diff', '--name-only', '--no-renames', '-z', mainSha, sourceSha, '--', ...ROOT_SURFACE],
-    { timeoutMs: remaining(deadline) },
+    { timeoutMs: remaining(deadline), stdoutOnly: true },
     checkout,
   )
   const files = changed
