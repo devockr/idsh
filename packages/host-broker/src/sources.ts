@@ -69,6 +69,11 @@ export interface OpContext {
   readonly checkout?: string
   /** The credential broker's checkout; `gcb.update` pulls it and rebuilds from it. */
   readonly gcbCheckout?: string
+  /**
+   * Host-side gcb socket for source-root approval checks. It must live outside every path the dev
+   * container can write; it is deliberately not derived from the dsh state directory.
+   */
+  readonly gcbSocket?: string
   /** The host broker's own directory: `app.ref`, its pid file and the staged export. */
   readonly gcbDeployDir?: string
   /** Whether `gcb.update` also moves the host-supervised broker to the same commit. */
@@ -2951,7 +2956,7 @@ export const OPS: readonly OpDefinition[] = [
         )
       }
       if (root === 'source') {
-        await requireHumanApproval(ctx, args, source, deadline)
+        await withinBound(bound, deadline, () => requireHumanApproval(ctx, args, source, deadline))
       }
       const mainSha = source.mainSha
       const { previous, failed, notes } = await withinBound(bound, deadline, () =>
@@ -3990,16 +3995,23 @@ async function changedRootSurface(
     const devRootChanges = rootChanges.filter(file => isDevRootFile(file, ignoreFallback))
     const nonDevRootChanges = rootChanges.filter(file => !isDevRootFile(file, ignoreFallback))
     const bounded = boundRootChanges(rootChanges, devRootChanges, nonDevRootChanges)
+    const dockerfileBlocked =
+      rootChanges.includes('Dockerfile') &&
+      !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile', deadline))
     const dockerfileDevBlocked =
       rootChanges.includes('Dockerfile.dev') &&
       !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile.dev', deadline))
     return {
       ...bounded,
       sourceRootAvailable:
-        !dockerfileDevBlocked && (rootChanges.length > 0 || bounded.omittedRootChanges > 0),
-      sourceRootBlockedReason: dockerfileDevBlocked
-        ? 'the source deletes Dockerfile.dev or makes it a non-file'
-        : null,
+        !dockerfileBlocked &&
+        !dockerfileDevBlocked &&
+        (rootChanges.length > 0 || bounded.omittedRootChanges > 0),
+      sourceRootBlockedReason: dockerfileBlocked
+        ? 'the source deletes Dockerfile or makes it a non-file'
+        : dockerfileDevBlocked
+          ? 'the source deletes Dockerfile.dev or makes it a non-file'
+          : null,
     }
   } catch (error) {
     if (error instanceof BrokerFault && error.code === 'timeout') {
@@ -4108,16 +4120,15 @@ function gcbPrView(
     const socket = connect({ path: socketPath })
     let buffer = ''
     let settled = false
-    const timer = setTimeout(
-      () => {
-        fail(
-          new Error(
-            `the gcb approval query did not answer within ${String(Math.max(1, remaining(deadline)))}ms`,
-          ),
-        )
-      },
-      Math.max(1, remaining(deadline)),
-    )
+    const budget = Math.max(1, remaining(deadline))
+    const timer = setTimeout(() => {
+      fail(
+        new BrokerFault(
+          'timeout',
+          `the gcb approval query did not answer within ${String(budget)}ms`,
+        ),
+      )
+    }, budget)
     function fail(error: Error): void {
       if (settled) {
         return
@@ -4157,10 +4168,30 @@ function gcbPrView(
       }
       try {
         const message = recordOf(JSON.parse(buffer.slice(0, newline)))
-        if (message?.['ok'] !== true) {
+        if (message === undefined) {
+          fail(new Error('gcb approval query returned a malformed response'))
+          return
+        }
+        if (message['ok'] !== true) {
           fail(
             new Error(
-              `gcb refused the approval query: ${typeof message?.['reason'] === 'string' ? message['reason'] : 'no reason'}`,
+              `gcb refused the approval query: ${typeof message['reason'] === 'string' ? message['reason'] : 'no reason'}`,
+            ),
+          )
+          return
+        }
+        if (message['timedOut'] === true) {
+          fail(new Error('gcb approval query timed out'))
+          return
+        }
+        if (message['truncated'] === true) {
+          fail(new Error('gcb approval query output was truncated'))
+          return
+        }
+        if (message['exitCode'] !== 0) {
+          fail(
+            new Error(
+              `gcb approval query exited with code ${typeof message['exitCode'] === 'number' ? String(message['exitCode']) : 'unknown'}`,
             ),
           )
           return
@@ -4223,13 +4254,20 @@ async function requireHumanApproval(
       'a source-root dev build requires a GitHub origin to verify the PR approval',
     )
   }
-  // The gcb socket is the host-side one under this deployment's state directory, never a path
-  // inherited from the dsh container.
-  const socketPath = path.join(ctx.stateDir, 'git-broker', 'broker.sock')
+  const socketPath = ctx.gcbSocket
+  if (socketPath === undefined) {
+    throw new BrokerFault(
+      'unavailable',
+      'a source-root dev build requires --gcb-socket pointing to a host-only gcb socket outside the dsh state directory; main-root builds do not need it',
+    )
+  }
   let view: Record<string, unknown>
   try {
     view = await gcbPrView(socketPath, repo, pr, deadline)
   } catch (error) {
+    if (error instanceof BrokerFault && error.code === 'timeout') {
+      throw error
+    }
     throw new BrokerFault(
       'unavailable',
       `could not verify PR approval through gcb: ${messageOf(error)}`,

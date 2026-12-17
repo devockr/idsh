@@ -2432,7 +2432,7 @@ esac
   }
 })
 
-void test('deploy.source and deploy.build report and bind root changes', async () => {
+void test('deploy.source and deploy.build report and bind root changes', async t => {
   const host = await fakeHost()
   const dockerLog = path.join(host.root, 'docker.log')
   const gitLog = path.join(host.root, 'git.log')
@@ -2441,6 +2441,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
   const ignoreIsDir = path.join(host.root, 'dev-ignore-is-dir')
   const ignoreSymlink = path.join(host.root, 'dev-ignore-symlink')
   const dockerfileDevExists = path.join(host.root, 'dockerfile-dev-exists')
+  const dockerfileExists = path.join(host.root, 'dockerfile-exists')
   const dockerfileDevSymlink = path.join(host.root, 'dockerfile-dev-symlink')
   const approvalFile = path.join(host.root, 'approval.json')
   const mainSha = 'aaaaaaaa11111111111111111111111111111111'
@@ -2448,6 +2449,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
   const dockerPath = path.join(host.root, 'docker')
   const gitPath = path.join(host.root, 'git')
   await writeFile(dockerfileDevExists, '')
+  await writeFile(dockerfileExists, '')
   await writeFile(diffFile, 'Dockerfile.dev\0tools/dev/probe.ts\0entrypoint.sh\0README.md\0')
   await writeFile(
     approvalFile,
@@ -2492,13 +2494,18 @@ void test('deploy.source and deploy.build report and bind root changes', async (
             printf '120000 blob\\n'
           fi
           ;;
-        *ls-tree*Dockerfile.dev*)
-          if [ -f '${dockerfileDevExists}' ]; then
-            printf '100644 blob\\n'
-          elif [ -f '${dockerfileDevSymlink}' ]; then
-            printf '120000 blob\\n'
-          fi
-        ;;
+          *ls-tree*Dockerfile.dev*)
+            if [ -f '${dockerfileDevExists}' ]; then
+              printf '100644 blob\\n'
+            elif [ -f '${dockerfileDevSymlink}' ]; then
+              printf '120000 blob\\n'
+            fi
+          ;;
+          *ls-tree*Dockerfile*)
+            if [ -f '${dockerfileExists}' ]; then
+              printf '100644 blob\\n'
+            fi
+          ;;
       *" clone "*)
         for last; do :; done
         mkdir -p "$last"
@@ -2560,6 +2567,12 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     gcbServer.once('error', reject)
     gcbServer.listen(gcbSocket, resolve)
   })
+  t.after(
+    () =>
+      new Promise<void>(resolve => {
+        gcbServer.close(() => resolve())
+      }),
+  )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
   const broker = await startBroker({
@@ -2570,6 +2583,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     dockerPath,
     gitPath,
     checkout,
+    gcbSocket,
   })
   const connection = client(host.socketPath)
   try {
@@ -2985,6 +2999,56 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     })
     assert.equal(withdrawn.ok, false)
     assert.match(withdrawn.error?.message ?? '', /no human approval/u)
+    const reversedPreview = await connection.request({
+      op: 'deploy.source',
+      args: { pr: 82 },
+    })
+    assert.equal(reversedPreview.ok, true, JSON.stringify(reversedPreview.error))
+    const reversedId = (reversedPreview.data as { previewId?: unknown }).previewId
+    if (typeof reversedId !== 'string') {
+      throw new Error('the reversed-withdrawal preview did not return an identity')
+    }
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'CHANGES_REQUESTED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T01:00:00Z',
+          },
+          {
+            state: 'APPROVED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
+          },
+        ],
+      })}\n`,
+    )
+    const reversedWithdrawn = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: reversedId },
+    })
+    assert.equal(reversedWithdrawn.ok, false)
+    assert.match(reversedWithdrawn.error?.message ?? '', /no human approval/u)
+    await unlink(dockerfileExists)
+    await writeFile(diffFile, 'Dockerfile\0README.md\0')
+    const deletedDockerfile = await connection.request({
+      op: 'deploy.source',
+      args: { pr: 82 },
+    })
+    assert.equal(deletedDockerfile.ok, true, JSON.stringify(deletedDockerfile.error))
+    const deletedData = deletedDockerfile.data as {
+      sourceRootAvailable?: unknown
+      sourceRootBlockedReason?: unknown
+    }
+    assert.equal(deletedData.sourceRootAvailable, false)
+    assert.match(String(deletedData.sourceRootBlockedReason ?? ''), /Dockerfile/u)
     assert.ok(gcbRequests.length > 0)
     assert.ok(
       gcbRequests.every(
@@ -2994,7 +3058,6 @@ void test('deploy.source and deploy.build report and bind root changes', async (
   } finally {
     connection.close()
     await broker.close()
-    await new Promise<void>(resolve => gcbServer.close(() => resolve()))
   }
 })
 

@@ -99,6 +99,8 @@ export interface BrokerOptions {
   readonly checkout?: string
   /** The credential broker's own checkout; `gcb.update` rebuilds from it. */
   readonly gcbCheckout?: string
+  /** Host-side gcb socket used to verify PR approval for source-root builds. */
+  readonly gcbSocket?: string
   /**
    * The host broker's own directory; `gcb.update` writes its pin there when `gcbHostUpdate`.
    * Defaulted inside the operation (`$HOME/.broker-host`), which is also where a missing one is
@@ -232,6 +234,21 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
   ) {
     throw new Error(`--gcb-probe-repo must be owner/name, got ${JSON.stringify(gcbProbeRepo)}`)
   }
+  let gcbSocket: string | undefined
+  if (options.gcbSocket !== undefined) {
+    if (options.gcbSocket.trim() === '') {
+      throw new Error('--gcb-socket must be a non-empty path')
+    }
+    gcbSocket = path.resolve(options.gcbSocket)
+    if (checkout !== undefined) {
+      const dshState = path.resolve(checkout, '.dsh')
+      if (gcbSocket === dshState || gcbSocket.startsWith(`${dshState}${path.sep}`)) {
+        throw new Error(
+          '--gcb-socket must not be inside the dsh state directory (.dsh), which the dev container can write',
+        )
+      }
+    }
+  }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,
   // and a program started with a delay past Node's ceiling is killed at 1 ms.
@@ -285,6 +302,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     gcbService,
     ...(options.gcbClientImage === undefined ? {} : { gcbClientImage: options.gcbClientImage }),
     ...(gcbProbeRepo === undefined ? {} : { gcbProbeRepo }),
+    ...(gcbSocket === undefined ? {} : { gcbSocket }),
   }
   const limiter = new RateLimiter(rateLimitPerMinute)
   const sockets = new Set<net.Socket>()

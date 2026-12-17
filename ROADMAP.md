@@ -241,9 +241,11 @@ temporary base from the source's `Dockerfile` and then `:dev`, leaving `:base` a
 deployment untouched; the confirmation names that those root files run as root when the image
 starts. A source-root dev build also requires an approving review from a repository owner, member
 or collaborator on the PR's current head, verified by the broker through the host-side gcb socket
-using each reviewer's latest review and the checkout's origin, not the replaceable dsh image. The
-temporary base is labelled for the next image sweep, and the build result reports cleanup failures
-and whether the final image includes that base. Base, published and
+configured outside the dsh-writable state directory, using each reviewer's latest review and the
+checkout's origin, not the replaceable dsh image. The temporary base is labelled for the next image
+sweep, and the build result reports cleanup failures and warns when it cannot verify (best effort)
+that the final image starts with the temporary base's layers; a failed inspection is unconfirmed,
+not proof that the base is absent. Base, published and
 `deploy.main` builds always use main's root. The preview reports `sourceRootIncludesBase`; the
 plugin must acknowledge it with the internal `rootIncludesBase` argument, so an older plugin's
 confirmation cannot silently trigger a base rebuild. Without that choice, the preview and build

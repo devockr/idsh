@@ -12,13 +12,27 @@ with a small set of validated arguments.
 
 ```text
 idsh-host --socket <path> --audit <path> [--log-dir <dir>] [--proc-dir <dir>]
-         [--container <name>] [--docker <path>] [--git <path>]
-         [--ip <path>] [--ss <path>] [--pnpm <path>] [--npm <path>] [--checkout <dir>]
-         [--gcb-checkout <dir>] [--gcb-compose <file>] [--gcb-probe-repo <owner/name>]
+           [--container <name>] [--docker <path>] [--git <path>]
+           [--ip <path>] [--ss <path>] [--pnpm <path>] [--npm <path>] [--checkout <dir>]
+           [--gcb-checkout <dir>] [--gcb-compose <file>] [--gcb-probe-repo <owner/name>]
+           [--gcb-socket <path>]
 ```
 
 Both paths belong **outside every bind mount**, and the host's scheduler is what keeps the process
 alive:
+A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
+approvals. Keep that socket outside the dsh-writable `.dsh` state mount, for example in the
+host-broker's own state directory; run gcb with its socket in a host-only directory (mount it
+read-only into dsh if the container needs it for git or forge access) and pass the host path here.
+A path inside `<checkout>/.dsh` is refused at startup, and source-root builds fail closed when
+the option is absent. Main-root builds do not require gcb.
+
+For example, bind a host directory such as `~/.local/state/idsh-host/gcb-socket` to the gcb
+service's `/run/git-broker`, bind the same directory **read-only** to dsh's
+`/home/app/.dsh/git-broker` for the container's git/forge socket, and start `idsh-host` with
+`--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
+that socket but cannot create, replace or unlink it. Pointing `--gcb-socket` at the
+checkout's `.dsh/git-broker` socket is refused rather than trusted.
 
 A user unit, so the broker runs as the same uid the socket is for:
 
@@ -175,12 +189,14 @@ is the mode; the plugin returns the internal `rootIncludesBase: true` acknowledg
 chosen source root, and the broker refuses a source-root request without it, so an older plugin's
 "base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
-associations do not count); the broker verifies it through the host-side `gcb` socket under the
-deployment's state directory, never the replaceable dsh image, uses each reviewer's latest
-review, and resolves the repository from the checkout's `origin`.
+associations do not count); the broker verifies it through the explicit host-side `gcb` socket
+(`--gcb-socket`), never the replaceable dsh image or a socket in its writable state directory,
+uses each reviewer's latest review, and resolves the repository from the checkout's `origin`.
+The gcb action's exit code, timeout and truncation are checked before its JSON is trusted, and a
+query that exceeds the build deadline is reported as the build's timeout.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
-`Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
+`Dockerfile` or `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
   <sha>`), and the structured data carries `sourceSha`/`mainSha`, so the reviewer can check the
 revision before choosing. `target: base` and `deploy.main` accept only main's root. The default
 replacement is exact: `git checkout --no-overlay` removes source-only additions under those
@@ -188,7 +204,8 @@ paths and restores main's files, and the root diff disables rename detection so 
 renamed root entry are named. The temporary base carries the `idsh.keep=1` label, so a cleanup
 failure or interrupted build is retired by the next image sweep, and the build result reports a
 cleanup failure. After `:dev` is built, the broker checks that its `RootFS.Layers` start with the
-temporary base's layers and reports when the source recipe did not use that base. Each path list
+temporary base's layers as a best-effort verification and warns when it cannot confirm that
+relationship; a failed inspection is unconfirmed, not proof that the base is absent. Each path list
 is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
 the preview has changed root entries, and when the source removes `Dockerfile.dev.dockerignore`, a
