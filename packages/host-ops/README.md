@@ -52,8 +52,9 @@ the deployment's to mount; this package names nothing else.
     behave the same. When a `deploy.build` preview reports changed dev root files and a preview
     identity, the question offers "Use main root" and "Use PR source root" instead of Run; the
     selected root and preview identity are passed to the broker internally and are not tool
-    arguments. Base-inherited root changes are reported but do not offer the source-root choice;
-    previews without a preview identity fall back to the plain Run/Cancel question.
+    arguments. Other root changes in the source context are reported but do not offer the
+    source-root choice; previews without a preview identity or without source-root eligibility
+    fall back to the plain Run/Cancel question.
 
 ## Long deploys as jobs
 

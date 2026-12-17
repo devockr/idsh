@@ -164,18 +164,21 @@ the dev sweep keeps the base id explicitly, so a later `target: dev` build still
 When the requested source changes root entries, `deploy.source` reports the changed paths as
 structured preview data beside its text: `previewId`, all `rootChanges`, the `devRootChanges`
 (`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, `tools/dev/`) and the `nonDevRootChanges`
-(base-inherited or published-only files such as `entrypoint.sh` and `Dockerfile`). The person
+(other context files such as `entrypoint.sh` and `Dockerfile`; the base image is not rebuilt,
+though a changed recipe may copy them). The person
 then chooses main's root or the source's root in the `deploy.build` confirmation, bound to that
 `previewId`; both the selected root and the identity are internal build arguments, not schema
 fields. Only `devRootChanges` justify the source-root choice, and a source-root build reports
-the non-dev changes as not built by `:dev`. A missing, mismatched, or already consumed preview
-identity is refused. `target: base` and `deploy.main` accept only main's root. The default
+the other root changes without claiming exclusion. A missing, mismatched, or already consumed
+preview identity is refused, and a source-root build is refused when the source deletes
+`Dockerfile.dev`. `target: base` and `deploy.main` accept only main's root. The default
 replacement is exact: `git checkout --no-overlay` removes source-only additions under those
 paths and restores main's files, and the root diff disables rename detection so both sides of a
 renamed root entry are named. Each path list is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
 the preview has dev root changes, and when the source removes `Dockerfile.dev.dockerignore`, a
-changed root `.dockerignore` counts as a dev input because Docker falls back to it.
+changed root `.dockerignore` (or a directory at that path, which does not supply an ignore file)
+counts as a dev input because Docker falls back to it.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a
 `target: base` build, where it answers `main (base build)` — and names what

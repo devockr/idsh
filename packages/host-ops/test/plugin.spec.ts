@@ -961,12 +961,14 @@ void test('a build with source root changes offers main root or the PR root', as
         return `${JSON.stringify({
           ok: true,
           result:
-            'PR #82 (feat); root changes in source: Dockerfile.dev; inherited root changes (not built by :dev): entrypoint.sh',
+            'PR #82 (feat); root changes in source: Dockerfile.dev; other root changes in source context (the base image is not rebuilt): entrypoint.sh',
           data: {
             previewId: 'preview-1',
             rootChanges: ['Dockerfile.dev', 'entrypoint.sh'],
             devRootChanges: ['Dockerfile.dev'],
             nonDevRootChanges: ['entrypoint.sh'],
+            sourceRootAvailable: true,
+            sourceRootBlockedReason: null,
           },
         })}\n`
       }
@@ -1008,7 +1010,7 @@ void test('a build with source root changes offers main root or the PR root', as
   assert.match(asked?.question ?? '', /root changes in source: Dockerfile\.dev/u)
   assert.match(
     asked?.question ?? '',
-    /inherited root changes \(not built by :dev\): entrypoint\.sh/u,
+    /other root changes in source context \(the base image is not rebuilt\): entrypoint\.sh/u,
   )
   assert.match(asked?.question ?? '', /Use main root/u)
   assert.match(asked?.question ?? '', /Use PR source root/u)
@@ -1077,6 +1079,8 @@ void test('a preview without root changes keeps the plain Run confirmation', asy
           rootChanges: [],
           devRootChanges: [],
           nonDevRootChanges: [],
+          sourceRootAvailable: false,
+          sourceRootBlockedReason: null,
         },
       })}\n`
     }
@@ -1153,6 +1157,8 @@ void test('source root is not offered without a preview identity or a dev root c
 
   const noIdentity = await run('PR #82 (feat); root changes in source: Dockerfile.dev', {
     devRootChanges: ['Dockerfile.dev'],
+    sourceRootAvailable: true,
+    sourceRootBlockedReason: null,
   })
   const noIdentityQuestion = (
     noIdentity.asks[0]?.['questions'] as
@@ -1166,12 +1172,14 @@ void test('source root is not offered without a preview identity or a dev root c
   assert.deepEqual(noIdentity.requests[2]?.args, { pr: 82 })
 
   const inherited = await run(
-    'PR #82 (feat); inherited root changes (not built by :dev): entrypoint.sh',
+    'PR #82 (feat); other root changes in source context (the base image is not rebuilt): entrypoint.sh',
     {
       previewId: 'preview-3',
       rootChanges: ['entrypoint.sh'],
       devRootChanges: [],
       nonDevRootChanges: ['entrypoint.sh'],
+      sourceRootAvailable: false,
+      sourceRootBlockedReason: null,
     },
   )
   const inheritedQuestion = (
@@ -1183,7 +1191,10 @@ void test('source root is not offered without a preview identity or a dev root c
     inheritedQuestion?.options?.map(option => option.label),
     ['Run', 'Cancel'],
   )
-  assert.match(inheritedQuestion?.question ?? '', /inherited root changes/u)
+  assert.match(
+    inheritedQuestion?.question ?? '',
+    /other root changes in source context \(the base image is not rebuilt\)/u,
+  )
   assert.deepEqual(inherited.requests[2]?.args, { pr: 82, previewId: 'preview-3' })
 })
 

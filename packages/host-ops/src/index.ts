@@ -688,6 +688,10 @@ function previewIdOf(data: unknown): string | undefined {
   return typeof previewId === 'string' && previewId !== '' ? previewId : undefined
 }
 
+function sourceRootAvailableOf(data: unknown): boolean {
+  return isRecord(data) && data['sourceRootAvailable'] === true
+}
+
 /**
  * Ask the person before a destructive operation.
  *
@@ -723,7 +727,9 @@ async function confirmed(
   }
   const previewId = previewIdOf(resolved?.data)
   const rootChanges =
-    op.name === ROOT_CHOICE_OP && previewId !== undefined ? devRootChangesOf(resolved?.data) : []
+    op.name === ROOT_CHOICE_OP && previewId !== undefined && sourceRootAvailableOf(resolved?.data)
+      ? devRootChangesOf(resolved?.data)
+      : []
   const chooseRoot = rootChanges.length > 0
   if (chooseRoot) {
     blocks.push(
@@ -748,7 +754,7 @@ async function confirmed(
               {
                 label: USE_SOURCE_ROOT,
                 description:
-                  "Use the source's Dockerfile.dev and dev files; files inherited from base are not rebuilt.",
+                  "Use the source's Dockerfile.dev and root context; the base image itself is not rebuilt.",
               },
               { label: CANCEL_OPTION },
             ]
