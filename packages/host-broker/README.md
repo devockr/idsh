@@ -197,7 +197,11 @@ renamed root entry are named. The temporary base carries the `idsh.keep=1` label
 failure or interrupted build is retired by the next image sweep, and the build result reports a
 cleanup failure. After `:dev` is built, the broker checks that its `RootFS.Layers` start with the
 temporary base's layers as a best-effort verification and warns when it cannot confirm that
-relationship; a failed inspection is unconfirmed, not proof that the base is absent. Each path list
+relationship; a failed inspection is unconfirmed, not proof that the base is absent. The check
+covers filesystem layers only: it does not validate startup metadata or an overridden entrypoint,
+so the recipe remains authoritative for runtime behavior. Choosing the source root always
+rebuilds the temporary base from the source `Dockerfile`, even when only dev-root inputs changed;
+the earlier dev-root-only path without a base rebuild is intentionally replaced. Each path list
 is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
 the preview has changed root entries, and when the source removes `Dockerfile.dev.dockerignore`, a

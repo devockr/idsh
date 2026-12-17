@@ -246,7 +246,9 @@ using each reviewer's latest review and the checkout's origin. Hardening that en
 separately. The temporary base is labelled for the next image
 sweep, and the build result reports cleanup failures and warns when it cannot verify (best effort)
 that the final image starts with the temporary base's layers; a failed inspection is unconfirmed,
-not proof that the base is absent. Base, published and
+not proof that the base is absent. The check covers filesystem ancestry only, not startup metadata
+or entrypoint overrides; selecting the source root always rebuilds the temporary base, so the
+previous dev-root-only path without a base rebuild is intentionally replaced. Base, published and
 `deploy.main` builds always use main's root. The preview reports `sourceRootIncludesBase`; the
 plugin must acknowledge it with the internal `rootIncludesBase` argument, so an older plugin's
 confirmation cannot silently trigger a base rebuild. Without that choice, the preview and build

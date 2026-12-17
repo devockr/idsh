@@ -160,7 +160,10 @@ broker checks that through the host-side gcb socket, which defaults to the check
 `.dsh/git-broker/broker.sock` unless `--gcb-socket` overrides it, using each reviewer's latest
 review and the checkout's `origin`. The temporary base is labelled so a cleanup failure is
 retired by the next image sweep, and the build result reports cleanup failures and warns when it
-cannot confirm that the final image starts with the temporary base's layers. The preview carries
+cannot confirm that the final image starts with the temporary base's layers. That check is
+filesystem-layer ancestry only, not startup metadata or entrypoint validation; selecting the source
+root always rebuilds the temporary base, replacing the previous dev-root-only path without a base
+rebuild. The preview carries
 `sourceRootIncludesBase` and the plugin must
 send the internal `rootIncludesBase: true` acknowledgement for a source-root build, so an older
 plugin's "base image is not rebuilt" confirmation cannot silently trigger a base rebuild; an older
