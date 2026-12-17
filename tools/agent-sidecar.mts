@@ -8,7 +8,7 @@
  * the sidecar runs the cached sshd as the unprivileged app user.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { chmod, chown, lstat, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -81,7 +81,9 @@ async function ensureDir(dir: string): Promise<void> {
 
 async function ensureSshd(): Promise<void> {
   await ensureDir(ROOT)
-  if (existsSync(COMPLETE_MARKER) && existsSync(SSHD)) {
+  const complete = existsSync(COMPLETE_MARKER) && existsSync(SSHD)
+  const ownedByRoot = processUid !== 0 || (complete && statSync(SSHD).uid === 0)
+  if (complete && ownedByRoot) {
     return
   }
   // An interrupted extraction can leave sshd behind without the libraries or config it needs;
@@ -155,6 +157,7 @@ async function writeConfigs(): Promise<void> {
     '',
   ].join('\n')
   await writeFile(path.join(SERVER, 'sshd_config'), sshdConfig, { mode: 0o600 })
+  await rm(path.join(SERVER, 'start.sh'), { force: true })
   await writeFile(
     path.join(CLIENT, 'ssh_config'),
     `Host ${SIDECAR_HOST}\n  HostName ${SIDECAR_HOST}\n  Port ${String(PORT)}\n  User ${SSH_USER}\n  IdentityFile ${CLIENT_KEY}\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  UserKnownHostsFile ${path.join(CLIENT, 'known_hosts')}\n`,
