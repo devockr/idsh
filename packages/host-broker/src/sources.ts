@@ -2788,7 +2788,7 @@ export const OPS: readonly OpDefinition[] = [
       // preview refuses it too, so the person is never asked about a build that cannot start.
       const source = await resolveBuildSource(ctx, args, deadline)
       const previewId = rememberPin('deploy.build', args, source)
-      const parts = [source.label]
+      const parts = [source.label, `source ${source.sha}`, `main ${source.mainSha}`]
       if (source.rootChanges.length === 0 && source.omittedRootChanges === 0) {
         parts.push('root files from main')
       } else {
@@ -2818,6 +2818,8 @@ export const OPS: readonly OpDefinition[] = [
           omittedNonDevRootChanges: source.omittedNonDevRootChanges,
           sourceRootAvailable: source.sourceRootAvailable,
           sourceRootBlockedReason: source.sourceRootBlockedReason,
+          sourceSha: source.sha,
+          mainSha: source.mainSha,
         },
       }
     },
@@ -3720,6 +3722,8 @@ function takePin(
     return { kind: 'expired' }
   }
   SOURCE_PINS.delete(key)
+  // The compatibility path consumes the same preview, so its identity cannot be redeemed again.
+  PREVIEW_PINS.delete(hit.previewId)
   return { kind: 'ok', source: hit }
 }
 
@@ -3892,11 +3896,14 @@ async function sourceHasBlob(
   const checkout = requireCheckout(ctx)
   const listed = await git(
     ctx,
-    ['ls-tree', '--format=%(objecttype)', sourceSha, '--', file],
+    ['ls-tree', '--format=%(objectmode) %(objecttype)', sourceSha, '--', file],
     { timeoutMs: remaining(deadline), stdoutOnly: true },
     checkout,
   )
-  return listed.trim() === 'blob'
+  // Control files must be regular blobs in the source tree. A symlink is a blob to Git but can
+  // dangle in the build context, so it is not a usable Dockerfile or ignore file here.
+  const entry = listed.trim()
+  return entry === '100644 blob' || entry === '100755 blob'
 }
 
 /**
@@ -3997,7 +4004,9 @@ const rootChangesNote = (source: BuildSource, root: RootSource): string => {
 const buildRootNote = (source: BuildSource, root: RootSource): string =>
   root === 'source'
     ? `; root files from source${rootChangesNote(source, root)}`
-    : source.rootChanges.length === 0 && source.omittedRootChanges === 0
+    : source.rootChanges.length === 0 &&
+        source.omittedRootChanges === 0 &&
+        source.sourceRootBlockedReason === null
       ? ''
       : `; root files from main${rootChangesNote(source, root)}`
 

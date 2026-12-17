@@ -961,7 +961,7 @@ void test('a build with source root changes offers main root or the PR root', as
         return `${JSON.stringify({
           ok: true,
           result:
-            'PR #82 (feat); root changes in source: Dockerfile.dev; other root changes in source context (the base image is not rebuilt): entrypoint.sh',
+            'PR #82 (feat); source bbbbbbbb22222222222222222222222222222222; main aaaaaaaa11111111111111111111111111111111; root changes in source: Dockerfile.dev; other root changes in source context (the base image is not rebuilt): entrypoint.sh',
           data: {
             previewId: 'preview-1',
             rootChanges: ['Dockerfile.dev', 'entrypoint.sh'],
@@ -1008,6 +1008,10 @@ void test('a build with source root changes offers main root or the PR root', as
       | undefined
   )?.[0]
   assert.match(asked?.question ?? '', /root changes in source: Dockerfile\.dev/u)
+  assert.match(
+    asked?.question ?? '',
+    /source bbbbbbbb22222222222222222222222222222222; main aaaaaaaa11111111111111111111111111111111/u,
+  )
   assert.match(
     asked?.question ?? '',
     /other root changes in source context \(the base image is not rebuilt\): entrypoint\.sh/u,
