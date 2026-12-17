@@ -952,7 +952,12 @@ void test('a build with source root changes offers main root or the PR root', as
     },
   ]
   const describe = `${JSON.stringify({ ok: true, result: JSON.stringify(table) })}\n`
-  const run = async (selected: readonly string[], custom?: string, truncated = false) => {
+  const run = async (
+    selected: readonly string[],
+    custom?: string,
+    truncated = false,
+    includesBase = true,
+  ) => {
     const broker = await fakeBroker(request => {
       if (request.op === 'ops.describe') {
         return describe
@@ -968,6 +973,7 @@ void test('a build with source root changes offers main root or the PR root', as
             devRootChanges: ['Dockerfile.dev'],
             nonDevRootChanges: ['entrypoint.sh'],
             sourceRootAvailable: true,
+            ...(includesBase ? { sourceRootIncludesBase: true } : {}),
             sourceRootBlockedReason: null,
           },
           ...(truncated ? { truncated: true } : {}),
@@ -1001,6 +1007,7 @@ void test('a build with source root changes offers main root or the PR root', as
   assert.deepEqual(source.requests[2]?.args, {
     pr: 82,
     root: 'source',
+    rootIncludesBase: true,
     previewId: 'preview-1',
   })
   const asked = (
@@ -1036,6 +1043,20 @@ void test('a build with source root changes offers main root or the PR root', as
     truncatedAsked?.options?.map(option => option.label),
     ['Use main root', 'Use PR source root', 'Cancel'],
   )
+  const legacy = await run(['Use PR source root'], undefined, false, false)
+  assert.equal(legacy.failure, '')
+  assert.deepEqual(legacy.requests[2]?.args, {
+    pr: 82,
+    root: 'source',
+    previewId: 'preview-1',
+  })
+  const legacyAsked = (
+    legacy.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.match(legacyAsked?.question ?? '', /dev root surface/u)
+  assert.doesNotMatch(legacyAsked?.question ?? '', /temporary base image/u)
 
   const main = await run(['Use main root'])
   assert.equal(main.failure, '')

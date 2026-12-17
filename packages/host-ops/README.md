@@ -61,6 +61,10 @@ the deployment's to mount; this package names nothing else.
     approves the commit being built. If that text was truncated, the question says so; for an
     eligible source root it also restates the base-root-changes warning from the structured data
     so the notice cannot be lost.
+    The preview's `sourceRootIncludesBase` field selects the description: when true the tool also
+    sends the internal `rootIncludesBase` acknowledgement, which the new broker requires for a
+    source-root build. Against an older broker without that field the legacy dev-root text is
+    shown and no acknowledgement is sent.
 
 ## Long deploys as jobs
 

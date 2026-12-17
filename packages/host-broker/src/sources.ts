@@ -994,6 +994,8 @@ const BUILD_COMMAND = 'pnpm install --frozen-lockfile && pnpm build'
 
 /** The image that carries node and pnpm for the build step, and the parent of :dev. */
 const BUILD_BASE_IMAGE = 'devockr/idsh:base'
+/** A failed or aborted build still gets its own bounded, signal-free chance to drop the temp base. */
+const TEMP_BASE_CLEANUP_TIMEOUT_MS = 30_000
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
 /** Where a dev build takes the root surface from; base and main builds keep main's. */
@@ -2815,6 +2817,7 @@ export const OPS: readonly OpDefinition[] = [
           omittedDevRootChanges: source.omittedDevRootChanges,
           omittedNonDevRootChanges: source.omittedNonDevRootChanges,
           sourceRootAvailable: source.sourceRootAvailable,
+          sourceRootIncludesBase: source.sourceRootAvailable,
           sourceRootBlockedReason: source.sourceRootBlockedReason,
           sourceSha: source.sha,
           mainSha: source.mainSha,
@@ -2863,10 +2866,23 @@ export const OPS: readonly OpDefinition[] = [
       // `root` is internal: the host-ops confirmation sets it after the person chooses between
       // main's root surface and the source's; `previewId` binds that choice to the preview the
       // person answered. Both are deliberately absent from the input schema.
-      rejectUnknown(args, ['pr', 'sha', 'log', 'target', 'root', 'previewId', 'timeoutMs'])
+      rejectUnknown(args, [
+        'pr',
+        'sha',
+        'log',
+        'target',
+        'root',
+        'rootIncludesBase',
+        'previewId',
+        'timeoutMs',
+      ])
       const log = optionalLog(args)
       const target = args['target'] === undefined ? 'dev' : choice(args, 'target', BUILD_TARGETS)
       const root = args['root'] === undefined ? 'main' : choice(args, 'root', ROOT_SOURCES)
+      const rootIncludesBase = args['rootIncludesBase']
+      if (rootIncludesBase !== undefined && rootIncludesBase !== true) {
+        throw new BrokerFault('bad-argument', 'rootIncludesBase must be true when present')
+      }
       const previewId = args['previewId']
       if (previewId !== undefined && (typeof previewId !== 'string' || previewId === '')) {
         throw new BrokerFault('bad-argument', 'previewId must be a non-empty string')
@@ -2884,6 +2900,12 @@ export const OPS: readonly OpDefinition[] = [
         throw new BrokerFault(
           'bad-argument',
           'target base builds main; root source is not available',
+        )
+      }
+      if (root === 'source' && rootIncludesBase !== true) {
+        throw new BrokerFault(
+          'unavailable',
+          'source-root dev builds now build a temporary base from the source; refresh the preview and use the updated host-ops confirmation',
         )
       }
       const bound = buildBound(args)
@@ -4539,8 +4561,9 @@ async function buildImage(
     )
   } finally {
     if (sourceBase !== undefined) {
-      await docker(ctx, ['image', 'rm', sourceBase], 'tail', {
-        timeoutMs: remaining(deadline),
+      const cleanup = { ...ctx, signal: undefined }
+      await docker(cleanup, ['image', 'rm', sourceBase], 'tail', {
+        timeoutMs: TEMP_BASE_CLEANUP_TIMEOUT_MS,
       }).catch(async (error: unknown) => {
         await appendFile(
           logPath,

@@ -170,7 +170,10 @@ then chooses main's root or the source's root in the `deploy.build` confirmation
 fields. Choosing the source root for a dev build builds the source's `Dockerfile` base into a
 temporary tag, builds `Dockerfile.dev` from that base into `:dev`, and removes the temporary tag;
 `:base` stays main's. The source root choice is available whenever any root entry changed, not
-only when the dev root changed. A source-root dev build also requires an approving review on the
+only when the dev root changed. The preview data carries `sourceRootIncludesBase: true` when that
+is the mode; the plugin returns the internal `rootIncludesBase: true` acknowledgement with the
+chosen source root, and the broker refuses a source-root request without it, so an older plugin's
+"base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
 associations do not count); the broker verifies it through the `gcb` client in the dsh container.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed

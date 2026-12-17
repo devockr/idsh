@@ -2551,6 +2551,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
       omittedDevRootChanges: 0,
       omittedNonDevRootChanges: 0,
       sourceRootAvailable: true,
+      sourceRootIncludesBase: true,
       sourceRootBlockedReason: null,
       sourceSha: headSha,
       mainSha,
@@ -2604,7 +2605,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     await writeFile(dockerLog, '')
     const sourceBuilt = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: firstId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: firstId },
     })
     assert.equal(sourceBuilt.ok, true, JSON.stringify(sourceBuilt.error))
     assert.match(
@@ -2648,7 +2649,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     )
     const baseOnlySource = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: inheritedId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: inheritedId },
     })
     assert.equal(baseOnlySource.ok, true, JSON.stringify(baseOnlySource.error))
     assert.match(
@@ -2664,7 +2665,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     }
     const noRootSource = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: noRootId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: noRootId },
     })
     assert.equal(noRootSource.ok, false)
     assert.match(
@@ -2685,7 +2686,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     assert.match(missing.error?.message ?? '', /a root choice requires the preview/u)
     const mismatch = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: shaPreviewId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: shaPreviewId },
     })
     assert.equal(mismatch.ok, false)
     assert.match(mismatch.error?.message ?? '', /preview does not match this build request/u)
@@ -2789,7 +2790,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     }
     const deletedBuild = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: deletedId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: deletedId },
     })
     assert.equal(deletedBuild.ok, false)
     assert.match(
@@ -2858,7 +2859,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     )
     const botApproved = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: approvalId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: approvalId },
     })
     assert.equal(botApproved.ok, false)
     assert.match(botApproved.error?.message ?? '', /no human approval/u)
@@ -2887,10 +2888,22 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     )
     const contributorApproved = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: contributorId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: contributorId },
     })
     assert.equal(contributorApproved.ok, false)
     assert.match(contributorApproved.error?.message ?? '', /no human approval/u)
+    const ackPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(ackPreview.ok, true, JSON.stringify(ackPreview.error))
+    const ackId = (ackPreview.data as { previewId?: unknown }).previewId
+    if (typeof ackId !== 'string') {
+      throw new Error('the acknowledgement preview did not return an identity')
+    }
+    const withoutAck = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', previewId: ackId },
+    })
+    assert.equal(withoutAck.ok, false)
+    assert.match(withoutAck.error?.message ?? '', /updated host-ops confirmation/u)
   } finally {
     connection.close()
     await broker.close()
