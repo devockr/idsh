@@ -152,8 +152,10 @@ root or the source's for a dev build, bound to the preview identity. Choosing th
 builds a temporary base from the source's `Dockerfile`, then `:dev` from that base; the shared
 `:base` tag and the rest of the deployment are untouched. The source may change `Dockerfile.dev`
 as well as `Dockerfile`, `entrypoint.sh` or other `tools/`; the confirmation names the root risk
-because those files run as root when the image starts. Base, published and `deploy.main` builds
-stay main-only. Merge the root change before production.
+because those files run as root when the image starts. A source-root dev build also requires an
+approving review from a repository owner, member, collaborator or contributor on the PR's current head; the
+broker checks that through gcb. Base, published and `deploy.main` builds stay main-only. Merge the
+root change before production.
 
 - **The broker and the plugin are two lifecycles.** The plugin ships in the image; the broker runs
   from the deployment's checkout on the host. The plugin reads `ops.describe` at load and again every

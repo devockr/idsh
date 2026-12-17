@@ -1018,6 +1018,10 @@ void test('a build with source root changes offers main root or the PR root', as
   assert.match(asked?.question ?? '', /Use PR source root/u)
   assert.match(asked?.question ?? '', /build a temporary base image/u)
   assert.match(asked?.question ?? '', /run as root in the deployed container/u)
+  assert.match(
+    asked?.question ?? '',
+    /approval from a repository owner, member, collaborator or contributor/u,
+  )
   assert.deepEqual(
     asked?.options?.map(option => option.label),
     ['Use main root', 'Use PR source root', 'Cancel'],

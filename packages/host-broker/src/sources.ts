@@ -2927,6 +2927,9 @@ export const OPS: readonly OpDefinition[] = [
             : `source root is unavailable: ${source.sourceRootBlockedReason}`,
         )
       }
+      if (root === 'source') {
+        await requireHumanApproval(ctx, args, source, deadline)
+      }
       const mainSha = source.mainSha
       const { previous, failed } = await withinBound(bound, deadline, () =>
         buildInto(ctx, source, deadline, log, target, root),
@@ -3811,11 +3814,18 @@ async function resolveBuildSource(
   }
   const branch = heads.find(entry => entry.sha === matches[0])?.ref.replace(/^refs\/heads\//u, '')
   const roots = await changedRootSurface(ctx, matches[0] ?? '', main, deadline)
+  const blocked = roots.sourceRootAvailable
+    ? {
+        ...roots,
+        sourceRootAvailable: false,
+        sourceRootBlockedReason: 'source-root dev builds require a PR with a human approval',
+      }
+    : roots
   return {
     sha: matches[0] ?? '',
     mainSha: main,
     label: branch === undefined ? 'an origin branch' : `branch ${branch}`,
-    ...roots,
+    ...blocked,
   }
 }
 
@@ -4048,6 +4058,123 @@ async function buildInto(
   } finally {
     // Best effort: a cleanup failure must not turn a tagged image into an error.
     await rm(dir, { recursive: true, force: true }).catch(() => null)
+  }
+}
+
+const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
+const HUMAN_REVIEW_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR'])
+const PR_REVIEWS_JQ =
+  '{headRefOid, reviews: [.reviews[] | {state, authorAssociation, commit: {oid: .commit.oid}, author: {login: .author.login}}]}'
+
+const recordOf = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined
+
+/**
+ * A source-root dev build runs the PR's root files as root in the deployment. Only a PR with an
+ * approving review from a repository owner/member/collaborator on its current head may take that
+ * path; the check is redone at build time so a revoked or stale approval cannot be reused.
+ */
+async function requireHumanApproval(
+  ctx: OpContext,
+  args: Record<string, unknown>,
+  source: BuildSource,
+  deadline: number,
+): Promise<void> {
+  const pr = args['pr']
+  if (typeof pr !== 'number' || !Number.isInteger(pr) || pr < 1) {
+    throw new BrokerFault(
+      'unavailable',
+      'a source-root dev build requires the PR number so its human approval can be checked',
+    )
+  }
+  let repo = ctx.gcbProbeRepo
+  if (repo === undefined || repo === '') {
+    const remote = await git(ctx, ['remote', 'get-url', 'origin'], {
+      stdoutOnly: true,
+      timeoutMs: remaining(deadline),
+    }).catch(() => '')
+    const cleaned = remote.trim().replace(/\.git$/u, '')
+    const match = /github\.com[/:]([^/\s]+\/[^/\s]+)$/u.exec(cleaned)
+    repo = match?.[1]
+  }
+  if (repo === undefined || !GITHUB_REPO_PATTERN.test(repo)) {
+    throw new BrokerFault(
+      'unavailable',
+      'a source-root dev build requires the GitHub repository to verify the PR approval',
+    )
+  }
+  let output: string
+  try {
+    output = await docker(
+      ctx,
+      [
+        'exec',
+        ctx.container,
+        '/usr/local/bin/gcb',
+        'gh',
+        'pr',
+        'view',
+        String(pr),
+        '--repo',
+        repo,
+        '--json',
+        'headRefOid,reviews',
+        '--jq',
+        PR_REVIEWS_JQ,
+      ],
+      'head',
+      { stdoutOnly: true, timeoutMs: remaining(deadline) },
+    )
+  } catch (error) {
+    throw new BrokerFault(
+      'unavailable',
+      `could not verify PR #${String(pr)} approval: ${messageOf(error)}`,
+    )
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(output)
+  } catch {
+    throw new BrokerFault(
+      'unavailable',
+      `PR #${String(pr)} approval check returned unreadable JSON`,
+    )
+  }
+  const view = recordOf(parsed)
+  const head = typeof view?.['headRefOid'] === 'string' ? view['headRefOid'] : ''
+  if (head === '') {
+    throw new BrokerFault('unavailable', `PR #${String(pr)} approval check returned no head commit`)
+  }
+  if (head !== source.sha) {
+    throw new BrokerFault(
+      'unavailable',
+      `PR #${String(pr)} head is ${head}, not the pinned ${source.sha}; preview again before building`,
+    )
+  }
+  const rawReviews: unknown = view?.['reviews']
+  const reviews: readonly unknown[] = Array.isArray(rawReviews) ? rawReviews : []
+  const approved = reviews.some(review => {
+    const entry = recordOf(review)
+    if (entry?.['state'] !== 'APPROVED') {
+      return false
+    }
+    const author = recordOf(entry['author'])
+    const login = typeof author?.['login'] === 'string' ? author['login'] : ''
+    const association =
+      typeof entry['authorAssociation'] === 'string' ? entry['authorAssociation'] : ''
+    const commit = recordOf(entry['commit'])
+    return (
+      login !== '' &&
+      !login.endsWith('[bot]') &&
+      HUMAN_REVIEW_ASSOCIATIONS.has(association) &&
+      commit?.['oid'] === source.sha
+    )
+  })
+  if (!approved) {
+    throw new BrokerFault(
+      'unavailable',
+      `PR #${String(pr)} has no human approval on its current head ${source.sha}; approve the PR with a repository owner, member, collaborator or contributor and preview again before a source-root dev build`,
+    )
   }
 }
 

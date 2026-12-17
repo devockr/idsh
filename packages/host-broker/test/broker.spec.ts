@@ -2442,12 +2442,27 @@ void test('deploy.source and deploy.build report and bind root changes', async (
   const ignoreSymlink = path.join(host.root, 'dev-ignore-symlink')
   const dockerfileDevExists = path.join(host.root, 'dockerfile-dev-exists')
   const dockerfileDevSymlink = path.join(host.root, 'dockerfile-dev-symlink')
+  const approvalFile = path.join(host.root, 'approval.json')
   const mainSha = 'aaaaaaaa11111111111111111111111111111111'
   const headSha = 'bbbbbbbb22222222222222222222222222222222'
   const dockerPath = path.join(host.root, 'docker')
   const gitPath = path.join(host.root, 'git')
   await writeFile(dockerfileDevExists, '')
   await writeFile(diffFile, 'Dockerfile.dev\0tools/dev/probe.ts\0entrypoint.sh\0README.md\0')
+  await writeFile(
+    approvalFile,
+    `${JSON.stringify({
+      headRefOid: headSha,
+      reviews: [
+        {
+          state: 'APPROVED',
+          authorAssociation: 'CONTRIBUTOR',
+          author: { login: 'reviewer' },
+          commit: { oid: headSha },
+        },
+      ],
+    })}\n`,
+  )
   await writeFile(
     gitPath,
     `#!/bin/sh
@@ -2460,10 +2475,13 @@ void test('deploy.source and deploy.build report and bind root changes', async (
       *"ls-remote origin refs/pull/82/head"*)
         printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
         ;;
-      *"diff --name-only --no-renames"*)
-        echo "trace: git diff" >&2
-        cat '${diffFile}'
-        ;;
+        *"diff --name-only --no-renames"*)
+          echo "trace: git diff" >&2
+          cat '${diffFile}'
+          ;;
+        *"remote get-url origin"*)
+          echo 'https://github.com/devockr/idsh.git'
+          ;;
         *ls-tree*Dockerfile.dev.dockerignore*)
           if [ -f '${ignoreExists}' ]; then
             printf '100644 blob\\n'
@@ -2492,8 +2510,9 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     dockerPath,
     `#!/bin/sh
     echo "$*" >> '${dockerLog}'
-    case "$*" in
-      *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
+      case "$*" in
+        *"gh pr view"*) cat '${approvalFile}' ;;
+        *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
       *inspect*) echo 'sha256:prev' ;;
     esac
     `,
@@ -2543,7 +2562,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     assert.equal(shaPreview.ok, true, JSON.stringify(shaPreview.error))
     assert.equal(
       shaPreview.result,
-      `branch feat; source ${headSha}; main ${mainSha}; root changes in source: Dockerfile.dev, tools/dev/probe.ts; base root changes in source: entrypoint.sh`,
+      `branch feat; source ${headSha}; main ${mainSha}; root changes in source: Dockerfile.dev, tools/dev/probe.ts; base root changes in source: entrypoint.sh; source root unavailable: source-root dev builds require a PR with a human approval`,
     )
     const shaPreviewId = (shaPreview.data as { previewId?: unknown }).previewId
     assert.equal(typeof shaPreviewId, 'string')
@@ -2816,6 +2835,33 @@ void test('deploy.source and deploy.build report and bind root changes', async (
       true,
     )
     assert.doesNotMatch(truncatedPreview.result ?? '', /base root changes/u)
+    await writeFile(diffFile, 'entrypoint.sh\0README.md\0')
+    const approvalPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(approvalPreview.ok, true, JSON.stringify(approvalPreview.error))
+    const approvalId = (approvalPreview.data as { previewId?: unknown }).previewId
+    if (typeof approvalId !== 'string') {
+      throw new Error('the approval preview did not return an identity')
+    }
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'APPROVED',
+            authorAssociation: 'NONE',
+            author: { login: 'coderabbitai' },
+            commit: { oid: headSha },
+          },
+        ],
+      })}\n`,
+    )
+    const botApproved = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', previewId: approvalId },
+    })
+    assert.equal(botApproved.ok, false)
+    assert.match(botApproved.error?.message ?? '', /no human approval/u)
   } finally {
     connection.close()
     await broker.close()

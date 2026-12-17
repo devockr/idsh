@@ -742,7 +742,7 @@ async function confirmed(
     op.name === ROOT_CHOICE_OP && previewId !== undefined && sourceRootAvailableOf(resolved?.data)
   if (chooseRoot) {
     blocks.push(
-      `The source changes the root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to build a temporary base image and the dev image from the source's root surface. The source's root files (Dockerfile, entrypoint, tools) run as root in the deployed container.`,
+      `The source changes the root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to build a temporary base image and the dev image from the source's root surface. The source's root files (Dockerfile, entrypoint, tools) run as root in the deployed container, and the PR needs an approval from a repository owner, member, collaborator or contributor on its current head.`,
     )
     blocks.push('Choose one option to proceed; a typed reply is not an approval.')
   } else {

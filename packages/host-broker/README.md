@@ -170,7 +170,10 @@ then chooses main's root or the source's root in the `deploy.build` confirmation
 fields. Choosing the source root for a dev build builds the source's `Dockerfile` base into a
 temporary tag, builds `Dockerfile.dev` from that base into `:dev`, and removes the temporary tag;
 `:base` stays main's. The source root choice is available whenever any root entry changed, not
-only when the dev root changed. A missing, mismatched, or already consumed
+only when the dev root changed. A source-root dev build also requires an approving review on the
+PR's current head from a repository `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` (bot logins and other
+associations do not count); the broker verifies it through the `gcb` client in the dsh container.
+A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
 `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
   <sha>`), and the structured data carries `sourceSha`/`mainSha`, so the reviewer can check the

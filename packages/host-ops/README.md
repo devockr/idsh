@@ -54,7 +54,8 @@ the deployment's to mount; this package names nothing else.
     selected root and preview identity are passed to the broker internally and are not tool
     arguments. Choosing the source root builds a temporary base image from the source's
     `Dockerfile` and then `:dev`, without replacing `:base`; the prompt names that the source's
-    root files run as root in the deployed container. Previews without a preview identity or
+    root files run as root in the deployed container and that the PR needs an approval from a
+    repository owner, member, collaborator or contributor on its current head. Previews without a preview identity or
     without source-root eligibility fall back to the plain Run/Cancel question. The preview text,
     including the pinned source and main revisions, is shown in the question so the person
     approves the commit being built. If that text was truncated, the question says so; for an

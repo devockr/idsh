@@ -239,8 +239,10 @@ surface for that preview (Cancel leaves the host untouched). The choice is the p
 model argument, and the build consumes that exact preview. Choosing the source root builds a
 temporary base from the source's `Dockerfile` and then `:dev`, leaving `:base` and the rest of the
 deployment untouched; the confirmation names that those root files run as root when the image
-starts. Base, published and `deploy.main` builds always use main's root. Without that choice, the
-preview and build result report the ignored source root changes, so nothing is silently omitted.
+starts. A source-root dev build also requires an approving review from a repository owner, member,
+collaborator or contributor on the PR's current head, verified by the broker through gcb. Base, published and
+`deploy.main` builds always use main's root. Without that choice, the preview and build result
+report the ignored source root changes, so nothing is silently omitted.
 
 **The build runs in a container, and it is a disposable one.** `pnpm install` and `pnpm build`
 execute scripts from `package.json`, and a pull request can change them — so they run in a
