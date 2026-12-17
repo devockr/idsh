@@ -2442,6 +2442,7 @@ void test('deploy.source and deploy.build report and bind root changes', async t
   const ignoreSymlink = path.join(host.root, 'dev-ignore-symlink')
   const dockerfileDevExists = path.join(host.root, 'dockerfile-dev-exists')
   const dockerfileExists = path.join(host.root, 'dockerfile-exists')
+  const gcbTimedOut = path.join(host.root, 'gcb-timed-out')
   const dockerfileDevSymlink = path.join(host.root, 'dockerfile-dev-symlink')
   const approvalFile = path.join(host.root, 'approval.json')
   const mainSha = 'aaaaaaaa11111111111111111111111111111111'
@@ -2544,6 +2545,24 @@ void test('deploy.source and deploy.build report and bind root changes', async t
       }
       const request = JSON.parse(buffer.slice(0, newline)) as Record<string, unknown>
       gcbRequests.push(request)
+      if (
+        await stat(gcbTimedOut).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        socket.end(
+          `${JSON.stringify({
+            ok: true,
+            stdout: '',
+            stderr: '',
+            exitCode: 0,
+            truncated: false,
+            timedOut: true,
+          })}\n`,
+        )
+        return
+      }
       const approval = JSON.parse(await readFile(approvalFile, 'utf8')) as {
         headRefOid: string
         reviews: unknown[]
@@ -3036,6 +3055,20 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     })
     assert.equal(reversedWithdrawn.ok, false)
     assert.match(reversedWithdrawn.error?.message ?? '', /no human approval/u)
+    await writeFile(gcbTimedOut, '')
+    const timedOutPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(timedOutPreview.ok, true, JSON.stringify(timedOutPreview.error))
+    const timedOutId = (timedOutPreview.data as { previewId?: unknown }).previewId
+    if (typeof timedOutId !== 'string') {
+      throw new Error('the timed-out approval preview did not return an identity')
+    }
+    const timedOut = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: timedOutId },
+    })
+    assert.equal(timedOut.ok, false)
+    assert.match(timedOut.error?.message ?? '', /gcb approval query timed out/u)
+    await unlink(gcbTimedOut)
     await unlink(dockerfileExists)
     await writeFile(diffFile, 'Dockerfile\0README.md\0')
     const deletedDockerfile = await connection.request({

@@ -4181,7 +4181,7 @@ function gcbPrView(
           return
         }
         if (message['timedOut'] === true) {
-          fail(new Error('gcb approval query timed out'))
+          fail(new BrokerFault('timeout', 'the gcb approval query timed out'))
           return
         }
         if (message['truncated'] === true) {
