@@ -1035,6 +1035,10 @@ void test('a build with source root changes offers main root or the PR root', as
     truncatedAsked?.question ?? '',
     /Other root files changed in the source context as well/u,
   )
+  assert.deepEqual(
+    truncatedAsked?.options?.map(option => option.label),
+    ['Use main root', 'Use PR source root', 'Cancel'],
+  )
 
   const main = await run(['Use main root'])
   assert.equal(main.failure, '')

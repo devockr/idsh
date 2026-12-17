@@ -2762,6 +2762,23 @@ void test('deploy.source and deploy.build report and bind root changes', async (
       incompleteBuild.result ?? '',
       /; root files from main; source root unavailable: the root-surface diff exceeded the capture limit; the inventory is incomplete$/u,
     )
+    const longDevPaths = Array.from(
+      { length: 20 },
+      // oxlint-disable-next-line no-magic-numbers -- reach the preview text cap while inventory fits
+      (_, index) => `tools/dev/${String(index)}-${'z'.repeat(3900)}`,
+    )
+    await writeFile(diffFile, `${longDevPaths.join('\0')}\0entrypoint.sh\0`)
+    const truncatedPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(truncatedPreview.ok, true, JSON.stringify(truncatedPreview.error))
+    assert.equal((truncatedPreview as { truncated?: unknown }).truncated, true)
+    assert.deepEqual((truncatedPreview.data as { nonDevRootChanges?: unknown }).nonDevRootChanges, [
+      'entrypoint.sh',
+    ])
+    assert.equal(
+      (truncatedPreview.data as { sourceRootAvailable?: unknown }).sourceRootAvailable,
+      true,
+    )
+    assert.doesNotMatch(truncatedPreview.result ?? '', /other root changes/u)
   } finally {
     connection.close()
     await broker.close()
