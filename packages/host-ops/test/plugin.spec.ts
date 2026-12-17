@@ -145,6 +145,7 @@ void test('the broker table becomes one tool per operation', async () => {
       tools.map(tool => tool.name),
       ['idsh_log_tail', 'idsh_disk_usage'],
     )
+    assert.equal(tools[0]?.host, 'independent')
     assert.deepEqual(tools[0]?.parameters, TABLE[0]?.input)
     // The declaration that earns the envelope, and the only reason an old broker answers with the
     // bare table instead: pin it, or a regression turns every boot into a false "older broker".

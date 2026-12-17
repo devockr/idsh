@@ -79,6 +79,8 @@ export interface HostTool {
   readonly name: string
   readonly description: string
   readonly parameters: Record<string, unknown>
+  /** Broker operations act on the host independent of the model's execution host. */
+  readonly host: 'independent'
   readonly timeoutMs?: number
   readonly output: {
     readonly schema: Record<string, unknown>
@@ -498,6 +500,7 @@ function toolFor(
     name: toolName(op.name),
     description: op.summary,
     parameters: op.input,
+    host: 'independent',
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     output: {
       schema: {

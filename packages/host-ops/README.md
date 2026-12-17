@@ -27,6 +27,9 @@ the deployment's to mount; this package names nothing else.
 
 - A tool call is one line to the broker and one line back, on a fresh connection. Nothing is
   pipelined, and the broker validates the arguments against the schema it published.
+- Broker tools declare `host: 'independent'`: when a Session runs its file and shell tools on a
+  DSH execution host, host-ops tools still execute in the dsh host process, so confirmations stay
+  local and the execution environment does not need the broker socket.
 - The broker owns the bounds and the audit log: output is capped, operations are rate-limited, and
   every call — refusals included — leaves a line before the answer.
 - The table is read at load **and asked for again every minute**: an operation added to the broker
