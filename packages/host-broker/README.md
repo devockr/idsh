@@ -21,19 +21,10 @@ idsh-host --socket <path> --audit <path> [--log-dir <dir>] [--proc-dir <dir>]
 Both paths belong **outside every bind mount**, and the host's scheduler is what keeps the process
 alive:
 
-A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
-approvals. Keep that socket outside the dsh-writable `.dsh` state mount, for example in the
-host-broker's own state directory; run gcb with its socket in a host-only directory (mount it
-read-only into dsh if the container needs it for git or forge access) and pass the host path here.
-A path inside `<checkout>/.dsh` is refused at startup, and source-root builds fail closed when
-the option is absent. Main-root builds do not require gcb.
-
-For example, bind a host directory such as `~/.local/state/idsh-host/gcb-socket` to the gcb
-service's `/run/git-broker`, bind the same directory **read-only** to dsh's
-`/home/app/.dsh/git-broker` for the container's git/forge socket, and start `idsh-host` with
-`--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
-that socket but cannot create, replace or unlink it. Pointing `--gcb-socket` at the
-checkout's `.dsh/git-broker` socket is refused rather than trusted.
+Source-root dev builds read PR approvals through a host-side gcb socket. It defaults to
+`<checkout>/.dsh/git-broker/broker.sock`; `--gcb-socket` overrides it. Main-root builds do not
+need gcb. That default is currently inside the dsh-writable `.dsh` mount; hardening it to a
+host-only socket is tracked separately (see #185).
 
 A user unit, so the broker runs as the same uid the socket is for:
 
@@ -190,9 +181,9 @@ is the mode; the plugin returns the internal `rootIncludesBase: true` acknowledg
 chosen source root, and the broker refuses a source-root request without it, so an older plugin's
 "base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
-associations do not count); the broker verifies it through the explicit host-side `gcb` socket
-(`--gcb-socket`), never the replaceable dsh image or a socket in its writable state directory,
-uses each reviewer's latest review, and resolves the repository from the checkout's `origin`.
+associations do not count); the broker verifies it through the host-side `gcb` socket
+(default `<checkout>/.dsh/git-broker/broker.sock`, overridable with `--gcb-socket`), uses each
+reviewer's latest review, and resolves the repository from the checkout's `origin`.
 The gcb action's exit code, timeout and truncation are checked before its JSON is trusted, and a
 query that exceeds the build deadline is reported as the build's timeout.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed

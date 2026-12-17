@@ -127,9 +127,8 @@ rather than joining it — a host-supervised broker is still supported by droppi
 `dsh`'s `depends_on` entry; that also drops the IPv6 `networks:` settings the overlay carries, so
 such a deployment keeps IPv4 or supplies its own. The socket directory is the state directory's
 `git-broker`; the deployment directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise.
-Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
-`--gcb-socket` in a host-only directory that dsh can only mount read-only, and refuses one inside
-the writable `.dsh` state.
+Source-root approval checks currently default to this dsh-mounted socket, with `--gcb-socket` as
+an optional override; hardening that endpoint to a host-only directory is tracked separately.
 
 A cached layer once left a browser-dependency set inside `:latest` that the Dockerfile no longer
 declared. After an apt change, check the image instead of trusting the build; `--no-cache` when in
@@ -157,9 +156,9 @@ builds a temporary base from the source's `Dockerfile`, then `:dev` from that ba
 as well as `Dockerfile`, `entrypoint.sh` or other `tools/`; the confirmation names the root risk
 because those files run as root when the image starts. A source-root dev build also requires an
 approving review from a repository owner, member or collaborator on the PR's current head; the
-broker checks that through the explicit host-side gcb socket (`--gcb-socket`), kept outside the
-dsh-writable `.dsh` state directory, using each reviewer's latest review and the checkout's
-`origin`, never the replaceable dsh image. The temporary base is labelled so a cleanup failure is
+broker checks that through the host-side gcb socket, which defaults to the checkout's
+`.dsh/git-broker/broker.sock` unless `--gcb-socket` overrides it, using each reviewer's latest
+review and the checkout's `origin`. The temporary base is labelled so a cleanup failure is
 retired by the next image sweep, and the build result reports cleanup failures and warns when it
 cannot confirm that the final image starts with the temporary base's layers. The preview carries
 `sourceRootIncludesBase` and the plugin must

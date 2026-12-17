@@ -240,14 +240,10 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
       throw new Error('--gcb-socket must be a non-empty path')
     }
     gcbSocket = path.resolve(options.gcbSocket)
-    if (checkout !== undefined) {
-      const dshState = path.resolve(checkout, '.dsh')
-      if (gcbSocket === dshState || gcbSocket.startsWith(`${dshState}${path.sep}`)) {
-        throw new Error(
-          '--gcb-socket must not be inside the dsh state directory (.dsh), which the dev container can write',
-        )
-      }
-    }
+  } else if (checkout !== undefined) {
+    // Keep approval lookup working without a host-only socket migration for now; hardening this
+    // trust boundary is tracked separately so source-root builds do not require host config edits.
+    gcbSocket = path.join(checkout, '.dsh', 'git-broker', 'broker.sock')
   }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,

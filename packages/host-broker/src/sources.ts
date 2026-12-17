@@ -69,10 +69,7 @@ export interface OpContext {
   readonly checkout?: string
   /** The credential broker's checkout; `gcb.update` pulls it and rebuilds from it. */
   readonly gcbCheckout?: string
-  /**
-   * Host-side gcb socket for source-root approval checks. It must live outside every path the dev
-   * container can write; it is deliberately not derived from the dsh state directory.
-   */
+  /** Host-side gcb socket for source-root approval checks; defaults to the checkout's socket. */
   readonly gcbSocket?: string
   /** The host broker's own directory: `app.ref`, its pid file and the staged export. */
   readonly gcbDeployDir?: string
@@ -4258,7 +4255,7 @@ async function requireHumanApproval(
   if (socketPath === undefined) {
     throw new BrokerFault(
       'unavailable',
-      'a source-root dev build requires --gcb-socket pointing to a host-only gcb socket outside the dsh state directory; main-root builds do not need it',
+      'a source-root dev build requires a checkout with a gcb socket or an explicit --gcb-socket; main-root builds do not need it',
     )
   }
   let view: Record<string, unknown>

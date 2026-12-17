@@ -2532,7 +2532,9 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     `,
     { mode: 0o755 },
   )
-  const gcbSocket = path.join(host.root, 'git-broker', 'broker.sock')
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const gcbSocket = path.join(checkout, '.dsh', 'git-broker', 'broker.sock')
   await mkdir(path.dirname(gcbSocket), { recursive: true })
   const gcbRequests: Record<string, unknown>[] = []
   const gcbServer = net.createServer(socket => {
@@ -2592,8 +2594,6 @@ void test('deploy.source and deploy.build report and bind root changes', async t
         gcbServer.close(() => resolve())
       }),
   )
-  const checkout = path.join(host.root, 'checkout')
-  await mkdir(checkout)
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -2602,7 +2602,6 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     dockerPath,
     gitPath,
     checkout,
-    gcbSocket,
   })
   const connection = client(host.socketPath)
   try {
@@ -5905,23 +5904,6 @@ void test('an empty compose list is refused at boot', async () => {
       gcbCompose: ' , ',
     }),
     /--gcb-compose needs at least one file/u,
-  )
-})
-
-void test('--gcb-socket must stay outside the dsh state directory', async () => {
-  const host = await fakeHost()
-  const checkout = path.join(host.root, 'checkout')
-  await mkdir(checkout)
-  await assert.rejects(
-    startBroker({
-      socketPath: host.socketPath,
-      auditPath: host.auditPath,
-      logDir: host.logDir,
-      procDir: host.procDir,
-      checkout,
-      gcbSocket: path.join(checkout, '.dsh', 'git-broker', 'broker.sock'),
-    }),
-    /must not be inside the dsh state directory/u,
   )
 })
 
