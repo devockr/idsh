@@ -4080,9 +4080,30 @@ async function buildInto(
     // shared :base tag keeps naming main's base for every other build and for rollback.
     const sourceBase =
       root === 'source' ? `${BUILD_BASE_IMAGE}-source-${source.sha.slice(0, 12)}` : undefined
+    // A failure while building the temporary base cannot have moved :dev; keep the prior explicit
+    // rollback target instead of recording the still-running image as the new target.
+    const rollbackFile = path.join(ctx.stateDir, 'rollback')
+    const priorRollback =
+      sourceBase === undefined ? null : await readFile(rollbackFile, 'utf8').catch(() => null)
     // Recorded before the build, so the tag moving is what makes this the rollback target.
     const previous = await recordRollback(ctx, deadline)
-    const notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
+    let sourceBaseBuilt = sourceBase === undefined
+    let notes: readonly string[]
+    try {
+      notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase, () => {
+        sourceBaseBuilt = true
+      })
+    } catch (error) {
+      if (!sourceBaseBuilt) {
+        if (priorRollback === null) {
+          await rm(rollbackFile, { force: true }).catch(() => null)
+        } else {
+          await writeFile(rollbackFile, priorRollback, { mode: FILE_MODE }).catch(() => null)
+          await chmod(rollbackFile, FILE_MODE).catch(() => null)
+        }
+      }
+      throw error
+    }
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
     const failed = await reapImages(ctx, previous, deadline).catch((error: unknown) => [
@@ -4097,6 +4118,11 @@ async function buildInto(
 
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
 const HUMAN_REVIEW_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+/**
+ * A gcb reply is a single JSON line; bound it before parsing so a faulty peer cannot exhaust
+ * memory.
+ */
+const MAX_APPROVAL_REPLY_BYTES = 1024 * 1024
 const PR_REVIEWS_JQ =
   '{headRefOid, reviews: [.reviews[] | {state, authorAssociation, commit: {oid: .commit.oid}, author: {login: .author.login}, submittedAt}]}'
 
@@ -4159,6 +4185,10 @@ function gcbPrView(
     })
     socket.on('data', (chunk: Buffer) => {
       buffer += chunk.toString('utf8')
+      if (buffer.length > MAX_APPROVAL_REPLY_BYTES) {
+        fail(new Error(`gcb approval reply exceeded ${String(MAX_APPROVAL_REPLY_BYTES)} bytes`))
+        return
+      }
       const newline = buffer.indexOf('\n')
       if (newline < 0) {
         return
@@ -4587,6 +4617,7 @@ async function buildImage(
   logId: string | undefined,
   target: 'dev' | 'base' = 'dev',
   sourceBase?: string,
+  onSourceBaseBuilt?: () => void,
 ): Promise<readonly string[]> {
   // One file per build: a job follows exactly the log its own call writes.
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
@@ -4653,6 +4684,7 @@ async function buildImage(
     if (sourceBase !== undefined) {
       // Labelled so a cleanup failure or interrupted build stays visible to the next image sweep.
       await buildBase(sourceBase, true)
+      onSourceBaseBuilt?.()
     }
     try {
       await docker(
