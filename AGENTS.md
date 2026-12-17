@@ -86,7 +86,7 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   public mirror and image names and hold nothing personal.
 - **Each image has its own ignore file**: `.dockerignore` for `Dockerfile` (which copies
   `entrypoint.sh` and the tools the entrypoint runs, `tools/sync-companions.mts`,
-  `tools/yaml-default.mts` and `tools/agent-sidecar.mts`),
+  `tools/yaml-default.mts`, `tools/agent-sidecar.mts` and `tools/agent-sidecar-start.sh`),
   `Dockerfile.dev.dockerignore` for the dev image (`packages/` and `tools/dev/`, plus the Dockerfile
   itself, which BuildKit reads from the context). Neither build carries the other's
   content, and a new `COPY` has to be whitelisted in the right one or the build fails loudly.
@@ -305,8 +305,8 @@ Observe the running thing; do not reason from source.
 - **`tools/` itself holds what ships or what CI runs**: the release and check scripts
   (`sync-image-pins.mts`, `check-image-changesets.mts`, `check-peer-ranges.mts`), the shared
   `image-pins.mts` and `types.d.ts`, and
-  `sync-companions.mts`, `yaml-default.mts` and `agent-sidecar.mts` — the scripts `entrypoint.sh`
-  runs at boot, which
+  `sync-companions.mts`, `yaml-default.mts`, `agent-sidecar.mts` and `agent-sidecar-start.sh` — the
+  boot-sidecar scripts, which
   the `Dockerfile` copies by name so that everything else here stays out of the image.
 - **`tools/dev/` is for local development only** — `deploy-dev.ts`, `deploy-prod.ts`,
   `ui-probe.mts` — nothing in there runs in CI or ships. A directory of its own, rather than a

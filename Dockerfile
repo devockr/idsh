@@ -82,6 +82,7 @@ COPY --chmod=755 entrypoint.sh /entrypoint.sh
 COPY --chmod=755 tools/sync-companions.mts /opt/dsh/tools/sync-companions.mts
 COPY --chmod=755 tools/yaml-default.mts /opt/dsh/tools/yaml-default.mts
 COPY --chmod=755 tools/agent-sidecar.mts /opt/dsh/tools/agent-sidecar.mts
+COPY --chmod=755 tools/agent-sidecar-start.sh /opt/dsh/tools/agent-sidecar-start.sh
 
 # Deliberately no USER here: the container starts as root so entrypoint.sh can
 # re-point `app` to PUID/PGID and fix ownership, then it drops to that uid with

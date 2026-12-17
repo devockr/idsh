@@ -198,6 +198,7 @@ const raw = await compose(['config', '--format', 'json']).catch((error: unknown)
 )
 const resolved = JSON.parse(raw) as Resolved
 const service = resolved.services?.dsh ?? {}
+const agent = resolved.services?.['idsh-agent'] ?? {}
 const image = service.image ?? ''
 if (image === '') {
   die('the dsh service names no image; set IDSH_IMAGE in the shell or in .env')
@@ -222,6 +223,22 @@ if (service.healthcheck?.test === undefined || service.healthcheck.disable === t
     'the deployment declares no health check (or disables it); the verification after up would fail on it',
   )
 }
+const agentImage = hasAgent ? (agent.image ?? '') : ''
+if (hasAgent) {
+  if (agentImage === '') {
+    die('the idsh-agent service names no image')
+  }
+  if (!pinnedRef(agentImage)) {
+    die(
+      `the idsh-agent image ${agentImage} names no immutable tag — use a tag other than :latest, or a digest`,
+    )
+  }
+  if (agent.healthcheck?.test === undefined || agent.healthcheck.disable === true) {
+    die(
+      'the idsh-agent service declares no health check (or disables it); the verification after up would fail on it',
+    )
+  }
+}
 // `up` removes the old container before it creates the new one, so a strict bind source that is
 // missing takes the deployment down. Check those now, while nothing is at stake.
 for (const [name, other] of Object.entries(resolved.services ?? {})) {
@@ -243,6 +260,9 @@ for (const [name, other] of Object.entries(resolved.services ?? {})) {
 console.log(`deploy:prod: dsh ${image}`)
 if (hasBroker) {
   console.log(`deploy:prod: gcb ${brokerImage}`)
+}
+if (hasAgent) {
+  console.log(`deploy:prod: idsh-agent ${agentImage}`)
 }
 
 if (dry) {
@@ -294,18 +314,25 @@ try {
 //    makes the same two demands, and a recreate that kept the old container would pass every check
 //    above.
 const expected = (await docker(['image', 'inspect', '--format', '{{.Id}}', image])).trim()
+const expectedAgent = hasAgent
+  ? (await docker(['image', 'inspect', '--format', '{{.Id}}', agentImage])).trim()
+  : ''
 const WAIT_MS = 180_000
 const POLL_MS = 2_000
 const stateFormat =
   '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} {{.Image}}'
-const deadline = Date.now() + WAIT_MS
 // What compose created, or nothing until the loop finds it: both are answered inside, so neither
 // needs an initial value here.
-const waitForHealthy = async (): Promise<string> => {
+const waitForHealthy = async (
+  serviceName: string,
+  expectedImage: string,
+  label: string,
+): Promise<string> => {
+  const deadline = Date.now() + WAIT_MS
   for (;;) {
     // Ask compose for the container it created: a name guessed here would be nobody's container.
     // `-a`: a container that failed to boot still exists, and its state is the diagnosis.
-    const id = await compose(['ps', '-a', '-q', 'dsh'])
+    const id = await compose(['ps', '-a', '-q', serviceName])
       .then(output => (output.trim().split(/\r?\n/u)[0] ?? '').trim())
       .catch(() => '')
     let seen: string
@@ -319,16 +346,16 @@ const waitForHealthy = async (): Promise<string> => {
       }
     }
     const [status, health, actual] = seen.split(' ')
-    if (status === 'running' && health === 'healthy' && actual === expected) {
-      console.log(`deploy:prod: dsh: running, healthy, ${actual}`)
+    if (status === 'running' && health === 'healthy' && actual === expectedImage) {
+      console.log(`deploy:prod: ${label}: running, healthy, ${actual}`)
       return id
     }
     if (Date.now() >= deadline) {
       die(
-        `the container did not prove itself within ${String(WAIT_MS / 1000)}s: ${seen}` +
-          (actual === undefined || actual === '' || actual === expected
+        `the ${label} container did not prove itself within ${String(WAIT_MS / 1000)}s: ${seen}` +
+          (actual === undefined || actual === '' || actual === expectedImage
             ? ''
-            : ` (runs ${actual}, not ${expected})`) +
+            : ` (runs ${actual}, not ${expectedImage})`) +
           (health === 'none' ? ' — the compose file declares no health check' : '') +
           ' — the previous container may be gone; fix the cause and re-run',
       )
@@ -336,7 +363,10 @@ const waitForHealthy = async (): Promise<string> => {
     await new Promise(resolve => setTimeout(resolve, POLL_MS))
   }
 }
-const containerId = await waitForHealthy()
+const containerId = await waitForHealthy('dsh', expected, 'dsh')
+if (hasAgent) {
+  await waitForHealthy('idsh-agent', expectedAgent, 'idsh-agent')
+}
 
 // 4) Say what is running, from the container that just proved itself.
 const readings = await Promise.all(

@@ -187,7 +187,7 @@ function installLocalToolGuard(ctx: HostContext): void {
     return
   }
   ctx.effect(() =>
-    guard(execution => {
+    guard.call(ctx.tools, execution => {
       if (execution.host !== undefined) {
         return undefined
       }

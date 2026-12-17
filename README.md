@@ -95,7 +95,9 @@ or a build's log there — a deployment that looks healthy until the first opera
 
    `docker-compose.agent.yml` is the optional agent execution sidecar. It runs the same image
    without the host-broker socket, so a Session's shell and file tools can run there through DSH's
-   SSH execution host while host-ops keeps the broker confirmation in the dsh container. The dsh
+   SSH execution host while host-ops keeps the broker confirmation in the dsh container. Its
+   workspace view masks the deployment's `.dsh` directory, so the sidecar cannot reach broker or
+   cache state through the shared parent mount. The dsh
    entrypoint prepares the sidecar's cached SSH material under `.dsh/cache/ssh` when the overlay
    sets `IDSH_AGENT_SSH=1`. In a new Session, choose the `idsh-agent` execution host; the model
    cannot switch back to the local machine (`allowHostSwitch` stays false). While sidecar mode is

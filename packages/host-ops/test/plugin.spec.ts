@@ -182,6 +182,7 @@ void test('the sidecar mode refuses local tools until a remote host is selected'
     tools: {
       register: base.ctx.tools.register,
       guard(register) {
+        assert.equal(this, ctx.tools)
         guard = register
         return () => {
           guard = undefined

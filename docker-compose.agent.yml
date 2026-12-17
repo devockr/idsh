@@ -25,11 +25,15 @@ services:
       - http_proxy=${http_proxy:-${HTTP_PROXY:-}}
       - https_proxy=${https_proxy:-${HTTPS_PROXY:-}}
       - no_proxy=${no_proxy:-${NO_PROXY:-}}
-    entrypoint: ['/bin/sh', '/home/app/.dsh/cache/ssh/server/start.sh']
+    entrypoint: ['/bin/sh', '/opt/dsh/tools/agent-sidecar-start.sh']
     volumes:
       - ./.dsh/cache/ssh:/home/app/.dsh/cache/ssh:ro
       - ./.dsh/git-broker:/home/app/.dsh/git-broker:ro
       - ..:/home/app/Workspaces
+      # The shared parent also contains the deployment's .dsh directory; mask it so the sidecar
+      # cannot reach the host-broker state or the cache through /home/app/Workspaces/idsh/.dsh.
+      - type: tmpfs
+        target: /home/app/Workspaces/idsh/.dsh
     healthcheck:
       test: ['CMD-SHELL', 'test -f /tmp/idsh-sshd.pid']
       interval: 5s
