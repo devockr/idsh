@@ -5908,6 +5908,23 @@ void test('an empty compose list is refused at boot', async () => {
   )
 })
 
+void test('--gcb-socket must stay outside the dsh state directory', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(checkout, '.dsh', 'git-broker', 'broker.sock'),
+    }),
+    /must not be inside the dsh state directory/u,
+  )
+})
+
 void test('deploy.main removes nothing when it cannot resolve the image it built', async () => {
   const host = await fakeHost()
   const dockerLog = path.join(host.root, 'docker.log')

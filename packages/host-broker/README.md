@@ -20,6 +20,7 @@ idsh-host --socket <path> --audit <path> [--log-dir <dir>] [--proc-dir <dir>]
 
 Both paths belong **outside every bind mount**, and the host's scheduler is what keeps the process
 alive:
+
 A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
 approvals. Keep that socket outside the dsh-writable `.dsh` state mount, for example in the
 host-broker's own state directory; run gcb with its socket in a host-only directory (mount it

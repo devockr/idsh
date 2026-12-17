@@ -39,11 +39,11 @@ The host side of @idsh/host-ops. Run it as the deployment's user, from the host'
                           restarts it and waits until it has staged that commit
   --gcb-compose <files>  The compose file(s) that run the credential broker, comma-separated
   --gcb-service <name>   The service in those files that runs the broker (default gcb)
-    --gcb-probe-repo <repo>
-                           Repository gcb.update probes after recreating (owner/name)
-    --gcb-socket <path>    Host-side gcb socket used to verify PR approval for source-root
-                            builds; keep it outside the dsh-writable .dsh state directory
-    --gcb-client-image <tag>
+  --gcb-probe-repo <repo>
+                         Repository gcb.update probes after recreating (owner/name)
+  --gcb-socket <path>    Host-side gcb socket used to verify PR approval for source-root
+                         builds; keep it outside the dsh-writable .dsh state directory
+  --gcb-client-image <tag>
                          Also rebuild the credential broker's client image from the same
                          checkout (for a deployment whose container bakes gcb-client)
   --rate-limit <n>       Requests per operation per minute (default 60)

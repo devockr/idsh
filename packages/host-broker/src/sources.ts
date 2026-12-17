@@ -4064,7 +4064,7 @@ async function resolveMainSource(ctx: OpContext, deadline: number): Promise<Buil
   return mainSource(main)
 }
 
-/** Prepare, build and clean up; returns the previous image and what the sweep could not remove. */
+/** Prepare, build and clean up; returns the previous image, sweep failures and build notes. */
 async function buildInto(
   ctx: OpContext,
   source: BuildSource,
