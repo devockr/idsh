@@ -994,8 +994,6 @@ const BUILD_COMMAND = 'pnpm install --frozen-lockfile && pnpm build'
 
 /** The image that carries node and pnpm for the build step, and the parent of :dev. */
 const BUILD_BASE_IMAGE = 'devockr/idsh:base'
-/** The container a dev build runs in: the base image itself, by the same tag. */
-const BUILD_CONTAINER = BUILD_BASE_IMAGE
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
 /** Where a dev build takes the root surface from; base and main builds keep main's. */
@@ -2799,7 +2797,7 @@ export const OPS: readonly OpDefinition[] = [
         }
         if (source.nonDevRootChanges.length > 0 || source.omittedNonDevRootChanges > 0) {
           parts.push(
-            `other root changes in source context (the base image is not rebuilt): ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
+            `base root changes in source: ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
           )
         }
       }
@@ -2925,7 +2923,7 @@ export const OPS: readonly OpDefinition[] = [
         throw new BrokerFault(
           'unavailable',
           source.sourceRootBlockedReason === null
-            ? 'source root requires a preview with dev root changes; preview again before building'
+            ? 'source root requires a preview with changed root files; preview again before building'
             : `source root is unavailable: ${source.sourceRootBlockedReason}`,
         )
       }
@@ -3963,8 +3961,7 @@ async function changedRootSurface(
     return {
       ...bounded,
       sourceRootAvailable:
-        !dockerfileDevBlocked &&
-        (bounded.devRootChanges.length > 0 || bounded.omittedDevRootChanges > 0),
+        !dockerfileDevBlocked && (rootChanges.length > 0 || bounded.omittedRootChanges > 0),
       sourceRootBlockedReason: dockerfileDevBlocked
         ? 'the source deletes Dockerfile.dev or makes it a non-file'
         : null,
@@ -3998,7 +3995,7 @@ const rootChangesNote = (source: BuildSource, root: RootSource): string => {
   }
   if (source.nonDevRootChanges.length > 0 || source.omittedNonDevRootChanges > 0) {
     parts.push(
-      `; other root changes in source context (the base image is not rebuilt): ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
+      `; base root changes from source: ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
     )
   }
   return parts.join('')
@@ -4035,9 +4032,13 @@ async function buildInto(
       await buildImage(ctx, dir, deadline, logId, 'base')
       return { failed: [] }
     }
+    // A source-root dev build needs the PR's own base stage; build it into a temporary tag so the
+    // shared :base tag keeps naming main's base for every other build and for rollback.
+    const sourceBase =
+      root === 'source' ? `${BUILD_BASE_IMAGE}-source-${source.sha.slice(0, 12)}` : undefined
     // Recorded before the build, so the tag moving is what makes this the rollback target.
     const previous = await recordRollback(ctx, deadline)
-    await buildImage(ctx, dir, deadline, logId, target)
+    await buildImage(ctx, dir, deadline, logId, target, sourceBase)
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
     const failed = await reapImages(ctx, previous, deadline).catch((error: unknown) => [
@@ -4305,6 +4306,7 @@ async function buildImage(
   deadline: number,
   logId: string | undefined,
   target: 'dev' | 'base' = 'dev',
+  sourceBase?: string,
 ): Promise<void> {
   // One file per build: a job follows exactly the log its own call writes.
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
@@ -4320,10 +4322,7 @@ async function buildImage(
   const user = uid === undefined || gid === undefined ? undefined : `${String(uid)}:${String(gid)}`
   const registry = process.env['NPM_REGISTRY'] ?? 'https://registry.npmmirror.com/'
   const cidFile = path.join(dir, 'container.cid')
-  if (target === 'base') {
-    // The base stage needs only the root surface, not a compiled tree: the dev build is what runs
-    // the container. It does carry the keep label — a host prune respects that — and the dev sweep
-    // keeps the base id explicitly, because removing it would untag :base under the next build.
+  const buildBase = async (tag: string, keep: boolean): Promise<void> => {
     await docker(
       ctx,
       [
@@ -4331,9 +4330,8 @@ async function buildImage(
         '--target',
         'base',
         '--tag',
-        BUILD_BASE_IMAGE,
-        '--label',
-        KEEP_LABEL,
+        tag,
+        ...(keep ? ['--label', KEEP_LABEL] : []),
         '--build-arg',
         `NPM_REGISTRY=${registry}`,
         '--file',
@@ -4343,60 +4341,85 @@ async function buildImage(
       'tail',
       { timeoutMs: remaining(deadline), logPath },
     )
+  }
+  if (target === 'base') {
+    // The base stage needs only the root surface, not a compiled tree: the dev build is what runs
+    // the container. It does carry the keep label — a host prune respects that — and the dev sweep
+    // keeps the base id explicitly, because removing it would untag :base under the next build.
+    await buildBase(BUILD_BASE_IMAGE, true)
     return
   }
+  const devBase = sourceBase ?? BUILD_BASE_IMAGE
   // The image's entrypoint is dsh itself; without --entrypoint the command would be handed to it
   // as dsh arguments and boot a second server. --user keeps the mounted tree owned by the broker's
   // uid, since --entrypoint bypasses the entrypoint's own setpriv drop. Not a Windows target: the
   // broker runs on the host as the same POSIX user that owns the checkout.
   try {
+    if (sourceBase !== undefined) {
+      // No keep label: this tag exists only until the dev image is built and is removed below.
+      await buildBase(sourceBase, false)
+    }
+    try {
+      await docker(
+        ctx,
+        [
+          'run',
+          '--rm',
+          '--cidfile',
+          cidFile,
+          '--entrypoint',
+          'sh',
+          ...(user === undefined ? [] : ['--user', user]),
+          '-v',
+          `${dir}:/src`,
+          '-w',
+          '/src',
+          '-e',
+          `npm_config_registry=${registry}`,
+          devBase,
+          '-c',
+          BUILD_COMMAND,
+        ],
+        'tail',
+        { timeoutMs: remaining(deadline), logPath },
+      )
+    } catch (error) {
+      // A killed client does not stop its container: remove the one this run started, with a context
+      // that is not the aborted one (that would cancel the cleanup too).
+      const cid = await readFile(cidFile, 'utf8').catch(() => null)
+      if (cid !== null && cid.trim() !== '') {
+        const cleanup = { ...ctx, signal: undefined }
+        await docker(cleanup, ['rm', '--force', cid.trim()]).catch(() => null)
+      }
+      throw error
+    }
     await docker(
       ctx,
       [
-        'run',
-        '--rm',
-        '--cidfile',
-        cidFile,
-        '--entrypoint',
-        'sh',
-        ...(user === undefined ? [] : ['--user', user]),
-        '-v',
-        `${dir}:/src`,
-        '-w',
-        '/src',
-        '-e',
-        `npm_config_registry=${registry}`,
-        BUILD_CONTAINER,
-        '-c',
-        BUILD_COMMAND,
+        'build',
+        '--tag',
+        BUILD_IMAGE,
+        // Retention: the previous :dev image becomes untagged, and a prune keeps this one.
+        '--label',
+        KEEP_LABEL,
+        ...(sourceBase === undefined ? [] : ['--build-arg', `BASE=${sourceBase}`]),
+        '--file',
+        path.join(dir, 'Dockerfile.dev'),
+        dir,
       ],
       'tail',
       { timeoutMs: remaining(deadline), logPath },
     )
-  } catch (error) {
-    // A killed client does not stop its container: remove the one this run started, with a context
-    // that is not the aborted one (that would cancel the cleanup too).
-    const cid = await readFile(cidFile, 'utf8').catch(() => null)
-    if (cid !== null && cid.trim() !== '') {
-      const cleanup = { ...ctx, signal: undefined }
-      await docker(cleanup, ['rm', '--force', cid.trim()]).catch(() => null)
+  } finally {
+    if (sourceBase !== undefined) {
+      await docker(ctx, ['image', 'rm', sourceBase], 'tail', {
+        timeoutMs: remaining(deadline),
+      }).catch(async (error: unknown) => {
+        await appendFile(
+          logPath,
+          `could not remove temporary base ${sourceBase}: ${messageOf(error)}\n`,
+        ).catch(() => null)
+      })
     }
-    throw error
   }
-  await docker(
-    ctx,
-    [
-      'build',
-      '--tag',
-      BUILD_IMAGE,
-      // Retention: the previous :dev image becomes untagged, and a prune keeps this one.
-      '--label',
-      KEEP_LABEL,
-      '--file',
-      path.join(dir, 'Dockerfile.dev'),
-      dir,
-    ],
-    'tail',
-    { timeoutMs: remaining(deadline), logPath },
-  )
 }

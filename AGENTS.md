@@ -138,20 +138,22 @@ Rebuilding the container kills whatever is running inside it — including an ag
 live in the state directory, so the conversation survives, the process does not).
 
 A change in `Dockerfile`'s **base** stage, `entrypoint.sh`, or `tools/sync-companions.mts` needs
-that base rebuilt from `main`: `deploy.build` with `target: base`, then a `dev` build, then the
-recreate. The base build is main-only, so an unmerged change there is not in it; `pnpm dev` builds
-both images from the checkout for that case, but it starts nothing — run the resulting `:dev` (or a
-recreate) to exercise the entrypoint. A recreate from those locally built images is a manual
-deployment: it is outside `deploy.rollback`'s record, which still names the broker's last build.
+that base rebuilt: after merge, `deploy.build` with `target: base`, then a `dev` build, then the
+recreate. An unmerged dev build can instead choose the source root, which builds a temporary base
+from the PR and then `:dev` without moving `:base`; `pnpm dev` builds both images from the checkout
+for local work and starts nothing — run the resulting `:dev` (or a recreate) to exercise the
+entrypoint. A recreate from locally built images is a manual deployment: it is outside
+`deploy.rollback`'s record, which still names the broker's last build.
 A change in `Dockerfile`'s **published** stages (the profile install, including `gcb-client`) is not
 in `:dev` at all; it ships through the published-image workflow.
 `deploy.build` takes the root surface from `main` by default; when a PR or branch changes any of
 those files, `deploy.source` reports them and the confirmation asks the person to choose main's
-root or the source's for a dev build, bound to the preview identity. Only dev root files
-(`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, `tools/dev/`) justify the source-root choice;
-other root files are reported separately in the source context, and the base image itself is not
-rebuilt (a changed recipe may still copy them). Base, published and `deploy.main` builds stay
-main-only. Merge the root change before production.
+root or the source's for a dev build, bound to the preview identity. Choosing the source root
+builds a temporary base from the source's `Dockerfile`, then `:dev` from that base; the shared
+`:base` tag and the rest of the deployment are untouched. The source may change `Dockerfile.dev`
+as well as `Dockerfile`, `entrypoint.sh` or other `tools/`; the confirmation names the root risk
+because those files run as root when the image starts. Base, published and `deploy.main` builds
+stay main-only. Merge the root change before production.
 
 - **The broker and the plugin are two lifecycles.** The plugin ships in the image; the broker runs
   from the deployment's checkout on the host. The plugin reads `ops.describe` at load and again every

@@ -732,7 +732,7 @@ async function confirmed(
       blocks.push('The preview above was truncated.')
       if (op.name === ROOT_CHOICE_OP && otherRootChangesOf(resolved.data)) {
         blocks.push(
-          'Other root files changed in the source context as well; the base image is not rebuilt, but a changed recipe may copy them.',
+          'Base root files changed in the source as well; choosing the source root rebuilds a temporary base image and includes them.',
         )
       }
     }
@@ -742,7 +742,7 @@ async function confirmed(
     op.name === ROOT_CHOICE_OP && previewId !== undefined && sourceRootAvailableOf(resolved?.data)
   if (chooseRoot) {
     blocks.push(
-      `The source changes the dev root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to use the source's root surface for this dev build.`,
+      `The source changes the root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to build a temporary base image and the dev image from the source's root surface. The source's root files (Dockerfile, entrypoint, tools) run as root in the deployed container.`,
     )
     blocks.push('Choose one option to proceed; a typed reply is not an approval.')
   } else {
@@ -763,7 +763,7 @@ async function confirmed(
               {
                 label: USE_SOURCE_ROOT,
                 description:
-                  "Use the source's Dockerfile.dev and root context; the base image itself is not rebuilt.",
+                  "Build a temporary base and the dev image from the source's root surface; the main base tag stays untouched.",
               },
               { label: CANCEL_OPTION },
             ]

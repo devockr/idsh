@@ -231,16 +231,16 @@ SHAs are shown, and the build resolves `main` again when it runs — a `main` th
 up and named in the answer rather than silently pinned to the preview. Everything
 else comes from the PR, including `packages/`: the dev image copies that directory whole and
 links every package that declares itself a plugin, so **a new plugin needs no Dockerfile change
-and can be verified before it is merged**. A PR that changes a root file the dev image can build
-(`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, or `tools/dev/`) can still be verified: the
+and can be verified before it is merged**. A PR that changes any root file (`Dockerfile`,
+`Dockerfile.dev`, `entrypoint.sh`, `tools/`, either ignore file) can still be verified: the
 `deploy.source` preview returns the changed entries plus a preview identity, and the
 `deploy.build` confirmation asks the person to choose main's root surface or the source's root
 surface for that preview (Cancel leaves the host untouched). The choice is the person's, not a
-model argument, and the build consumes that exact preview. Other root files in the source
-context (`entrypoint.sh`, `Dockerfile`, `.dockerignore`, other `tools/`) are reported separately:
-the base image is not rebuilt, though a changed dev recipe may still copy them. Base, published
-and `deploy.main` builds always use main's root. Without that choice, the preview and build
-result report the ignored source root changes, so nothing is silently omitted.
+model argument, and the build consumes that exact preview. Choosing the source root builds a
+temporary base from the source's `Dockerfile` and then `:dev`, leaving `:base` and the rest of the
+deployment untouched; the confirmation names that those root files run as root when the image
+starts. Base, published and `deploy.main` builds always use main's root. Without that choice, the
+preview and build result report the ignored source root changes, so nothing is silently omitted.
 
 **The build runs in a container, and it is a disposable one.** `pnpm install` and `pnpm build`
 execute scripts from `package.json`, and a pull request can change them — so they run in a

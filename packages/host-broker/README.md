@@ -164,12 +164,13 @@ the dev sweep keeps the base id explicitly, so a later `target: dev` build still
 When the requested source changes root entries, `deploy.source` reports the changed paths as
 structured preview data beside its text: `previewId`, all `rootChanges`, the `devRootChanges`
 (`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, `tools/dev/`) and the `nonDevRootChanges`
-(other context files such as `entrypoint.sh` and `Dockerfile`; the base image is not rebuilt,
-though a changed recipe may copy them). The person
+(other context files such as `entrypoint.sh` and `Dockerfile`). The person
 then chooses main's root or the source's root in the `deploy.build` confirmation, bound to that
 `previewId`; both the selected root and the identity are internal build arguments, not schema
-fields. Only `devRootChanges` justify the source-root choice, and a source-root build reports
-the other root changes without claiming exclusion. A missing, mismatched, or already consumed
+fields. Choosing the source root for a dev build builds the source's `Dockerfile` base into a
+temporary tag, builds `Dockerfile.dev` from that base into `:dev`, and removes the temporary tag;
+`:base` stays main's. The source root choice is available whenever any root entry changed, not
+only when the dev root changed. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
 `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
   <sha>`), and the structured data carries `sourceSha`/`mainSha`, so the reviewer can check the
@@ -178,7 +179,7 @@ replacement is exact: `git checkout --no-overlay` removes source-only additions 
 paths and restores main's files, and the root diff disables rename detection so both sides of a
 renamed root entry are named. Each path list is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
-the preview has dev root changes, and when the source removes `Dockerfile.dev.dockerignore`, a
+the preview has changed root entries, and when the source removes `Dockerfile.dev.dockerignore`, a
 changed root `.dockerignore` (or a directory/symlink at that path, which does not supply a usable
 ignore file) counts as a dev input because Docker falls back to it. Control files must be regular
 blobs in the source; a symlink at `Dockerfile.dev` is not a usable recipe and blocks source root.
