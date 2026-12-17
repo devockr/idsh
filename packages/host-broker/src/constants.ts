@@ -18,6 +18,9 @@ export const MAX_LINE_BYTES = 16 * BYTES_PER_KIB
 /** One answer may not exceed this many bytes. */
 export const MAX_OUTPUT_BYTES = 64 * BYTES_PER_KIB
 
+/** Structured preview data stays well below the client's 1 MiB response ceiling. */
+export const PREVIEW_DATA_MAX_BYTES = 256 * BYTES_PER_KIB
+
 /** The default rate-limit window, one minute. */
 export const DEFAULT_WINDOW_MS = 60_000
 

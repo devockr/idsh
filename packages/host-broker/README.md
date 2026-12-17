@@ -172,7 +172,10 @@ the non-dev changes as not built by `:dev`. A missing, mismatched, or already co
 identity is refused. `target: base` and `deploy.main` accept only main's root. The default
 replacement is exact: `git checkout --no-overlay` removes source-only additions under those
 paths and restores main's files, and the root diff disables rename detection so both sides of a
-renamed root entry are named.
+renamed root entry are named. Each path list is byte-bounded; omitted entries are counted in
+the structured data and shown as `+N more` in the text. A source-root build is refused unless
+the preview has dev root changes, and when the source removes `Dockerfile.dev.dockerignore`, a
+changed root `.dockerignore` counts as a dev input because Docker falls back to it.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a
 `target: base` build, where it answers `main (base build)` — and names what

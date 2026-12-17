@@ -48,6 +48,7 @@ import {
   MAX_ERROR_CHARS,
   MAX_EXEC_BUFFER_BYTES,
   MAX_PATTERN_CHARS,
+  PREVIEW_DATA_MAX_BYTES,
   RECREATE_POLL_MS,
   RECREATE_WAIT_MS,
   TAIL_WINDOW_BYTES,
@@ -2788,15 +2789,17 @@ export const OPS: readonly OpDefinition[] = [
       const source = await resolveBuildSource(ctx, args, deadline)
       const previewId = rememberPin('deploy.build', args, source)
       const parts = [source.label]
-      if (source.rootChanges.length === 0) {
+      if (source.rootChanges.length === 0 && source.omittedRootChanges === 0) {
         parts.push('root files from main')
       } else {
-        if (source.devRootChanges.length > 0) {
-          parts.push(`root changes in source: ${source.devRootChanges.join(', ')}`)
-        }
-        if (source.nonDevRootChanges.length > 0) {
+        if (source.devRootChanges.length > 0 || source.omittedDevRootChanges > 0) {
           parts.push(
-            `inherited root changes (not built by :dev): ${source.nonDevRootChanges.join(', ')}`,
+            `root changes in source: ${formatRootPaths(source.devRootChanges, source.omittedDevRootChanges)}`,
+          )
+        }
+        if (source.nonDevRootChanges.length > 0 || source.omittedNonDevRootChanges > 0) {
+          parts.push(
+            `inherited root changes (not built by :dev): ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
           )
         }
       }
@@ -2807,6 +2810,9 @@ export const OPS: readonly OpDefinition[] = [
           rootChanges: source.rootChanges,
           devRootChanges: source.devRootChanges,
           nonDevRootChanges: source.nonDevRootChanges,
+          omittedRootChanges: source.omittedRootChanges,
+          omittedDevRootChanges: source.omittedDevRootChanges,
+          omittedNonDevRootChanges: source.omittedNonDevRootChanges,
         },
       }
     },
@@ -2914,7 +2920,20 @@ export const OPS: readonly OpDefinition[] = [
               rootChanges: [],
               devRootChanges: [],
               nonDevRootChanges: [],
+              omittedRootChanges: 0,
+              omittedDevRootChanges: 0,
+              omittedNonDevRootChanges: 0,
             })
+      if (
+        root === 'source' &&
+        source.devRootChanges.length === 0 &&
+        source.omittedDevRootChanges === 0
+      ) {
+        throw new BrokerFault(
+          'unavailable',
+          'source root requires a preview with dev root changes; preview again before building',
+        )
+      }
       const mainSha = source.mainSha
       const { previous, failed } = await withinBound(bound, deadline, () =>
         buildInto(ctx, source, deadline, log, target, root),
@@ -3604,12 +3623,15 @@ interface BuildSource {
   readonly devRootChanges: readonly string[]
   /** Root-surface paths inherited from base or used only by the published image. */
   readonly nonDevRootChanges: readonly string[]
+  readonly omittedRootChanges: number
+  readonly omittedDevRootChanges: number
+  readonly omittedNonDevRootChanges: number
 }
 
 /** How long a preview's resolution remains the commitment its build uses. */
 const SOURCE_PIN_TTL_MS = 600_000
 
-const SOURCE_PINS = new Map<string, BuildSource & { at: number }>()
+const SOURCE_PINS = new Map<string, BuildSource & { at: number; previewId: string }>()
 const PREVIEW_PINS = new Map<
   string,
   {
@@ -3637,7 +3659,7 @@ function rememberPin(
   const previewId = randomUUID()
   const requestKey = pinKey(op, args)
   const at = Date.now()
-  SOURCE_PINS.set(requestKey, { ...source, at })
+  SOURCE_PINS.set(requestKey, { ...source, at, previewId })
   PREVIEW_PINS.set(previewId, { op, requestKey, source, at })
   return previewId
 }
@@ -3665,6 +3687,10 @@ function takePin(
     }
     if (Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
       return { kind: 'expired' }
+    }
+    const legacy = SOURCE_PINS.get(hit.requestKey)
+    if (legacy?.previewId === previewId) {
+      SOURCE_PINS.delete(hit.requestKey)
     }
     return { kind: 'ok', source: hit.source }
   }
@@ -3777,13 +3803,82 @@ interface RootChanges {
   readonly rootChanges: readonly string[]
   readonly devRootChanges: readonly string[]
   readonly nonDevRootChanges: readonly string[]
+  readonly omittedRootChanges: number
+  readonly omittedDevRootChanges: number
+  readonly omittedNonDevRootChanges: number
+}
+
+const ROOT_TEXT_LIMIT = 20
+type OmittedKey = 'omittedRootChanges' | 'omittedDevRootChanges' | 'omittedNonDevRootChanges'
+
+const formatRootPaths = (paths: readonly string[], omitted: number): string => {
+  const shown = paths.slice(0, ROOT_TEXT_LIMIT)
+  const rest = paths.length - shown.length + omitted
+  const listed = shown.join(', ')
+  return rest === 0
+    ? listed
+    : listed === ''
+      ? `+${String(rest)} more`
+      : `${listed}; +${String(rest)} more`
+}
+
+const boundRootChanges = (
+  rootChanges: readonly string[],
+  devRootChanges: readonly string[],
+  nonDevRootChanges: readonly string[],
+): RootChanges => {
+  const data = {
+    rootChanges: [] as string[],
+    devRootChanges: [] as string[],
+    nonDevRootChanges: [] as string[],
+    omittedRootChanges: rootChanges.length,
+    omittedDevRootChanges: devRootChanges.length,
+    omittedNonDevRootChanges: nonDevRootChanges.length,
+  }
+  // The initial object carries the largest omitted counters, so counting each added path against
+  // this size is an upper bound: replacing counters with smaller numbers only shrinks it.
+  let bytes = Buffer.byteLength(JSON.stringify(data), 'utf8')
+  const add = (target: string[], omittedKey: OmittedKey, paths: readonly string[]): void => {
+    for (const [index, entryPath] of paths.entries()) {
+      const cost =
+        Buffer.byteLength(JSON.stringify(entryPath), 'utf8') + (target.length === 0 ? 0 : 1)
+      if (bytes + cost > PREVIEW_DATA_MAX_BYTES) {
+        data[omittedKey] = paths.length - index
+        return
+      }
+      target.push(entryPath)
+      bytes += cost
+      data[omittedKey] = paths.length - index - 1
+    }
+  }
+  add(data.devRootChanges, 'omittedDevRootChanges', devRootChanges)
+  add(data.nonDevRootChanges, 'omittedNonDevRootChanges', nonDevRootChanges)
+  add(data.rootChanges, 'omittedRootChanges', rootChanges)
+  return data
 }
 
 /** The root-surface paths a dev build can exercise from source, rather than inheriting from base. */
-const isDevRootFile = (file: string): boolean =>
+const isDevRootFile = (file: string, ignoreFallback: boolean): boolean =>
   file === 'Dockerfile.dev' ||
   file === 'Dockerfile.dev.dockerignore' ||
-  file.startsWith('tools/dev/')
+  file.startsWith('tools/dev/') ||
+  (ignoreFallback && file === '.dockerignore')
+
+async function sourceHasFile(
+  ctx: OpContext,
+  sourceSha: string,
+  file: string,
+  deadline: number,
+): Promise<boolean> {
+  const checkout = requireCheckout(ctx)
+  const listed = await git(
+    ctx,
+    ['ls-tree', '--name-only', sourceSha, '--', file],
+    { timeoutMs: remaining(deadline), stdoutOnly: true },
+    checkout,
+  )
+  return listed.trim() !== ''
+}
 
 /**
  * Root-surface paths the requested source changes, split into what the dev image can build from
@@ -3796,7 +3891,7 @@ async function changedRootSurface(
   deadline: number,
 ): Promise<RootChanges> {
   if (sourceSha === mainSha) {
-    return { rootChanges: [], devRootChanges: [], nonDevRootChanges: [] }
+    return boundRootChanges([], [], [])
   }
   const checkout = requireCheckout(ctx)
   await git(ctx, ['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) }, checkout)
@@ -3813,25 +3908,30 @@ async function changedRootSurface(
   const rootChanges = files.filter(file =>
     ROOT_SURFACE.some(entry => file === entry || file.startsWith(`${entry}/`)),
   )
-  return {
-    rootChanges,
-    devRootChanges: rootChanges.filter(isDevRootFile),
-    nonDevRootChanges: rootChanges.filter(file => !isDevRootFile(file)),
-  }
+  const ignoreFallback =
+    rootChanges.includes('.dockerignore') &&
+    !(await sourceHasFile(ctx, sourceSha, 'Dockerfile.dev.dockerignore', deadline))
+  const devRootChanges = rootChanges.filter(file => isDevRootFile(file, ignoreFallback))
+  const nonDevRootChanges = rootChanges.filter(file => !isDevRootFile(file, ignoreFallback))
+  return boundRootChanges(rootChanges, devRootChanges, nonDevRootChanges)
 }
 
 const rootChangesNote = (source: BuildSource, root: RootSource): string => {
   if (root !== 'source') {
-    return source.rootChanges.length === 0
+    return source.rootChanges.length === 0 && source.omittedRootChanges === 0
       ? ''
-      : `; root changes in source ignored: ${source.rootChanges.join(', ')}`
+      : `; root changes in source ignored: ${formatRootPaths(source.rootChanges, source.omittedRootChanges)}`
   }
   const parts: string[] = []
-  if (source.devRootChanges.length > 0) {
-    parts.push(`; root changes from source: ${source.devRootChanges.join(', ')}`)
+  if (source.devRootChanges.length > 0 || source.omittedDevRootChanges > 0) {
+    parts.push(
+      `; root changes from source: ${formatRootPaths(source.devRootChanges, source.omittedDevRootChanges)}`,
+    )
   }
-  if (source.nonDevRootChanges.length > 0) {
-    parts.push(`; inherited root changes not built by :dev: ${source.nonDevRootChanges.join(', ')}`)
+  if (source.nonDevRootChanges.length > 0 || source.omittedNonDevRootChanges > 0) {
+    parts.push(
+      `; inherited root changes not built by :dev: ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
+    )
   }
   return parts.join('')
 }
@@ -3839,7 +3939,7 @@ const rootChangesNote = (source: BuildSource, root: RootSource): string => {
 const buildRootNote = (source: BuildSource, root: RootSource): string =>
   root === 'source'
     ? `; root files from source${rootChangesNote(source, root)}`
-    : source.rootChanges.length === 0
+    : source.rootChanges.length === 0 && source.omittedRootChanges === 0
       ? ''
       : `; root files from main${rootChangesNote(source, root)}`
 
@@ -3854,6 +3954,9 @@ async function resolveMainSource(ctx: OpContext, deadline: number): Promise<Buil
     rootChanges: [],
     devRootChanges: [],
     nonDevRootChanges: [],
+    omittedRootChanges: 0,
+    omittedDevRootChanges: 0,
+    omittedNonDevRootChanges: 0,
   }
 }
 
