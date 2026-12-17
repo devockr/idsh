@@ -2456,7 +2456,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
       reviews: [
         {
           state: 'APPROVED',
-          authorAssociation: 'CONTRIBUTOR',
+          authorAssociation: 'MEMBER',
           author: { login: 'reviewer' },
           commit: { oid: headSha },
         },
@@ -2862,6 +2862,35 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     })
     assert.equal(botApproved.ok, false)
     assert.match(botApproved.error?.message ?? '', /no human approval/u)
+    const contributorPreview = await connection.request({
+      op: 'deploy.source',
+      args: { pr: 82 },
+    })
+    assert.equal(contributorPreview.ok, true, JSON.stringify(contributorPreview.error))
+    const contributorId = (contributorPreview.data as { previewId?: unknown }).previewId
+    if (typeof contributorId !== 'string') {
+      throw new Error('the contributor preview did not return an identity')
+    }
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'APPROVED',
+            authorAssociation: 'CONTRIBUTOR',
+            author: { login: 'contributor' },
+            commit: { oid: headSha },
+          },
+        ],
+      })}\n`,
+    )
+    const contributorApproved = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', previewId: contributorId },
+    })
+    assert.equal(contributorApproved.ok, false)
+    assert.match(contributorApproved.error?.message ?? '', /no human approval/u)
   } finally {
     connection.close()
     await broker.close()

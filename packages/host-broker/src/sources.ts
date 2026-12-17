@@ -4062,7 +4062,7 @@ async function buildInto(
 }
 
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
-const HUMAN_REVIEW_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR'])
+const HUMAN_REVIEW_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
 const PR_REVIEWS_JQ =
   '{headRefOid, reviews: [.reviews[] | {state, authorAssociation, commit: {oid: .commit.oid}, author: {login: .author.login}}]}'
 
@@ -4173,7 +4173,7 @@ async function requireHumanApproval(
   if (!approved) {
     throw new BrokerFault(
       'unavailable',
-      `PR #${String(pr)} has no human approval on its current head ${source.sha}; approve the PR with a repository owner, member, collaborator or contributor and preview again before a source-root dev build`,
+      `PR #${String(pr)} has no human approval on its current head ${source.sha}; approve the PR with a repository owner, member or collaborator and preview again before a source-root dev build`,
     )
   }
 }
