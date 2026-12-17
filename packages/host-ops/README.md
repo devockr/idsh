@@ -44,12 +44,20 @@ the deployment's to mount; this package names nothing else.
   first: the broker's read-only answer — the branch tip and the `main` sha — goes into the question,
   so the person approves a commit rather than `{"pr": 82}`. A preview that fails is the error the
   person sees; nothing is asked and the operation is never called.
-- A destructive operation (`confirm: true` in the broker's table) asks first, inside the tool call:
-  the question service blocks and holds the answer, so a model cannot fabricate a yes. Only the
-  "Run" option confirms it. A free-text answer is a reply, not an approval — the person may be
-  asking what the operation does — so it leaves the host untouched and is passed back in the error,
-  where the assistant can answer it and ask again. Cancel, a skipped question and an empty answer
-  behave the same.
+  - A destructive operation (`confirm: true` in the broker's table) asks first, inside the tool call:
+    the question service blocks and holds the answer, so a model cannot fabricate a yes. Only the
+    "Run" option confirms it. A free-text answer is a reply, not an approval — the person may be
+    asking what the operation does — so it leaves the host untouched and is passed back in the error,
+    where the assistant can answer it and ask again. Cancel, a skipped question and an empty answer
+    behave the same. When a `deploy.build` preview reports changed dev root files and a preview
+    identity, the question offers "Use main root" and "Use PR source root" instead of Run; the
+    selected root and preview identity are passed to the broker internally and are not tool
+    arguments. Other root changes in the source context are reported but do not offer the
+    source-root choice; previews without a preview identity or without source-root eligibility
+    fall back to the plain Run/Cancel question. The preview text, including the pinned source and
+    main revisions, is shown in the question so the person approves the commit being built. If
+    that text was truncated, the question says so; for an eligible source root it also restates
+    the other-root-changes warning from the structured data so the notice cannot be lost.
 
 ## Long deploys as jobs
 

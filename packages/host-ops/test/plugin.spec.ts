@@ -928,6 +928,297 @@ void test('an operation with a preview is asked about what it resolved', async (
   }
 })
 
+void test('a build with source root changes offers main root or the PR root', async () => {
+  const table = [
+    {
+      name: 'deploy.build',
+      summary: 'Build the :dev image.',
+      input: {
+        type: 'object',
+        properties: { pr: { type: 'integer' } },
+        additionalProperties: false,
+      },
+      confirm: true,
+      preview: 'deploy.source',
+    },
+    {
+      name: 'deploy.source',
+      summary: 'Resolve the source.',
+      input: {
+        type: 'object',
+        properties: { pr: { type: 'integer' }, for: { type: 'string' } },
+        additionalProperties: false,
+      },
+    },
+  ]
+  const describe = `${JSON.stringify({ ok: true, result: JSON.stringify(table) })}\n`
+  const run = async (selected: readonly string[], custom?: string, truncated = false) => {
+    const broker = await fakeBroker(request => {
+      if (request.op === 'ops.describe') {
+        return describe
+      }
+      if (request.op === 'deploy.source') {
+        return `${JSON.stringify({
+          ok: true,
+          result:
+            'PR #82 (feat); source bbbbbbbb22222222222222222222222222222222; main aaaaaaaa11111111111111111111111111111111; root changes in source: Dockerfile.dev; other root changes in source context (the base image is not rebuilt): entrypoint.sh',
+          data: {
+            previewId: 'preview-1',
+            rootChanges: ['Dockerfile.dev', 'entrypoint.sh'],
+            devRootChanges: ['Dockerfile.dev'],
+            nonDevRootChanges: ['entrypoint.sh'],
+            sourceRootAvailable: true,
+            sourceRootBlockedReason: null,
+          },
+          ...(truncated ? { truncated: true } : {}),
+        })}\n`
+      }
+      return `${JSON.stringify({ ok: true, result: 'built' })}\n`
+    })
+    try {
+      const { ctx, tools, asks } = context(selected, custom)
+      await registerTools(ctx, { socketPath: broker.socketPath })
+      let failure = ''
+      let answer: unknown
+      try {
+        answer = await tools[0].execute({ pr: 82 }, { signal: new AbortController().signal })
+      } catch (error) {
+        failure = error instanceof Error ? error.message : String(error)
+      }
+      return { asks, answer, failure, requests: broker.requests }
+    } finally {
+      await broker.close()
+    }
+  }
+
+  const source = await run(['Use PR source root'])
+  assert.equal(source.failure, '')
+  assert.deepEqual(source.answer, { text: 'built', truncated: false })
+  assert.deepEqual(
+    source.requests.map(request => request.op),
+    ['ops.describe', 'deploy.source', 'deploy.build'],
+  )
+  assert.deepEqual(source.requests[2]?.args, {
+    pr: 82,
+    root: 'source',
+    previewId: 'preview-1',
+  })
+  const asked = (
+    source.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.match(asked?.question ?? '', /root changes in source: Dockerfile\.dev/u)
+  assert.match(
+    asked?.question ?? '',
+    /source bbbbbbbb22222222222222222222222222222222; main aaaaaaaa11111111111111111111111111111111/u,
+  )
+  assert.match(
+    asked?.question ?? '',
+    /other root changes in source context \(the base image is not rebuilt\): entrypoint\.sh/u,
+  )
+  assert.match(asked?.question ?? '', /Use main root/u)
+  assert.match(asked?.question ?? '', /Use PR source root/u)
+  assert.deepEqual(
+    asked?.options?.map(option => option.label),
+    ['Use main root', 'Use PR source root', 'Cancel'],
+  )
+  const truncatedSource = await run(['Use PR source root'], undefined, true)
+  assert.equal(truncatedSource.failure, '')
+  const truncatedAsked = (
+    truncatedSource.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.match(truncatedAsked?.question ?? '', /The preview above was truncated/u)
+  assert.match(
+    truncatedAsked?.question ?? '',
+    /Other root files changed in the source context as well/u,
+  )
+  assert.deepEqual(
+    truncatedAsked?.options?.map(option => option.label),
+    ['Use main root', 'Use PR source root', 'Cancel'],
+  )
+
+  const main = await run(['Use main root'])
+  assert.equal(main.failure, '')
+  assert.deepEqual(main.requests[2]?.args, {
+    pr: 82,
+    root: 'main',
+    previewId: 'preview-1',
+  })
+
+  const cancelled = await run(['Cancel'])
+  assert.match(cancelled.failure, /was not confirmed/u)
+  assert.deepEqual(
+    cancelled.requests.map(request => request.op),
+    ['ops.describe', 'deploy.source'],
+  )
+
+  const typed = await run([], 'Use the PR root?')
+  assert.match(typed.failure, /person replied: "Use the PR root\?"/u)
+  assert.deepEqual(
+    typed.requests.map(request => request.op),
+    ['ops.describe', 'deploy.source'],
+  )
+})
+
+void test('a preview without root changes keeps the plain Run confirmation', async () => {
+  const table = [
+    {
+      name: 'deploy.build',
+      summary: 'Build the :dev image.',
+      input: {
+        type: 'object',
+        properties: { pr: { type: 'integer' } },
+        additionalProperties: false,
+      },
+      confirm: true,
+      preview: 'deploy.source',
+    },
+    {
+      name: 'deploy.source',
+      summary: 'Resolve the source.',
+      input: {
+        type: 'object',
+        properties: { pr: { type: 'integer' }, for: { type: 'string' } },
+        additionalProperties: false,
+      },
+    },
+  ]
+  const describe = `${JSON.stringify({ ok: true, result: JSON.stringify(table) })}\n`
+  const broker = await fakeBroker(request => {
+    if (request.op === 'ops.describe') {
+      return describe
+    }
+    if (request.op === 'deploy.source') {
+      return `${JSON.stringify({
+        ok: true,
+        result: 'PR #82 (feat); root files from main',
+        data: {
+          previewId: 'preview-2',
+          rootChanges: [],
+          devRootChanges: [],
+          nonDevRootChanges: [],
+          sourceRootAvailable: false,
+          sourceRootBlockedReason: null,
+        },
+      })}\n`
+    }
+    return `${JSON.stringify({ ok: true, result: 'built' })}\n`
+  })
+  try {
+    const { ctx, tools, asks } = context(['Run'])
+    await registerTools(ctx, { socketPath: broker.socketPath })
+    const answer = await tools[0].execute({ pr: 82 }, { signal: new AbortController().signal })
+    assert.deepEqual(answer, { text: 'built', truncated: false })
+    assert.deepEqual(
+      broker.requests.map(request => request.op),
+      ['ops.describe', 'deploy.source', 'deploy.build'],
+    )
+    assert.deepEqual(broker.requests[2]?.args, { pr: 82, previewId: 'preview-2' })
+    const asked = (
+      asks[0]?.['questions'] as
+        | Array<{ question: string; options?: Array<{ label: string }> }>
+        | undefined
+    )?.[0]
+    assert.deepEqual(
+      asked?.options?.map(option => option.label),
+      ['Run', 'Cancel'],
+    )
+    assert.match(asked?.question ?? '', /Choose Run to proceed/u)
+  } finally {
+    await broker.close()
+  }
+})
+
+void test('source root is not offered without a preview identity or a dev root change', async () => {
+  const table = [
+    {
+      name: 'deploy.build',
+      summary: 'Build the :dev image.',
+      input: {
+        type: 'object',
+        properties: { pr: { type: 'integer' } },
+        additionalProperties: false,
+      },
+      confirm: true,
+      preview: 'deploy.source',
+    },
+    {
+      name: 'deploy.source',
+      summary: 'Resolve the source.',
+      input: {
+        type: 'object',
+        properties: { pr: { type: 'integer' }, for: { type: 'string' } },
+        additionalProperties: false,
+      },
+    },
+  ]
+  const describe = `${JSON.stringify({ ok: true, result: JSON.stringify(table) })}\n`
+  const run = async (result: string, data: unknown) => {
+    const broker = await fakeBroker(request => {
+      if (request.op === 'ops.describe') {
+        return describe
+      }
+      if (request.op === 'deploy.source') {
+        return `${JSON.stringify({ ok: true, result, data })}\n`
+      }
+      return `${JSON.stringify({ ok: true, result: 'built' })}\n`
+    })
+    try {
+      const { ctx, tools, asks } = context(['Run'])
+      await registerTools(ctx, { socketPath: broker.socketPath })
+      await tools[0].execute({ pr: 82 }, { signal: new AbortController().signal })
+      return { asks, requests: broker.requests }
+    } finally {
+      await broker.close()
+    }
+  }
+
+  const noIdentity = await run('PR #82 (feat); root changes in source: Dockerfile.dev', {
+    devRootChanges: ['Dockerfile.dev'],
+    sourceRootAvailable: true,
+    sourceRootBlockedReason: null,
+  })
+  const noIdentityQuestion = (
+    noIdentity.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.deepEqual(
+    noIdentityQuestion?.options?.map(option => option.label),
+    ['Run', 'Cancel'],
+  )
+  assert.deepEqual(noIdentity.requests[2]?.args, { pr: 82 })
+
+  const inherited = await run(
+    'PR #82 (feat); other root changes in source context (the base image is not rebuilt): entrypoint.sh',
+    {
+      previewId: 'preview-3',
+      rootChanges: ['entrypoint.sh'],
+      devRootChanges: [],
+      nonDevRootChanges: ['entrypoint.sh'],
+      sourceRootAvailable: false,
+      sourceRootBlockedReason: null,
+    },
+  )
+  const inheritedQuestion = (
+    inherited.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.deepEqual(
+    inheritedQuestion?.options?.map(option => option.label),
+    ['Run', 'Cancel'],
+  )
+  assert.match(
+    inheritedQuestion?.question ?? '',
+    /other root changes in source context \(the base image is not rebuilt\)/u,
+  )
+  assert.deepEqual(inherited.requests[2]?.args, { pr: 82, previewId: 'preview-3' })
+})
+
 void test('an unresolvable preview is an error, not a question', async () => {
   const table = [
     {

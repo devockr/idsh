@@ -24,12 +24,15 @@ export interface BrokerEndpoint {
 export interface BrokerAnswer {
   readonly text: string
   readonly truncated: boolean
+  /** Structured preview data; only confirmation uses it. */
+  readonly data?: unknown
 }
 
 interface BrokerResponse {
   readonly ok?: unknown
   readonly result?: unknown
   readonly truncated?: unknown
+  readonly data?: unknown
   readonly error?: { readonly code?: unknown; readonly message?: unknown }
 }
 
@@ -131,7 +134,14 @@ function answer(line: string): [Error | null, BrokerAnswer?] {
     if (typeof response.result !== 'string') {
       return [new Error('the host broker answered without a result')]
     }
-    return [null, { text: response.result, truncated: response.truncated === true }]
+    return [
+      null,
+      {
+        text: response.result,
+        truncated: response.truncated === true,
+        ...(response.data === undefined ? {} : { data: response.data }),
+      },
+    ]
   }
   return [new Error(refusal(response))]
 }

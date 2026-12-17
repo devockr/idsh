@@ -145,6 +145,13 @@ recreate) to exercise the entrypoint. A recreate from those locally built images
 deployment: it is outside `deploy.rollback`'s record, which still names the broker's last build.
 A change in `Dockerfile`'s **published** stages (the profile install, including `gcb-client`) is not
 in `:dev` at all; it ships through the published-image workflow.
+`deploy.build` takes the root surface from `main` by default; when a PR or branch changes any of
+those files, `deploy.source` reports them and the confirmation asks the person to choose main's
+root or the source's for a dev build, bound to the preview identity. Only dev root files
+(`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, `tools/dev/`) justify the source-root choice;
+other root files are reported separately in the source context, and the base image itself is not
+rebuilt (a changed recipe may still copy them). Base, published and `deploy.main` builds stay
+main-only. Merge the root change before production.
 
 - **The broker and the plugin are two lifecycles.** The plugin ships in the image; the broker runs
   from the deployment's checkout on the host. The plugin reads `ops.describe` at load and again every

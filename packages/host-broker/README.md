@@ -150,7 +150,7 @@ is why it answers versions rather than arbitrary paths inside the image. The sid
 through the configured compose files (`compose ps -q <service>` then `exec <id> gcb --version`), so
 it names the running broker, not the staged tree.
 
-`deploy.build` takes the six root-surface files from `main` and the rest from the requested commit,
+`deploy.build` takes the six root-surface files from `main` by default and the rest from the requested commit,
 records the previous image id for `deploy.rollback`, and then removes every `idsh.keep=1` image that
 is neither the image it produced, nor the base the dev build starts from, nor that recorded target.
 What it could not remove, could not list in full, could not resolve, or ran out of time for is
@@ -161,11 +161,33 @@ main's either way, and the base stage reads nothing else, so attributing it to a
 an image that does not contain that head. No compiled tree and no rollback bookkeeping — the base
 stage does not run the packages. It carries the `idsh.keep=1` label so a host prune keeps it, and
 the dev sweep keeps the base id explicitly, so a later `target: dev` build still has its parent.
+When the requested source changes root entries, `deploy.source` reports the changed paths as
+structured preview data beside its text: `previewId`, all `rootChanges`, the `devRootChanges`
+(`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, `tools/dev/`) and the `nonDevRootChanges`
+(other context files such as `entrypoint.sh` and `Dockerfile`; the base image is not rebuilt,
+though a changed recipe may copy them). The person
+then chooses main's root or the source's root in the `deploy.build` confirmation, bound to that
+`previewId`; both the selected root and the identity are internal build arguments, not schema
+fields. Only `devRootChanges` justify the source-root choice, and a source-root build reports
+the other root changes without claiming exclusion. A missing, mismatched, or already consumed
+preview identity is refused, and a source-root build is refused when the source deletes
+`Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
+  <sha>`), and the structured data carries `sourceSha`/`mainSha`, so the reviewer can check the
+revision before choosing. `target: base` and `deploy.main` accept only main's root. The default
+replacement is exact: `git checkout --no-overlay` removes source-only additions under those
+paths and restores main's files, and the root diff disables rename detection so both sides of a
+renamed root entry are named. Each path list is byte-bounded; omitted entries are counted in
+the structured data and shown as `+N more` in the text. A source-root build is refused unless
+the preview has dev root changes, and when the source removes `Dockerfile.dev.dockerignore`, a
+changed root `.dockerignore` (or a directory/symlink at that path, which does not supply a usable
+ignore file) counts as a dev input because Docker falls back to it. Control files must be regular
+blobs in the source; a symlink at `Dockerfile.dev` is not a usable recipe and blocks source root.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a
-`target: base` build, where it answers `main at <sha> (base build)` — and names what
-would be built. `deploy.build` and `deploy.main` use it as their `preview`, so the confirmation
-asks about the resolved source rather than the request.
+`target: base` build, where it answers `main (base build)` — and names what
+would be built, including any changed root entries and the preview identity. `deploy.build` and
+`deploy.main` use it as their `preview`, so the confirmation asks about the resolved source
+rather than the request.
 
 `gcb.update` fetches `--gcb-checkout` from `origin` (`git fetch --prune origin
 +refs/heads/main:refs/remotes/origin/main`, so a single-branch clone still gets a fresh

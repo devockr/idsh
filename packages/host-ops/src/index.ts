@@ -41,6 +41,10 @@ const LOG_ID = /^[\w-]{1,64}$/u
 
 /** The option that approves a destructive operation. */
 const CONFIRM_OPTION = 'Run'
+const ROOT_CHOICE_OP = 'deploy.build'
+const USE_MAIN_ROOT = 'Use main root'
+const USE_SOURCE_ROOT = 'Use PR source root'
+const CANCEL_OPTION = 'Cancel'
 
 export const name = '@idsh/host-ops'
 export const inject = ['tools', 'userQuestions']
@@ -530,9 +534,7 @@ function toolFor(
           ? await confirmed(ctx, op, input, exec, () =>
               op.preview === undefined
                 ? Promise.resolve(undefined)
-                : call(previewEndpoint, op.preview, previewArgs(op, ops, input), exec.signal).then(
-                    answer => answer.text,
-                  ),
+                : call(previewEndpoint, op.preview, previewArgs(op, ops, input), exec.signal),
             )
           : { ok: true }
       if (confirmation.ok === false) {
@@ -543,6 +545,11 @@ function toolFor(
               : `; the person replied: ${JSON.stringify(confirmation.reply)}`),
         )
       }
+      const effectiveInput = {
+        ...input,
+        ...(confirmation.root === undefined ? {} : { root: confirmation.root }),
+        ...(confirmation.previewId === undefined ? {} : { previewId: confirmation.previewId }),
+      }
       const endpointForCall = timeoutMs === undefined ? endpoint : { ...endpoint, timeoutMs }
       // A long operation is not enough: only a build with a per-build log can be followed. An
       // older broker declares no `log` and writes one shared file, so it stays synchronous.
@@ -552,7 +559,7 @@ function toolFor(
         const { id, followable } = enqueueDeploy(
           ctx,
           op,
-          input,
+          effectiveInput,
           exec,
           call,
           endpointForCall,
@@ -567,7 +574,8 @@ function toolFor(
           truncated: false,
         }
       }
-      return call(endpointForCall, op.name, input, exec.signal)
+      const answer = await call(endpointForCall, op.name, effectiveInput, exec.signal)
+      return { text: answer.text, truncated: answer.truncated }
     },
   }
 }
@@ -657,22 +665,51 @@ function warnProtocol(ctx: HostContext, table: Record<string, unknown> | undefin
   }
 }
 
-/** The person's answer: Run, or the reply they typed instead of choosing. */
-type Confirmation = { ok: false; reply?: string } | { ok: true }
+/** The person's answer: Run (or a root choice), or the reply they typed instead of choosing. */
+type Confirmation =
+  | { ok: false; reply?: string }
+  | { ok: true; root?: 'main' | 'source'; previewId?: string }
+
+function previewIdOf(data: unknown): string | undefined {
+  if (!isRecord(data)) {
+    return undefined
+  }
+  const previewId = data['previewId']
+  return typeof previewId === 'string' && previewId !== '' ? previewId : undefined
+}
+
+function sourceRootAvailableOf(data: unknown): boolean {
+  return isRecord(data) && data['sourceRootAvailable'] === true
+}
+
+/** Whether the source context also carries changed root files outside the dev-root list. */
+function otherRootChangesOf(data: unknown): boolean {
+  if (!isRecord(data)) {
+    return false
+  }
+  const omitted = data['omittedNonDevRootChanges']
+  const listedPaths = Array.isArray(data['nonDevRootChanges'])
+    ? (data['nonDevRootChanges'] as readonly unknown[]).filter(
+        (entry: unknown): entry is string => typeof entry === 'string' && entry !== '',
+      )
+    : []
+  return listedPaths.length > 0 || (typeof omitted === 'number' && omitted > 0)
+}
 
 /**
  * Ask the person before a destructive operation.
  *
  * The question is asked inside the tool call and blocks: the answer comes from the question
- * service, so the model cannot fabricate one. Only the explicit "Run" option approves; a typed
- * answer is a reply, passed back so the assistant can answer it and ask again.
+ * service, so the model cannot fabricate one. Only an explicit option approves; a typed answer is a
+ * reply, passed back so the assistant can answer it and ask again. A build whose source changes the
+ * root surface offers main's root and the source's root instead of a plain Run.
  */
 async function confirmed(
   ctx: HostContext,
   op: DescribedOp,
   args: Record<string, unknown>,
   exec: ToolExecution,
-  resolve: () => Promise<string | undefined>,
+  resolve: () => Promise<BrokerAnswer | undefined>,
 ): Promise<Confirmation> {
   // Resolve before asking: a question about "PR 82" is not a question about a commit, and a source
   // that cannot be resolved is an error the person should see instead of a prompt.
@@ -681,8 +718,8 @@ async function confirmed(
   // anything to show — an argument-free call is exactly the string `{}`, which reads like a
   // placeholder that failed to fill in — and a resolved source is a block of its own.
   const blocks = [`Run ${op.name} on the host?`]
-  // `log` is the job log id and `sha` is a commit id: neither says anything useful to the person
-  // answering the question (the preview already names the branch).
+  // `log` is the job log id and `sha` is already represented by the resolved preview; neither
+  // adds anything useful to the person answering the question.
   const shown = JSON.stringify(
     Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'log' && key !== 'sha')),
   )
@@ -690,16 +727,47 @@ async function confirmed(
     blocks.push(shown)
   }
   if (resolved !== undefined) {
-    blocks.push(resolved)
+    blocks.push(resolved.text)
+    if (resolved.truncated) {
+      blocks.push('The preview above was truncated.')
+      if (op.name === ROOT_CHOICE_OP && otherRootChangesOf(resolved.data)) {
+        blocks.push(
+          'Other root files changed in the source context as well; the base image is not rebuilt, but a changed recipe may copy them.',
+        )
+      }
+    }
   }
-  blocks.push(`Choose ${CONFIRM_OPTION} to proceed; a typed reply is not an approval.`)
+  const previewId = previewIdOf(resolved?.data)
+  const chooseRoot =
+    op.name === ROOT_CHOICE_OP && previewId !== undefined && sourceRootAvailableOf(resolved?.data)
+  if (chooseRoot) {
+    blocks.push(
+      `The source changes the dev root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to use the source's root surface for this dev build.`,
+    )
+    blocks.push('Choose one option to proceed; a typed reply is not an approval.')
+  } else {
+    blocks.push(`Choose ${CONFIRM_OPTION} to proceed; a typed reply is not an approval.`)
+  }
   const answer = await ctx.userQuestions.ask({
     questions: [
       {
         id: 'confirm',
         header: 'Host operation',
         question: blocks.join('\n\n'),
-        options: [{ label: CONFIRM_OPTION, description: op.summary }, { label: 'Cancel' }],
+        options: chooseRoot
+          ? [
+              {
+                label: USE_MAIN_ROOT,
+                description: "Build with main's root surface; source root changes are ignored.",
+              },
+              {
+                label: USE_SOURCE_ROOT,
+                description:
+                  "Use the source's Dockerfile.dev and root context; the base image itself is not rebuilt.",
+              },
+              { label: CANCEL_OPTION },
+            ]
+          : [{ label: CONFIRM_OPTION, description: op.summary }, { label: CANCEL_OPTION }],
       },
     ],
     signal: exec.signal,
@@ -707,8 +775,18 @@ async function confirmed(
     ...(exec.callId === undefined ? {} : { wait: { callId: exec.callId } }),
   })
   const item = answer.answers.find(entry => entry.id === 'confirm')
-  if (item?.selected.includes(CONFIRM_OPTION) === true) {
-    return { ok: true }
+  if (chooseRoot) {
+    const selected = item?.selected ?? []
+    const picked = selected.filter(entry => entry === USE_MAIN_ROOT || entry === USE_SOURCE_ROOT)
+    if (picked.length === 1 && !selected.includes(CANCEL_OPTION)) {
+      return {
+        ok: true,
+        root: picked[0] === USE_SOURCE_ROOT ? 'source' : 'main',
+        previewId,
+      }
+    }
+  } else if (item?.selected.includes(CONFIRM_OPTION) === true) {
+    return previewId === undefined ? { ok: true } : { ok: true, previewId }
   }
   // A typed answer is the person asking something, not approving: pass it back so the assistant
   // can answer and ask again, and leave the host untouched.
