@@ -175,7 +175,9 @@ is the mode; the plugin returns the internal `rootIncludesBase: true` acknowledg
 chosen source root, and the broker refuses a source-root request without it, so an older plugin's
 "base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
-associations do not count); the broker verifies it through the `gcb` client in the dsh container.
+associations do not count); the broker verifies it through the host-side `gcb` socket under the
+deployment's state directory, never the replaceable dsh image, uses each reviewer's latest
+review, and resolves the repository from the checkout's `origin`.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
 `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
@@ -183,7 +185,11 @@ preview identity is refused, and a source-root build is refused when the source 
 revision before choosing. `target: base` and `deploy.main` accept only main's root. The default
 replacement is exact: `git checkout --no-overlay` removes source-only additions under those
 paths and restores main's files, and the root diff disables rename detection so both sides of a
-renamed root entry are named. Each path list is byte-bounded; omitted entries are counted in
+renamed root entry are named. The temporary base carries the `idsh.keep=1` label, so a cleanup
+failure or interrupted build is retired by the next image sweep, and the build result reports a
+cleanup failure. After `:dev` is built, the broker checks that its `RootFS.Layers` start with the
+temporary base's layers and reports when the source recipe did not use that base. Each path list
+is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
 the preview has changed root entries, and when the source removes `Dockerfile.dev.dockerignore`, a
 changed root `.dockerignore` (or a directory/symlink at that path, which does not supply a usable

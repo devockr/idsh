@@ -154,7 +154,10 @@ builds a temporary base from the source's `Dockerfile`, then `:dev` from that ba
 as well as `Dockerfile`, `entrypoint.sh` or other `tools/`; the confirmation names the root risk
 because those files run as root when the image starts. A source-root dev build also requires an
 approving review from a repository owner, member or collaborator on the PR's current head; the
-broker checks that through gcb. The preview carries `sourceRootIncludesBase` and the plugin must
+broker checks that through the host-side gcb socket, using each reviewer's latest review and the
+checkout's `origin`, never the replaceable dsh image. The temporary base is labelled so a cleanup
+failure is retired by the next image sweep, and the build result reports cleanup failures and
+whether the final image includes that base. The preview carries `sourceRootIncludesBase` and the plugin must
 send the internal `rootIncludesBase: true` acknowledgement for a source-root build, so an older
 plugin's "base image is not rebuilt" confirmation cannot silently trigger a base rebuild; an older
 broker without the field keeps the legacy dev-root flow. Base, published and `deploy.main` builds

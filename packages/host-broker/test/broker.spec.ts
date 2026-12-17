@@ -2338,7 +2338,7 @@ case "$*" in
   *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
   *inspect*) echo 'sha256:prev' ;;
 esac
-`,
+      `,
     { mode: 0o755 },
   )
   const checkout = path.join(host.root, 'checkout')
@@ -2459,6 +2459,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
           authorAssociation: 'MEMBER',
           author: { login: 'reviewer' },
           commit: { oid: headSha },
+          submittedAt: '2026-12-17T00:00:00Z',
         },
       ],
     })}\n`,
@@ -2510,14 +2511,55 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     dockerPath,
     `#!/bin/sh
     echo "$*" >> '${dockerLog}'
-      case "$*" in
-        *"gh pr view"*) cat '${approvalFile}' ;;
-        *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
+        case "$*" in
+          *"RootFS.Layers"*)
+            case "$*" in
+              *"base-source-"*) printf '["sha256:base1","sha256:base2"]\\n' ;;
+              *) printf '["sha256:base1","sha256:base2","sha256:dev"]\\n' ;;
+            esac
+            ;;
+          *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
       *inspect*) echo 'sha256:prev' ;;
     esac
     `,
     { mode: 0o755 },
   )
+  const gcbSocket = path.join(host.root, 'git-broker', 'broker.sock')
+  await mkdir(path.dirname(gcbSocket), { recursive: true })
+  const gcbRequests: Record<string, unknown>[] = []
+  const gcbServer = net.createServer(socket => {
+    let buffer = ''
+    socket.on('data', async (chunk: Buffer) => {
+      buffer += chunk.toString('utf8')
+      const newline = buffer.indexOf('\n')
+      if (newline < 0) {
+        return
+      }
+      const request = JSON.parse(buffer.slice(0, newline)) as Record<string, unknown>
+      gcbRequests.push(request)
+      const approval = JSON.parse(await readFile(approvalFile, 'utf8')) as {
+        headRefOid: string
+        reviews: unknown[]
+      }
+      socket.end(
+        `${JSON.stringify({
+          ok: true,
+          stdout: JSON.stringify({
+            headRefOid: approval.headRefOid,
+            reviews: approval.reviews,
+          }),
+          stderr: '',
+          exitCode: 0,
+          truncated: false,
+          timedOut: false,
+        })}\n`,
+      )
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    gcbServer.once('error', reject)
+    gcbServer.listen(gcbSocket, resolve)
+  })
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
   const broker = await startBroker({
@@ -2615,7 +2657,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     const sourceDocker = await readFile(dockerLog, 'utf8')
     assert.match(
       sourceDocker,
-      /build --target base --tag devockr\/idsh:base-source-bbbbbbbb2222 --build-arg NPM_REGISTRY=\S+ /u,
+      /build --target base --tag devockr\/idsh:base-source-bbbbbbbb2222 --label idsh\.keep=1 --build-arg NPM_REGISTRY=\S+ /u,
     )
     assert.doesNotMatch(sourceDocker, /--tag devockr\/idsh:base /u)
     assert.match(
@@ -2853,6 +2895,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
             authorAssociation: 'NONE',
             author: { login: 'coderabbitai' },
             commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
           },
         ],
       })}\n`,
@@ -2882,6 +2925,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
             authorAssociation: 'CONTRIBUTOR',
             author: { login: 'contributor' },
             commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
           },
         ],
       })}\n`,
@@ -2904,9 +2948,53 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     })
     assert.equal(withoutAck.ok, false)
     assert.match(withoutAck.error?.message ?? '', /updated host-ops confirmation/u)
+    const withdrawnPreview = await connection.request({
+      op: 'deploy.source',
+      args: { pr: 82 },
+    })
+    assert.equal(withdrawnPreview.ok, true, JSON.stringify(withdrawnPreview.error))
+    const withdrawnId = (withdrawnPreview.data as { previewId?: unknown }).previewId
+    if (typeof withdrawnId !== 'string') {
+      throw new Error('the withdrawn-approval preview did not return an identity')
+    }
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'APPROVED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
+          },
+          {
+            state: 'CHANGES_REQUESTED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T01:00:00Z',
+          },
+        ],
+      })}\n`,
+    )
+    const withdrawn = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: withdrawnId },
+    })
+    assert.equal(withdrawn.ok, false)
+    assert.match(withdrawn.error?.message ?? '', /no human approval/u)
+    assert.ok(gcbRequests.length > 0)
+    assert.ok(
+      gcbRequests.every(
+        request => request['ghAction'] === 'pr:view' && request['path'] === 'devockr/idsh',
+      ),
+    )
   } finally {
     connection.close()
     await broker.close()
+    await new Promise<void>(resolve => gcbServer.close(() => resolve()))
   }
 })
 
