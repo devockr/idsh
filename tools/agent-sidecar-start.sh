@@ -7,6 +7,7 @@ set -e
 
 PUID="${PUID:-1000}"
 PGID="${PGID:-1000}"
+unset LD_LIBRARY_PATH
 
 case "$(uname -m)" in
   x86_64) MULTIARCH=x86_64-linux-gnu ;;
@@ -45,6 +46,8 @@ cp /home/app/.dsh/cache/ssh/server/sshd_config "$CONFIG"
 chown "$PUID:$PGID" "$CONFIG"
 
 ROOT=/home/app/.dsh/cache/ssh/root
-export LD_LIBRARY_PATH="$ROOT/usr/lib/$MULTIARCH:$ROOT/lib/$MULTIARCH"
+# Set LD_LIBRARY_PATH after setpriv has dropped privileges: setpriv itself must load only the
+# image's system libraries, never a cached copy an app user could replace.
 exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups \
+  /usr/bin/env "LD_LIBRARY_PATH=$ROOT/usr/lib/$MULTIARCH:$ROOT/lib/$MULTIARCH" \
   "$ROOT/usr/sbin/sshd" -D -e -f "$CONFIG"

@@ -29,9 +29,10 @@ services:
     volumes:
       - ./.dsh/cache/ssh:/home/app/.dsh/cache/ssh:ro
       - ./.dsh/git-broker:/home/app/.dsh/git-broker:ro
-      - ..:/home/app/Workspaces
-      # The shared parent also contains the deployment's .dsh directory; mask it so the sidecar
-      # cannot reach the host-broker state or the cache through /home/app/Workspaces/idsh/.dsh.
+      # Mount only this checkout at a fixed path, independent of the host directory name, and
+      # mask its .dsh directory. The sidecar must never see the deployment state or the cache
+      # through a second path under the workspace.
+      - .:/home/app/Workspaces/idsh
       - type: tmpfs
         target: /home/app/Workspaces/idsh/.dsh
     healthcheck:

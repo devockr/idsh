@@ -82,7 +82,8 @@ async function ensureDir(dir: string): Promise<void> {
 async function ensureSshd(): Promise<void> {
   await ensureDir(ROOT)
   const complete = existsSync(COMPLETE_MARKER) && existsSync(SSHD)
-  const ownedByRoot = processUid !== 0 || (complete && statSync(SSHD).uid === 0)
+  const ownedByRoot =
+    processUid !== 0 || (complete && statSync(ROOT).uid === 0 && statSync(SSHD).uid === 0)
   if (complete && ownedByRoot) {
     return
   }
@@ -196,6 +197,7 @@ async function fixOwnership(wroteSshConfig: boolean): Promise<void> {
     // Root executes the cached sshd only after setpriv; the cached OpenSSH tree itself stays
     // root-owned and read-only to the deployment user. Only the server/client state changes owner.
     quiet('chmod', ['0755', CACHE])
+    quiet('chown', ['0:0', CACHE])
     quiet('chown', ['-R', `${String(targetUid)}:${String(targetGid)}`, SERVER, CLIENT])
   }
   if (!wroteSshConfig) {
@@ -219,9 +221,12 @@ async function main(): Promise<void> {
   if (processUid === 0) {
     await ensureDir('/run/sshd')
   }
-  const env = { ...process.env, LD_LIBRARY_PATH: LIB_DIRS.join(':') }
+  const libraryPath = LIB_DIRS.join(':')
+  const env = { ...process.env, LD_LIBRARY_PATH: libraryPath }
   const validation = ['-t', '-f', path.join(SERVER, 'sshd_config')]
   if (processUid === 0) {
+    const cleanEnv = { ...process.env }
+    delete cleanEnv['LD_LIBRARY_PATH']
     execFileSync(
       'setpriv',
       [
@@ -230,10 +235,12 @@ async function main(): Promise<void> {
         '--regid',
         String(targetGid),
         '--clear-groups',
+        '/usr/bin/env',
+        `LD_LIBRARY_PATH=${libraryPath}`,
         SSHD,
         ...validation,
       ],
-      { env, stdio: 'inherit' },
+      { env: cleanEnv, stdio: 'inherit' },
     )
   } else {
     execFileSync(SSHD, validation, { env, stdio: 'inherit' })
