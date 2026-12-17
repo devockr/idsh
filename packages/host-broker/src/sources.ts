@@ -9,6 +9,7 @@
  * yet, so there is no path guard to get wrong.
  */
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
   appendFile,
@@ -2785,13 +2786,28 @@ export const OPS: readonly OpDefinition[] = [
       // Anything else is `deploy.build`, which refuses a request without one of the two — the
       // preview refuses it too, so the person is never asked about a build that cannot start.
       const source = await resolveBuildSource(ctx, args, deadline)
-      rememberPin('deploy.build', args, source)
+      const previewId = rememberPin('deploy.build', args, source)
+      const parts = [source.label]
+      if (source.rootChanges.length === 0) {
+        parts.push('root files from main')
+      } else {
+        if (source.devRootChanges.length > 0) {
+          parts.push(`root changes in source: ${source.devRootChanges.join(', ')}`)
+        }
+        if (source.nonDevRootChanges.length > 0) {
+          parts.push(
+            `inherited root changes (not built by :dev): ${source.nonDevRootChanges.join(', ')}`,
+          )
+        }
+      }
       return {
-        text:
-          source.rootChanges.length === 0
-            ? `${source.label}; root files from main`
-            : `${source.label}; root changes in source: ${source.rootChanges.join(', ')}`,
-        data: { rootChanges: source.rootChanges },
+        text: parts.join('; '),
+        data: {
+          previewId,
+          rootChanges: source.rootChanges,
+          devRootChanges: source.devRootChanges,
+          nonDevRootChanges: source.nonDevRootChanges,
+        },
       }
     },
   },
@@ -2834,11 +2850,22 @@ export const OPS: readonly OpDefinition[] = [
     },
     async run(args, ctx) {
       // `root` is internal: the host-ops confirmation sets it after the person chooses between
-      // main's root surface and the source's. It is deliberately absent from the input schema.
-      rejectUnknown(args, ['pr', 'sha', 'log', 'target', 'root', 'timeoutMs'])
+      // main's root surface and the source's; `previewId` binds that choice to the preview the
+      // person answered. Both are deliberately absent from the input schema.
+      rejectUnknown(args, ['pr', 'sha', 'log', 'target', 'root', 'previewId', 'timeoutMs'])
       const log = optionalLog(args)
       const target = args['target'] === undefined ? 'dev' : choice(args, 'target', BUILD_TARGETS)
       const root = args['root'] === undefined ? 'main' : choice(args, 'root', ROOT_SOURCES)
+      const previewId = args['previewId']
+      if (previewId !== undefined && (typeof previewId !== 'string' || previewId === '')) {
+        throw new BrokerFault('bad-argument', 'previewId must be a non-empty string')
+      }
+      if (args['root'] !== undefined && previewId === undefined) {
+        throw new BrokerFault(
+          'unavailable',
+          'a root choice requires the preview it was chosen from; preview again before building',
+        )
+      }
       if (target === 'base' && (args['pr'] !== undefined || args['sha'] !== undefined)) {
         throw new BrokerFault('bad-argument', 'target base builds main; do not pass pr or sha')
       }
@@ -2852,9 +2879,21 @@ export const OPS: readonly OpDefinition[] = [
       const deadline = Date.now() + bound
       // A base build's only inputs are main's root surface; the answer names what was built rather
       // than a source whose files are not in the image.
-      const pin = takePin('deploy.build', args)
+      const pin = takePin('deploy.build', args, previewId)
       if (pin.kind === 'expired') {
         throw new BrokerFault('unavailable', 'the preview expired; preview again before building')
+      }
+      if (pin.kind === 'missing-preview') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview is no longer available; preview again before building',
+        )
+      }
+      if (pin.kind === 'mismatched-preview') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview does not match this build request; preview again before building',
+        )
       }
       const pinned = pin.kind === 'ok' ? pin.source : undefined
       // Resolving the source runs inside the same bound, so a deadline reached while it runs is the
@@ -2868,7 +2907,14 @@ export const OPS: readonly OpDefinition[] = [
         pinned ??
         (main === undefined
           ? await withinBound(bound, deadline, () => resolveBuildSource(ctx, args, deadline))
-          : { label: 'main', sha: main.sha, mainSha: main.sha, rootChanges: [] })
+          : {
+              label: 'main',
+              sha: main.sha,
+              mainSha: main.sha,
+              rootChanges: [],
+              devRootChanges: [],
+              nonDevRootChanges: [],
+            })
       const mainSha = source.mainSha
       const { previous, failed } = await withinBound(bound, deadline, () =>
         buildInto(ctx, source, deadline, log, target, root),
@@ -3552,14 +3598,27 @@ interface BuildSource {
   /** `main` resolved at the same moment as the source, so the pin cannot drift. */
   readonly mainSha: string
   readonly label: string
-  /** Root-surface entries the source changes; the build can take them from main or the source. */
+  /** Every changed root-surface path, including files the dev build inherits from base. */
   readonly rootChanges: readonly string[]
+  /** Root-surface paths the dev build actually exercises from the source. */
+  readonly devRootChanges: readonly string[]
+  /** Root-surface paths inherited from base or used only by the published image. */
+  readonly nonDevRootChanges: readonly string[]
 }
 
 /** How long a preview's resolution remains the commitment its build uses. */
 const SOURCE_PIN_TTL_MS = 600_000
 
 const SOURCE_PINS = new Map<string, BuildSource & { at: number }>()
+const PREVIEW_PINS = new Map<
+  string,
+  {
+    readonly op: 'deploy.build' | 'deploy.main'
+    readonly requestKey: string
+    readonly source: BuildSource
+    readonly at: number
+  }
+>()
 
 function pinKey(op: 'deploy.build' | 'deploy.main', args: Record<string, unknown>): string {
   return JSON.stringify([
@@ -3574,13 +3633,41 @@ function rememberPin(
   op: 'deploy.build' | 'deploy.main',
   args: Record<string, unknown>,
   source: BuildSource,
-): void {
-  SOURCE_PINS.set(pinKey(op, args), { ...source, at: Date.now() })
+): string {
+  const previewId = randomUUID()
+  const requestKey = pinKey(op, args)
+  const at = Date.now()
+  SOURCE_PINS.set(requestKey, { ...source, at })
+  PREVIEW_PINS.set(previewId, { op, requestKey, source, at })
+  return previewId
 }
 
-type PinResult = { kind: 'none' } | { kind: 'ok'; source: BuildSource } | { kind: 'expired' }
+type PinResult =
+  | { kind: 'none' }
+  | { kind: 'ok'; source: BuildSource }
+  | { kind: 'expired' }
+  | { kind: 'missing-preview' }
+  | { kind: 'mismatched-preview' }
 
-function takePin(op: 'deploy.build' | 'deploy.main', args: Record<string, unknown>): PinResult {
+function takePin(
+  op: 'deploy.build' | 'deploy.main',
+  args: Record<string, unknown>,
+  previewId?: string,
+): PinResult {
+  if (previewId !== undefined) {
+    const hit = PREVIEW_PINS.get(previewId)
+    if (hit === undefined) {
+      return { kind: 'missing-preview' }
+    }
+    PREVIEW_PINS.delete(previewId)
+    if (hit.op !== op || hit.requestKey !== pinKey(op, args)) {
+      return { kind: 'mismatched-preview' }
+    }
+    if (Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
+      return { kind: 'expired' }
+    }
+    return { kind: 'ok', source: hit.source }
+  }
   const key = pinKey(op, args)
   const hit = SOURCE_PINS.get(key)
   if (hit === undefined) {
@@ -3655,11 +3742,12 @@ async function resolveBuildSource(
       )
     }
     const branch = heads.find(entry => entry.sha === resolved)?.ref.replace(/^refs\/heads\//u, '')
+    const roots = await changedRootSurface(ctx, resolved, main, deadline)
     return {
       sha: resolved,
       mainSha: main,
       label: branch === undefined ? `PR #${String(pr)}` : `PR #${String(pr)} (${branch})`,
-      rootChanges: await changedRootSurface(ctx, resolved, main, deadline),
+      ...roots,
     }
   }
   if (typeof sha !== 'string' || !SHA_PATTERN.test(sha)) {
@@ -3676,26 +3764,39 @@ async function resolveBuildSource(
     throw new BrokerFault('bad-argument', `sha ${sha} matches more than one origin branch`)
   }
   const branch = heads.find(entry => entry.sha === matches[0])?.ref.replace(/^refs\/heads\//u, '')
+  const roots = await changedRootSurface(ctx, matches[0] ?? '', main, deadline)
   return {
     sha: matches[0] ?? '',
     mainSha: main,
     label: branch === undefined ? 'an origin branch' : `branch ${branch}`,
-    rootChanges: await changedRootSurface(ctx, matches[0] ?? '', main, deadline),
+    ...roots,
   }
 }
 
+interface RootChanges {
+  readonly rootChanges: readonly string[]
+  readonly devRootChanges: readonly string[]
+  readonly nonDevRootChanges: readonly string[]
+}
+
+/** The root-surface paths a dev build can exercise from source, rather than inheriting from base. */
+const isDevRootFile = (file: string): boolean =>
+  file === 'Dockerfile.dev' ||
+  file === 'Dockerfile.dev.dockerignore' ||
+  file.startsWith('tools/dev/')
+
 /**
- * Root-surface entries the requested source changes. The build never applies them — those files
- * always come from main — so naming them is how a caller learns the resulting image lacks them.
+ * Root-surface paths the requested source changes, split into what the dev image can build from
+ * source and what it inherits from base or only uses for published images.
  */
 async function changedRootSurface(
   ctx: OpContext,
   sourceSha: string,
   mainSha: string,
   deadline: number,
-): Promise<readonly string[]> {
+): Promise<RootChanges> {
   if (sourceSha === mainSha) {
-    return []
+    return { rootChanges: [], devRootChanges: [], nonDevRootChanges: [] }
   }
   const checkout = requireCheckout(ctx)
   await git(ctx, ['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) }, checkout)
@@ -3709,17 +3810,31 @@ async function changedRootSurface(
     .split('\0')
     .map(line => line.trim())
     .filter(line => line !== '')
-  return ROOT_SURFACE.filter(entry =>
-    files.some(file => file === entry || file.startsWith(`${entry}/`)),
+  const rootChanges = files.filter(file =>
+    ROOT_SURFACE.some(entry => file === entry || file.startsWith(`${entry}/`)),
   )
+  return {
+    rootChanges,
+    devRootChanges: rootChanges.filter(isDevRootFile),
+    nonDevRootChanges: rootChanges.filter(file => !isDevRootFile(file)),
+  }
 }
 
-const rootChangesNote = (source: BuildSource, root: RootSource): string =>
-  source.rootChanges.length === 0
-    ? ''
-    : root === 'source'
-      ? `; root changes from source: ${source.rootChanges.join(', ')}`
+const rootChangesNote = (source: BuildSource, root: RootSource): string => {
+  if (root !== 'source') {
+    return source.rootChanges.length === 0
+      ? ''
       : `; root changes in source ignored: ${source.rootChanges.join(', ')}`
+  }
+  const parts: string[] = []
+  if (source.devRootChanges.length > 0) {
+    parts.push(`; root changes from source: ${source.devRootChanges.join(', ')}`)
+  }
+  if (source.nonDevRootChanges.length > 0) {
+    parts.push(`; inherited root changes not built by :dev: ${source.nonDevRootChanges.join(', ')}`)
+  }
+  return parts.join('')
+}
 
 const buildRootNote = (source: BuildSource, root: RootSource): string =>
   root === 'source'
@@ -3732,7 +3847,14 @@ const buildRootNote = (source: BuildSource, root: RootSource): string =>
 async function resolveMainSource(ctx: OpContext, deadline: number): Promise<BuildSource> {
   requireCheckout(ctx)
   const main = findMain(parseLsRemote(await lsRemote(ctx, 'refs/heads/*', deadline)))
-  return { sha: main, mainSha: main, label: 'main', rootChanges: [] }
+  return {
+    sha: main,
+    mainSha: main,
+    label: 'main',
+    rootChanges: [],
+    devRootChanges: [],
+    nonDevRootChanges: [],
+  }
 }
 
 /** Prepare, build and clean up; returns the previous image and what the sweep could not remove. */

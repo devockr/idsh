@@ -2432,45 +2432,47 @@ esac
   }
 })
 
-void test('deploy.source and deploy.build report ignored root changes', async () => {
+void test('deploy.source and deploy.build report and bind root changes', async () => {
   const host = await fakeHost()
   const dockerLog = path.join(host.root, 'docker.log')
   const gitLog = path.join(host.root, 'git.log')
+  const diffFile = path.join(host.root, 'root-diff')
   const dockerPath = path.join(host.root, 'docker')
   const gitPath = path.join(host.root, 'git')
+  await writeFile(diffFile, 'Dockerfile.dev\0tools/dev/probe.ts\0entrypoint.sh\0README.md\0')
   await writeFile(
     gitPath,
     `#!/bin/sh
-    echo "$*" >> '${gitLog}'
-    case "$*" in
-    *"ls-remote origin refs/heads/*"*)
-      printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
-      printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
-      ;;
-    *"ls-remote origin refs/pull/82/head"*)
-      printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
-      ;;
-    *"diff --name-only --no-renames"*)
-      echo "trace: git diff" >&2
-      printf 'Dockerfile.dev\\0tools/dev/probe.ts\\0README.md\\0'
-      ;;
-    *" clone "*)
-      for last; do :; done
-      mkdir -p "$last"
-      ;;
-  esac
-  `,
+      echo "$*" >> '${gitLog}'
+      case "$*" in
+      *"ls-remote origin refs/heads/*"*)
+        printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+        printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+        ;;
+      *"ls-remote origin refs/pull/82/head"*)
+        printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
+        ;;
+      *"diff --name-only --no-renames"*)
+        echo "trace: git diff" >&2
+        cat '${diffFile}'
+        ;;
+      *" clone "*)
+        for last; do :; done
+        mkdir -p "$last"
+        ;;
+    esac
+    `,
     { mode: 0o755 },
   )
   await writeFile(
     dockerPath,
     `#!/bin/sh
-  echo "$*" >> '${dockerLog}'
-  case "$*" in
-    *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
-    *inspect*) echo 'sha256:prev' ;;
-  esac
-  `,
+    echo "$*" >> '${dockerLog}'
+    case "$*" in
+      *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
+      *inspect*) echo 'sha256:prev' ;;
+    esac
+    `,
     { mode: 0o755 },
   )
   const checkout = path.join(host.root, 'checkout')
@@ -2488,23 +2490,40 @@ void test('deploy.source and deploy.build report ignored root changes', async ()
   try {
     const preview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
     assert.equal(preview.ok, true, JSON.stringify(preview.error))
-    assert.equal(preview.result, 'PR #82 (feat); root changes in source: Dockerfile.dev, tools')
-    assert.deepEqual(preview.data, { rootChanges: ['Dockerfile.dev', 'tools'] })
+    assert.equal(
+      preview.result,
+      'PR #82 (feat); root changes in source: Dockerfile.dev, tools/dev/probe.ts; inherited root changes (not built by :dev): entrypoint.sh',
+    )
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof previewId, 'string')
+    if (typeof previewId !== 'string' || previewId === '') {
+      throw new Error('the preview did not return an identity')
+    }
+    assert.deepEqual(preview.data, {
+      previewId,
+      rootChanges: ['Dockerfile.dev', 'tools/dev/probe.ts', 'entrypoint.sh'],
+      devRootChanges: ['Dockerfile.dev', 'tools/dev/probe.ts'],
+      nonDevRootChanges: ['entrypoint.sh'],
+    })
     const shaPreview = await connection.request({
       op: 'deploy.source',
       args: { sha: 'bbbbbbbb2222' },
     })
     assert.equal(shaPreview.ok, true, JSON.stringify(shaPreview.error))
-    assert.equal(shaPreview.result, 'branch feat; root changes in source: Dockerfile.dev, tools')
+    assert.equal(
+      shaPreview.result,
+      'branch feat; root changes in source: Dockerfile.dev, tools/dev/probe.ts; inherited root changes (not built by :dev): entrypoint.sh',
+    )
     assert.equal(await readFile(dockerLog, 'utf8').catch(() => ''), '')
     const built = await connection.request({ op: 'deploy.build', args: { pr: 82 } })
     assert.equal(built.ok, true, JSON.stringify(built.error))
     assert.match(
       built.result ?? '',
-      /; root files from main; root changes in source ignored: Dockerfile\.dev, tools$/u,
+      /; root files from main; root changes in source ignored: Dockerfile\.dev, tools\/dev\/probe\.ts, entrypoint\.sh$/u,
     )
     assert.match(await readFile(gitLog, 'utf8'), /checkout --no-overlay aaaa/u)
     await writeFile(gitLog, '')
+    await writeFile(diffFile, 'entrypoint.sh\0README.md\0')
     const sourcePreview = await connection.request({
       op: 'deploy.source',
       args: { pr: 82 },
@@ -2512,21 +2531,50 @@ void test('deploy.source and deploy.build report ignored root changes', async ()
     assert.equal(sourcePreview.ok, true, JSON.stringify(sourcePreview.error))
     assert.equal(
       sourcePreview.result,
-      'PR #82 (feat); root changes in source: Dockerfile.dev, tools',
+      'PR #82 (feat); inherited root changes (not built by :dev): entrypoint.sh',
     )
+    const sourcePreviewId = (sourcePreview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof sourcePreviewId, 'string')
+    if (typeof sourcePreviewId !== 'string' || sourcePreviewId === previewId) {
+      throw new Error('the second preview did not return a distinct identity')
+    }
+    assert.deepEqual(sourcePreview.data, {
+      previewId: sourcePreviewId,
+      rootChanges: ['entrypoint.sh'],
+      devRootChanges: [],
+      nonDevRootChanges: ['entrypoint.sh'],
+    })
     const sourceBuilt = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source' },
+      args: { pr: 82, root: 'source', previewId },
     })
     assert.equal(sourceBuilt.ok, true, JSON.stringify(sourceBuilt.error))
     assert.match(
       sourceBuilt.result ?? '',
-      /; root files from source; root changes from source: Dockerfile\.dev, tools$/u,
+      /; root files from source; root changes from source: Dockerfile\.dev, tools\/dev\/probe\.ts; inherited root changes not built by :dev: entrypoint\.sh$/u,
     )
     assert.doesNotMatch(await readFile(gitLog, 'utf8'), /checkout --no-overlay/u)
+    const replay = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'main', previewId },
+    })
+    assert.equal(replay.ok, false)
+    assert.match(replay.error?.message ?? '', /preview is no longer available/u)
+    const missing = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source' },
+    })
+    assert.equal(missing.ok, false)
+    assert.match(missing.error?.message ?? '', /a root choice requires the preview/u)
+    const mismatch = await connection.request({
+      op: 'deploy.build',
+      args: { sha: 'bbbbbbbb2222', root: 'source', previewId: sourcePreviewId },
+    })
+    assert.equal(mismatch.ok, false)
+    assert.match(mismatch.error?.message ?? '', /preview does not match this build request/u)
     const refused = await connection.request({
       op: 'deploy.build',
-      args: { target: 'base', root: 'source' },
+      args: { target: 'base', root: 'source', previewId: 'unused' },
     })
     assert.equal(refused.ok, false)
     assert.match(

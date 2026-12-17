@@ -231,12 +231,16 @@ SHAs are shown, and the build resolves `main` again when it runs — a `main` th
 up and named in the answer rather than silently pinned to the preview. Everything
 else comes from the PR, including `packages/`: the dev image copies that directory whole and
 links every package that declares itself a plugin, so **a new plugin needs no Dockerfile change
-and can be verified before it is merged**. A PR that changes one of those six files can still be
-verified: the `deploy.source` preview reports the changed root entries, and the `deploy.build`
-confirmation asks the person to choose main's root surface or the source's root surface for that
-dev build (Cancel leaves the host untouched). The choice is the person's, not a model argument;
-base, published and `deploy.main` builds always use main's root. Without that choice, the preview
-and build result report the ignored source root changes, so nothing is silently omitted.
+and can be verified before it is merged**. A PR that changes a root file the dev image can build
+(`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, or `tools/dev/`) can still be verified: the
+`deploy.source` preview returns the changed entries plus a preview identity, and the
+`deploy.build` confirmation asks the person to choose main's root surface or the source's root
+surface for that preview (Cancel leaves the host untouched). The choice is the person's, not a
+model argument, and the build consumes that exact preview. Root files inherited from base or used
+only by published images (`entrypoint.sh`, `Dockerfile`, `.dockerignore`, other `tools/`) are
+reported separately as not built by `:dev`; base, published and `deploy.main` builds always use
+main's root. Without that choice, the preview and build result report the ignored source root
+changes, so nothing is silently omitted.
 
 **The build runs in a container, and it is a disposable one.** `pnpm install` and `pnpm build`
 execute scripts from `package.json`, and a pull request can change them — so they run in a

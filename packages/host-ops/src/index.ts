@@ -545,8 +545,11 @@ function toolFor(
               : `; the person replied: ${JSON.stringify(confirmation.reply)}`),
         )
       }
-      const effectiveInput =
-        confirmation.root === undefined ? input : { ...input, root: confirmation.root }
+      const effectiveInput = {
+        ...input,
+        ...(confirmation.root === undefined ? {} : { root: confirmation.root }),
+        ...(confirmation.previewId === undefined ? {} : { previewId: confirmation.previewId }),
+      }
       const endpointForCall = timeoutMs === undefined ? endpoint : { ...endpoint, timeoutMs }
       // A long operation is not enough: only a build with a per-build log can be followed. An
       // older broker declares no `log` and writes one shared file, so it stays synchronous.
@@ -663,16 +666,26 @@ function warnProtocol(ctx: HostContext, table: Record<string, unknown> | undefin
 }
 
 /** The person's answer: Run (or a root choice), or the reply they typed instead of choosing. */
-type Confirmation = { ok: false; reply?: string } | { ok: true; root?: 'main' | 'source' }
+type Confirmation =
+  | { ok: false; reply?: string }
+  | { ok: true; root?: 'main' | 'source'; previewId?: string }
 
-/** Root-surface entries the preview found in the source, if the broker sent that shape. */
-function rootChangesOf(data: unknown): readonly string[] {
-  if (!isRecord(data) || !Array.isArray(data['rootChanges'])) {
+/** The dev-build root changes the preview found in the source, if the broker sent that shape. */
+function devRootChangesOf(data: unknown): readonly string[] {
+  if (!isRecord(data) || !Array.isArray(data['devRootChanges'])) {
     return []
   }
-  return data['rootChanges'].filter(
-    (entry): entry is string => typeof entry === 'string' && entry !== '',
+  return data['devRootChanges'].filter(
+    (entry: unknown): entry is string => typeof entry === 'string' && entry !== '',
   )
+}
+
+function previewIdOf(data: unknown): string | undefined {
+  if (!isRecord(data)) {
+    return undefined
+  }
+  const previewId = data['previewId']
+  return typeof previewId === 'string' && previewId !== '' ? previewId : undefined
 }
 
 /**
@@ -708,11 +721,13 @@ async function confirmed(
   if (resolved !== undefined) {
     blocks.push(resolved.text)
   }
-  const rootChanges = op.name === ROOT_CHOICE_OP ? rootChangesOf(resolved?.data) : []
+  const previewId = previewIdOf(resolved?.data)
+  const rootChanges =
+    op.name === ROOT_CHOICE_OP && previewId !== undefined ? devRootChangesOf(resolved?.data) : []
   const chooseRoot = rootChanges.length > 0
   if (chooseRoot) {
     blocks.push(
-      `The source changes root files. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to use the source's root surface for this dev build.`,
+      `The source changes the dev root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to use the source's root surface for this dev build.`,
     )
     blocks.push('Choose one option to proceed; a typed reply is not an approval.')
   } else {
@@ -733,7 +748,7 @@ async function confirmed(
               {
                 label: USE_SOURCE_ROOT,
                 description:
-                  "Use the source's Dockerfile, entrypoint and tools for this dev verification build.",
+                  "Use the source's Dockerfile.dev and dev files; files inherited from base are not rebuilt.",
               },
               { label: CANCEL_OPTION },
             ]
@@ -749,10 +764,14 @@ async function confirmed(
     const selected = item?.selected ?? []
     const picked = selected.filter(entry => entry === USE_MAIN_ROOT || entry === USE_SOURCE_ROOT)
     if (picked.length === 1 && !selected.includes(CANCEL_OPTION)) {
-      return { ok: true, root: picked[0] === USE_SOURCE_ROOT ? 'source' : 'main' }
+      return {
+        ok: true,
+        root: picked[0] === USE_SOURCE_ROOT ? 'source' : 'main',
+        previewId,
+      }
     }
   } else if (item?.selected.includes(CONFIRM_OPTION) === true) {
-    return { ok: true }
+    return previewId === undefined ? { ok: true } : { ok: true, previewId }
   }
   // A typed answer is the person asking something, not approving: pass it back so the assistant
   // can answer and ask again, and leave the host untouched.

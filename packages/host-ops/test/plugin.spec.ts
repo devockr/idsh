@@ -960,8 +960,14 @@ void test('a build with source root changes offers main root or the PR root', as
       if (request.op === 'deploy.source') {
         return `${JSON.stringify({
           ok: true,
-          result: 'PR #82 (feat); root changes in source: Dockerfile.dev, tools',
-          data: { rootChanges: ['Dockerfile.dev', 'tools'] },
+          result:
+            'PR #82 (feat); root changes in source: Dockerfile.dev; inherited root changes (not built by :dev): entrypoint.sh',
+          data: {
+            previewId: 'preview-1',
+            rootChanges: ['Dockerfile.dev', 'entrypoint.sh'],
+            devRootChanges: ['Dockerfile.dev'],
+            nonDevRootChanges: ['entrypoint.sh'],
+          },
         })}\n`
       }
       return `${JSON.stringify({ ok: true, result: 'built' })}\n`
@@ -989,13 +995,21 @@ void test('a build with source root changes offers main root or the PR root', as
     source.requests.map(request => request.op),
     ['ops.describe', 'deploy.source', 'deploy.build'],
   )
-  assert.deepEqual(source.requests[2]?.args, { pr: 82, root: 'source' })
+  assert.deepEqual(source.requests[2]?.args, {
+    pr: 82,
+    root: 'source',
+    previewId: 'preview-1',
+  })
   const asked = (
     source.asks[0]?.['questions'] as
       | Array<{ question: string; options?: Array<{ label: string }> }>
       | undefined
   )?.[0]
-  assert.match(asked?.question ?? '', /root changes in source: Dockerfile\.dev, tools/u)
+  assert.match(asked?.question ?? '', /root changes in source: Dockerfile\.dev/u)
+  assert.match(
+    asked?.question ?? '',
+    /inherited root changes \(not built by :dev\): entrypoint\.sh/u,
+  )
   assert.match(asked?.question ?? '', /Use main root/u)
   assert.match(asked?.question ?? '', /Use PR source root/u)
   assert.deepEqual(
@@ -1005,7 +1019,11 @@ void test('a build with source root changes offers main root or the PR root', as
 
   const main = await run(['Use main root'])
   assert.equal(main.failure, '')
-  assert.deepEqual(main.requests[2]?.args, { pr: 82, root: 'main' })
+  assert.deepEqual(main.requests[2]?.args, {
+    pr: 82,
+    root: 'main',
+    previewId: 'preview-1',
+  })
 
   const cancelled = await run(['Cancel'])
   assert.match(cancelled.failure, /was not confirmed/u)
@@ -1054,7 +1072,12 @@ void test('a preview without root changes keeps the plain Run confirmation', asy
       return `${JSON.stringify({
         ok: true,
         result: 'PR #82 (feat); root files from main',
-        data: { rootChanges: [] },
+        data: {
+          previewId: 'preview-2',
+          rootChanges: [],
+          devRootChanges: [],
+          nonDevRootChanges: [],
+        },
       })}\n`
     }
     return `${JSON.stringify({ ok: true, result: 'built' })}\n`
@@ -1068,7 +1091,7 @@ void test('a preview without root changes keeps the plain Run confirmation', asy
       broker.requests.map(request => request.op),
       ['ops.describe', 'deploy.source', 'deploy.build'],
     )
-    assert.deepEqual(broker.requests[2]?.args, { pr: 82 })
+    assert.deepEqual(broker.requests[2]?.args, { pr: 82, previewId: 'preview-2' })
     const asked = (
       asks[0]?.['questions'] as
         | Array<{ question: string; options?: Array<{ label: string }> }>
@@ -1082,6 +1105,86 @@ void test('a preview without root changes keeps the plain Run confirmation', asy
   } finally {
     await broker.close()
   }
+})
+
+void test('source root is not offered without a preview identity or a dev root change', async () => {
+  const table = [
+    {
+      name: 'deploy.build',
+      summary: 'Build the :dev image.',
+      input: {
+        type: 'object',
+        properties: { pr: { type: 'integer' } },
+        additionalProperties: false,
+      },
+      confirm: true,
+      preview: 'deploy.source',
+    },
+    {
+      name: 'deploy.source',
+      summary: 'Resolve the source.',
+      input: {
+        type: 'object',
+        properties: { pr: { type: 'integer' }, for: { type: 'string' } },
+        additionalProperties: false,
+      },
+    },
+  ]
+  const describe = `${JSON.stringify({ ok: true, result: JSON.stringify(table) })}\n`
+  const run = async (result: string, data: unknown) => {
+    const broker = await fakeBroker(request => {
+      if (request.op === 'ops.describe') {
+        return describe
+      }
+      if (request.op === 'deploy.source') {
+        return `${JSON.stringify({ ok: true, result, data })}\n`
+      }
+      return `${JSON.stringify({ ok: true, result: 'built' })}\n`
+    })
+    try {
+      const { ctx, tools, asks } = context(['Run'])
+      await registerTools(ctx, { socketPath: broker.socketPath })
+      await tools[0].execute({ pr: 82 }, { signal: new AbortController().signal })
+      return { asks, requests: broker.requests }
+    } finally {
+      await broker.close()
+    }
+  }
+
+  const noIdentity = await run('PR #82 (feat); root changes in source: Dockerfile.dev', {
+    devRootChanges: ['Dockerfile.dev'],
+  })
+  const noIdentityQuestion = (
+    noIdentity.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.deepEqual(
+    noIdentityQuestion?.options?.map(option => option.label),
+    ['Run', 'Cancel'],
+  )
+  assert.deepEqual(noIdentity.requests[2]?.args, { pr: 82 })
+
+  const inherited = await run(
+    'PR #82 (feat); inherited root changes (not built by :dev): entrypoint.sh',
+    {
+      previewId: 'preview-3',
+      rootChanges: ['entrypoint.sh'],
+      devRootChanges: [],
+      nonDevRootChanges: ['entrypoint.sh'],
+    },
+  )
+  const inheritedQuestion = (
+    inherited.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.deepEqual(
+    inheritedQuestion?.options?.map(option => option.label),
+    ['Run', 'Cancel'],
+  )
+  assert.match(inheritedQuestion?.question ?? '', /inherited root changes/u)
+  assert.deepEqual(inherited.requests[2]?.args, { pr: 82, previewId: 'preview-3' })
 })
 
 void test('an unresolvable preview is an error, not a question', async () => {

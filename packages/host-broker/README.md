@@ -161,18 +161,24 @@ main's either way, and the base stage reads nothing else, so attributing it to a
 an image that does not contain that head. No compiled tree and no rollback bookkeeping — the base
 stage does not run the packages. It carries the `idsh.keep=1` label so a host prune keeps it, and
 the dev sweep keeps the base id explicitly, so a later `target: dev` build still has its parent.
-When the requested source changes one of those six root entries, `deploy.source` reports the
-changed entries as structured preview data beside its text; the person then chooses main's root
-or the source's root in the `deploy.build` confirmation (the selected root is an internal build
-argument, not a schema field). `target: base` and `deploy.main` accept only main's root. The
-default replacement is exact: `git checkout --no-overlay` removes source-only additions under
-those paths and restores main's files, and the root diff disables rename detection so both sides
-of a renamed root entry are named.
+When the requested source changes root entries, `deploy.source` reports the changed paths as
+structured preview data beside its text: `previewId`, all `rootChanges`, the `devRootChanges`
+(`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, `tools/dev/`) and the `nonDevRootChanges`
+(base-inherited or published-only files such as `entrypoint.sh` and `Dockerfile`). The person
+then chooses main's root or the source's root in the `deploy.build` confirmation, bound to that
+`previewId`; both the selected root and the identity are internal build arguments, not schema
+fields. Only `devRootChanges` justify the source-root choice, and a source-root build reports
+the non-dev changes as not built by `:dev`. A missing, mismatched, or already consumed preview
+identity is refused. `target: base` and `deploy.main` accept only main's root. The default
+replacement is exact: `git checkout --no-overlay` removes source-only additions under those
+paths and restores main's files, and the root diff disables rename detection so both sides of a
+renamed root entry are named.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a
 `target: base` build, where it answers `main (base build)` — and names what
-would be built, including any changed root entries. `deploy.build` and `deploy.main` use it as
-their `preview`, so the confirmation asks about the resolved source rather than the request.
+would be built, including any changed root entries and the preview identity. `deploy.build` and
+`deploy.main` use it as their `preview`, so the confirmation asks about the resolved source
+rather than the request.
 
 `gcb.update` fetches `--gcb-checkout` from `origin` (`git fetch --prune origin
 +refs/heads/main:refs/remotes/origin/main`, so a single-branch clone still gets a fresh

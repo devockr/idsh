@@ -49,10 +49,11 @@ the deployment's to mount; this package names nothing else.
     "Run" option confirms it. A free-text answer is a reply, not an approval — the person may be
     asking what the operation does — so it leaves the host untouched and is passed back in the error,
     where the assistant can answer it and ask again. Cancel, a skipped question and an empty answer
-    behave the same. When a `deploy.build` preview reports changed root files, the question offers
-    "Use main root" and "Use PR source root" instead of Run; the selected root is passed to the
-    broker internally and is not a tool argument. Other operations and previews without root changes
-    keep the plain Run/Cancel question.
+    behave the same. When a `deploy.build` preview reports changed dev root files and a preview
+    identity, the question offers "Use main root" and "Use PR source root" instead of Run; the
+    selected root and preview identity are passed to the broker internally and are not tool
+    arguments. Base-inherited root changes are reported but do not offer the source-root choice;
+    previews without a preview identity fall back to the plain Run/Cancel question.
 
 ## Long deploys as jobs
 
