@@ -142,6 +142,14 @@ if (
 ) {
   files.push('docker-compose.broker.yml')
 }
+if (
+  await fs.access(path.join(repo, 'docker-compose.agent.yml')).then(
+    () => true,
+    () => false,
+  )
+) {
+  files.push('docker-compose.agent.yml')
+}
 files.push('docker-compose.prod.yml')
 const missing = (
   await Promise.all(
@@ -159,6 +167,7 @@ if (missing !== undefined) {
   die(`${missing} is missing next to tools/`)
 }
 const hasBroker = files.includes('docker-compose.broker.yml')
+const hasAgent = files.includes('docker-compose.agent.yml')
 
 const env = {
   UID: String(process.getuid?.() ?? ''),
@@ -274,6 +283,7 @@ try {
     // The service, on purpose: without one, `--force-recreate` would also tear down the broker
     // and its socket on a deploy that changed nothing.
     'dsh',
+    ...(hasAgent ? ['idsh-agent'] : []),
   ])
 } catch (error) {
   die(`the deployment did not come up:\n${stderrOf(error)}`)

@@ -101,6 +101,14 @@ if (
 ) {
   files.push('docker-compose.broker.yml')
 }
+if (
+  await fs.access(path.join(repo, 'docker-compose.agent.yml')).then(
+    () => true,
+    () => false,
+  )
+) {
+  files.push('docker-compose.agent.yml')
+}
 files.push('docker-compose.dev.yml')
 const hasBroker = files.includes('docker-compose.broker.yml')
 const missing = (

@@ -81,6 +81,7 @@ COPY --chmod=755 entrypoint.sh /entrypoint.sh
 # tools/ belongs to the dev image, which copies the directory itself.
 COPY --chmod=755 tools/sync-companions.mts /opt/dsh/tools/sync-companions.mts
 COPY --chmod=755 tools/yaml-default.mts /opt/dsh/tools/yaml-default.mts
+COPY --chmod=755 tools/agent-sidecar.mts /opt/dsh/tools/agent-sidecar.mts
 
 # Deliberately no USER here: the container starts as root so entrypoint.sh can
 # re-point `app` to PUID/PGID and fix ownership, then it drops to that uid with
@@ -124,5 +125,6 @@ RUN mkdir -p /opt/dsh/home \
   && dsh plugin --profile web add @idsh/privileged-ui@0.1.1 \
   && dsh plugin --profile web add @idsh/remote-access@0.0.2 \
   && dsh plugin --profile web add @idsh/host-ops@0.4.4 \
+  && dsh plugin --profile web add @deepseek-ai/dsh-client-ui-exec-host@0.3.0-rc.3 \
   && dsh plugin --profile web add @idsh/forge-gcb@0.1.0 \
   && test -f /opt/dsh/home/.dsh/profiles/web/package.json

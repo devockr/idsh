@@ -88,9 +88,21 @@ or a build's log there — a deployment that looks healthy until the first opera
    (cd ../git-credential-broker && docker build --target client -t code-vaults/gcb-client:dev . \
      && docker build --target host -t code-vaults/gcb-host:dev .)
    pnpm dev    # builds :base and then :dev from this checkout
-   GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
-     -f docker-compose.broker.yml -f docker-compose.dev.yml up -d --no-build
+     GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
+       -f docker-compose.broker.yml -f docker-compose.agent.yml \
+       -f docker-compose.dev.yml up -d --no-build
    ```
+
+   `docker-compose.agent.yml` is the optional agent execution sidecar. It runs the same image
+   without the host-broker socket, so a Session's shell and file tools can run there through DSH's
+   SSH execution host while host-ops keeps the broker confirmation in the dsh container. The dsh
+   entrypoint prepares the sidecar's cached SSH material under `.dsh/cache/ssh` when the overlay
+   sets `IDSH_AGENT_SSH=1`. In a new Session, choose the `idsh-agent` execution host; the model
+   cannot switch back to the local machine (`allowHostSwitch` stays false). While sidecar mode is
+   active, host-ops also refuses local-machine tools in a Session that has not selected a remote
+   execution host, so the local shell/filesystem stay behind the guard even before the first tool
+   call. `pnpm deploy:dev` and `pnpm deploy:prod` include the overlay automatically when the file
+   is present.
 
    That is the development channel. Without the broker checkout, `Dockerfile.dev` takes its client
    from a published image instead (`--build-arg GCB_CLIENT_IMAGE=ghcr.io/code-vaults/gcb-client:<tag>`),

@@ -173,6 +173,57 @@ void test('a broker that is down warns and registers no tools', async () => {
   assert.equal(warnings.length, 1)
 })
 
+void test('the sidecar mode refuses local tools until a remote host is selected', async () => {
+  const base = context()
+  type Guard = Parameters<NonNullable<HostContext['tools']['guard']>>[0]
+  let guard: Guard | undefined
+  const ctx: HostContext = {
+    ...base.ctx,
+    tools: {
+      register: base.ctx.tools.register,
+      guard(register) {
+        guard = register
+        return () => {
+          guard = undefined
+        }
+      },
+    },
+    effect(run) {
+      run()
+    },
+    get: ((name: string) =>
+      name === 'toolExecHosts' ? { allowHostSwitch: false } : {}) as HostContext['get'],
+  }
+  const previous = process.env['IDSH_AGENT_SSH']
+  process.env['IDSH_AGENT_SSH'] = '1'
+  try {
+    await apply(ctx, { socketPath: '/nonexistent/idsh-host/host.sock' })
+    assert.ok(guard !== undefined)
+    const local = guard({
+      definition: { name: 'bash', host: 'bound' },
+    })
+    assert.match(local ?? '', /select the idsh-agent execution host/u)
+    assert.equal(
+      guard({
+        definition: { name: 'bash', host: 'bound' },
+        host: { id: 'idsh-agent' },
+      }),
+      undefined,
+    )
+    assert.equal(
+      guard({ definition: { name: 'idsh_deploy_build', host: 'independent' } }),
+      undefined,
+    )
+    assert.equal(guard({ definition: { name: 'web', host: 'independent' } }), undefined)
+  } finally {
+    if (previous === undefined) {
+      delete process.env['IDSH_AGENT_SSH']
+    } else {
+      process.env['IDSH_AGENT_SSH'] = previous
+    }
+  }
+})
+
 void test('a table that is not an array registers nothing', async () => {
   const broker = await fakeBroker(
     () => `${JSON.stringify({ ok: true, result: JSON.stringify({ nope: true }) })}\n`,

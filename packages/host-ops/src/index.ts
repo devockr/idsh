@@ -108,10 +108,20 @@ export interface QuestionAnswer {
 /** The services this plugin consumes from its context. */
 export interface Services {
   readonly jobs: Jobs
+  /** Present when the Session execution-host service is composed. */
+  readonly toolExecHosts?: unknown
+}
+
+interface GuardExecution {
+  readonly definition?: { readonly name?: string; readonly host?: string }
+  readonly host?: unknown
 }
 
 export interface HostContext {
-  readonly tools: { register(tool: HostTool): () => void }
+  readonly tools: {
+    register(tool: HostTool): () => void
+    guard?(guard: (execution: GuardExecution) => string | undefined): () => void
+  }
   /**
    * Cordis's read without the inject requirement: every plugin context has it, and it is how a
    * sibling-provided service — the job registry — is reached. Typed over the services this plugin
@@ -153,12 +163,48 @@ interface DescribedOp {
  * broker that is down does not fail the profile — the plugin logs and registers nothing, so the
  * delegation still boots and the tools appear on the next reload.
  */
-export const apply = (ctx: HostContext, config: Config = {}): Promise<void> =>
-  discover(ctx, config).catch((error: unknown) => {
+export const apply = (ctx: HostContext, config: Config = {}): Promise<void> => {
+  installLocalToolGuard(ctx)
+  return discover(ctx, config).catch((error: unknown) => {
     ctx.logger.warn(
       `host-ops: ${error instanceof Error ? error.message : String(error)}; no host tools this boot`,
     )
   })
+}
+
+/**
+ * With the execution sidecar, a tool that touches the local machine may only run after the Session
+ * selected a remote execution host. Host-ops tools stay local (they take no target machine), and a
+ * Session explicitly running on a remote host is already isolated; other local tools fail closed so
+ * a local Session cannot reach the host-broker socket through the model's shell.
+ */
+function installLocalToolGuard(ctx: HostContext): void {
+  const guard = ctx.tools.guard
+  if (guard === undefined || ctx.effect === undefined) {
+    return
+  }
+  if (process.env['IDSH_AGENT_SSH'] !== '1') {
+    return
+  }
+  ctx.effect(() =>
+    guard(execution => {
+      if (execution.host !== undefined) {
+        return undefined
+      }
+      if (execution.definition?.name?.startsWith('idsh_') === true) {
+        return undefined
+      }
+      if (execution.definition?.host === 'independent') {
+        return undefined
+      }
+      const hosts = ctx.get('toolExecHosts')
+      if (!isRecord(hosts) || hosts['allowHostSwitch'] !== false) {
+        return 'the idsh-agent execution host is unavailable; select a remote execution host in a new Session'
+      }
+      return 'select the idsh-agent execution host in a new Session before using tools that can touch the local machine'
+    }),
+  )
+}
 
 /**
  * Validate the whole configuration, then register. A bad value rejects here — including `statePath`
