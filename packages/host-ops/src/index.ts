@@ -670,16 +670,6 @@ type Confirmation =
   | { ok: false; reply?: string }
   | { ok: true; root?: 'main' | 'source'; previewId?: string }
 
-/** The dev-build root changes the preview found in the source, if the broker sent that shape. */
-function devRootChangesOf(data: unknown): readonly string[] {
-  if (!isRecord(data) || !Array.isArray(data['devRootChanges'])) {
-    return []
-  }
-  return data['devRootChanges'].filter(
-    (entry: unknown): entry is string => typeof entry === 'string' && entry !== '',
-  )
-}
-
 function previewIdOf(data: unknown): string | undefined {
   if (!isRecord(data)) {
     return undefined
@@ -690,6 +680,20 @@ function previewIdOf(data: unknown): string | undefined {
 
 function sourceRootAvailableOf(data: unknown): boolean {
   return isRecord(data) && data['sourceRootAvailable'] === true
+}
+
+/** Whether the source context also carries changed root files outside the dev-root list. */
+function otherRootChangesOf(data: unknown): boolean {
+  if (!isRecord(data)) {
+    return false
+  }
+  const omitted = data['omittedNonDevRootChanges']
+  const listedPaths = Array.isArray(data['nonDevRootChanges'])
+    ? (data['nonDevRootChanges'] as readonly unknown[]).filter(
+        (entry: unknown): entry is string => typeof entry === 'string' && entry !== '',
+      )
+    : []
+  return listedPaths.length > 0 || (typeof omitted === 'number' && omitted > 0)
 }
 
 /**
@@ -714,8 +718,8 @@ async function confirmed(
   // anything to show — an argument-free call is exactly the string `{}`, which reads like a
   // placeholder that failed to fill in — and a resolved source is a block of its own.
   const blocks = [`Run ${op.name} on the host?`]
-  // `log` is the job log id and `sha` is a commit id: neither says anything useful to the person
-  // answering the question (the preview already names the branch).
+  // `log` is the job log id and `sha` is already represented by the resolved preview; neither
+  // adds anything useful to the person answering the question.
   const shown = JSON.stringify(
     Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'log' && key !== 'sha')),
   )
@@ -724,13 +728,18 @@ async function confirmed(
   }
   if (resolved !== undefined) {
     blocks.push(resolved.text)
+    if (resolved.truncated) {
+      blocks.push('The preview above was truncated.')
+      if (op.name === ROOT_CHOICE_OP && otherRootChangesOf(resolved.data)) {
+        blocks.push(
+          'Other root files changed in the source context as well; the base image is not rebuilt, but a changed recipe may copy them.',
+        )
+      }
+    }
   }
   const previewId = previewIdOf(resolved?.data)
-  const rootChanges =
+  const chooseRoot =
     op.name === ROOT_CHOICE_OP && previewId !== undefined && sourceRootAvailableOf(resolved?.data)
-      ? devRootChangesOf(resolved?.data)
-      : []
-  const chooseRoot = rootChanges.length > 0
   if (chooseRoot) {
     blocks.push(
       `The source changes the dev root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to use the source's root surface for this dev build.`,

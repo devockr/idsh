@@ -952,7 +952,7 @@ void test('a build with source root changes offers main root or the PR root', as
     },
   ]
   const describe = `${JSON.stringify({ ok: true, result: JSON.stringify(table) })}\n`
-  const run = async (selected: readonly string[], custom?: string) => {
+  const run = async (selected: readonly string[], custom?: string, truncated = false) => {
     const broker = await fakeBroker(request => {
       if (request.op === 'ops.describe') {
         return describe
@@ -970,6 +970,7 @@ void test('a build with source root changes offers main root or the PR root', as
             sourceRootAvailable: true,
             sourceRootBlockedReason: null,
           },
+          ...(truncated ? { truncated: true } : {}),
         })}\n`
       }
       return `${JSON.stringify({ ok: true, result: 'built' })}\n`
@@ -1021,6 +1022,18 @@ void test('a build with source root changes offers main root or the PR root', as
   assert.deepEqual(
     asked?.options?.map(option => option.label),
     ['Use main root', 'Use PR source root', 'Cancel'],
+  )
+  const truncatedSource = await run(['Use PR source root'], undefined, true)
+  assert.equal(truncatedSource.failure, '')
+  const truncatedAsked = (
+    truncatedSource.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.match(truncatedAsked?.question ?? '', /The preview above was truncated/u)
+  assert.match(
+    truncatedAsked?.question ?? '',
+    /Other root files changed in the source context as well/u,
   )
 
   const main = await run(['Use main root'])

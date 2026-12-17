@@ -2920,19 +2920,7 @@ export const OPS: readonly OpDefinition[] = [
         pinned ??
         (main === undefined
           ? await withinBound(bound, deadline, () => resolveBuildSource(ctx, args, deadline))
-          : {
-              label: 'main',
-              sha: main.sha,
-              mainSha: main.sha,
-              rootChanges: [],
-              devRootChanges: [],
-              nonDevRootChanges: [],
-              omittedRootChanges: 0,
-              omittedDevRootChanges: 0,
-              omittedNonDevRootChanges: 0,
-              sourceRootAvailable: false,
-              sourceRootBlockedReason: null,
-            })
+          : mainSource(main.sha))
       if (root === 'source' && !source.sourceRootAvailable) {
         throw new BrokerFault(
           'unavailable',
@@ -3637,6 +3625,21 @@ interface BuildSource extends BoundedRootChanges {
   readonly sourceRootBlockedReason: string | null
 }
 
+/** Main itself, with no changed root files to classify. */
+const mainSource = (sha: string): BuildSource => ({
+  sha,
+  mainSha: sha,
+  label: 'main',
+  rootChanges: [],
+  devRootChanges: [],
+  nonDevRootChanges: [],
+  omittedRootChanges: 0,
+  omittedDevRootChanges: 0,
+  omittedNonDevRootChanges: 0,
+  sourceRootAvailable: false,
+  sourceRootBlockedReason: null,
+})
+
 /** How long a preview's resolution remains the commitment its build uses. */
 const SOURCE_PIN_TTL_MS = 600_000
 
@@ -4014,19 +4017,7 @@ const buildRootNote = (source: BuildSource, root: RootSource): string =>
 async function resolveMainSource(ctx: OpContext, deadline: number): Promise<BuildSource> {
   requireCheckout(ctx)
   const main = findMain(parseLsRemote(await lsRemote(ctx, 'refs/heads/*', deadline)))
-  return {
-    sha: main,
-    mainSha: main,
-    label: 'main',
-    rootChanges: [],
-    devRootChanges: [],
-    nonDevRootChanges: [],
-    omittedRootChanges: 0,
-    omittedDevRootChanges: 0,
-    omittedNonDevRootChanges: 0,
-    sourceRootAvailable: false,
-    sourceRootBlockedReason: null,
-  }
+  return mainSource(main)
 }
 
 /** Prepare, build and clean up; returns the previous image and what the sweep could not remove. */

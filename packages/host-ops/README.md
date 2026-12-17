@@ -55,7 +55,9 @@ the deployment's to mount; this package names nothing else.
     arguments. Other root changes in the source context are reported but do not offer the
     source-root choice; previews without a preview identity or without source-root eligibility
     fall back to the plain Run/Cancel question. The preview text, including the pinned source and
-    main revisions, is shown in the question so the person approves the commit being built.
+    main revisions, is shown in the question so the person approves the commit being built. If
+    that text was truncated, the question says so; for an eligible source root it also restates
+    the other-root-changes warning from the structured data so the notice cannot be lost.
 
 ## Long deploys as jobs
 
