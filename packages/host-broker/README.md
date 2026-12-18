@@ -201,7 +201,13 @@ relationship; a failed inspection is unconfirmed, not proof that the base is abs
 covers filesystem layers only: it does not validate startup metadata or an overridden entrypoint,
 so the recipe remains authoritative for runtime behavior. Choosing the source root always
 rebuilds the temporary base from the source `Dockerfile`, even when only dev-root inputs changed;
-the earlier dev-root-only path without a base rebuild is intentionally replaced. Each path list
+the earlier dev-root-only path without a base rebuild is intentionally replaced. The host-ops
+confirmation is a person-facing guardrail, not a broker-enforced security boundary: a caller with
+direct access to the host-broker socket can select the source root and assert the internal
+acknowledgement itself; the approval check still applies. Direct protocol callers are therefore
+trusted at the same level as the local operator (see #175). Source-root builds also share the
+Docker builder cache with main-root builds, so a selected base recipe can affect shared named
+caches; isolating builder cache state is a known follow-up. Each path list
 is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
 the preview has changed root entries, and when the source removes `Dockerfile.dev.dockerignore`, a

@@ -4091,14 +4091,14 @@ async function buildInto(
       sourceBase === undefined ? null : await readFile(rollbackFile, 'utf8').catch(() => null)
     // Recorded before the build, so the tag moving is what makes this the rollback target.
     const previous = await recordRollback(ctx, deadline)
-    let sourceBaseBuilt = sourceBase === undefined
     let notes: readonly string[]
     try {
-      notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase, () => {
-        sourceBaseBuilt = true
-      })
+      notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
     } catch (error) {
-      if (!sourceBaseBuilt) {
+      // A source-root build can fail before :dev is tagged (base, package tree or dev recipe);
+      // keep the previous explicit rollback target. Main-root builds retain their existing
+      // failed-build record semantics.
+      if (sourceBase !== undefined) {
         if (priorRollback === null) {
           await rm(rollbackFile, { force: true }).catch(async (restoreError: unknown) => {
             await appendFile(
@@ -4638,7 +4638,6 @@ async function buildImage(
   logId: string | undefined,
   target: 'dev' | 'base' = 'dev',
   sourceBase?: string,
-  onSourceBaseBuilt?: () => void,
 ): Promise<readonly string[]> {
   // One file per build: a job follows exactly the log its own call writes.
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
@@ -4707,7 +4706,6 @@ async function buildImage(
     if (sourceBase !== undefined) {
       // Labelled so a cleanup failure or interrupted build stays visible to the next image sweep.
       await buildBase(sourceBase, true)
-      onSourceBaseBuilt?.()
     }
     try {
       try {
