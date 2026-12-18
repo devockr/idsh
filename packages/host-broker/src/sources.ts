@@ -3029,7 +3029,12 @@ export const OPS: readonly OpDefinition[] = [
           buildNotesNote(notes),
         after: async () => {
           const composeExit = await composeDetached(ctx, checkout, ['up', '-d', '--no-build'])
-          await verifyRecreate(ctx, checkout, { before, composeExit }, { expectImage })
+          await verifyRecreate(
+            ctx,
+            checkout,
+            { before, restoreTo: previous, composeExit },
+            { expectImage },
+          )
         },
       }
     },
@@ -4087,11 +4092,14 @@ async function buildInto(
       (error: unknown) => [`could not record rollback target: ${messageOf(error)}`],
     )
     const notes = [...buildNotes, ...rollbackNotes]
+    // If the rollback record could not be updated, its surviving target is the image a failed
+    // recreate may need; do not sweep while its identity is no longer in the keep set.
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
-    const failed = await reapImages(ctx, previous, deadline).catch((error: unknown) => [
-      messageOf(error),
-    ])
+    const failed =
+      rollbackNotes.length > 0
+        ? []
+        : await reapImages(ctx, previous, deadline).catch((error: unknown) => [messageOf(error)])
     return { previous, failed, notes }
   } finally {
     // Best effort: a cleanup failure must not turn a tagged image into an error.

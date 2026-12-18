@@ -3433,10 +3433,11 @@ void test('a rollback-record write failure is reported without failing the build
   const host = await fakeHost()
   const gitPath = path.join(host.root, 'git')
   const dockerPath = path.join(host.root, 'docker')
+  const dockerLog = path.join(host.root, 'docker.log')
   await writeFile(
     gitPath,
     `#!/bin/sh
-  case "$*" in
+    case "$*" in
     *"refs/heads/*"*)
       printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
       printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
@@ -3449,7 +3450,8 @@ void test('a rollback-record write failure is reported without failing the build
   await writeFile(
     dockerPath,
     `#!/bin/sh
-  case "$*" in
+    echo "$*" >> '${dockerLog}'
+    case "$*" in
     *inspect*) echo 'sha256:prev' ;;
   esac
   `,
@@ -3475,6 +3477,7 @@ void test('a rollback-record write failure is reported without failing the build
     })
     assert.equal(answer.ok, true, JSON.stringify(answer.error))
     assert.match(answer.result ?? '', /could not record rollback target/u)
+    assert.doesNotMatch(await readFile(dockerLog, 'utf8'), /image ls/u)
   } finally {
     connection.close()
     await broker.close()
