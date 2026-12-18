@@ -3429,7 +3429,62 @@ esac
   }
 })
 
-void test('a failed build still records the rollback target and its log', async () => {
+void test('a rollback-record write failure is reported without failing the build', async () => {
+  const host = await fakeHost()
+  const gitPath = path.join(host.root, 'git')
+  const dockerPath = path.join(host.root, 'docker')
+  const dockerLog = path.join(host.root, 'docker.log')
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+    case "$*" in
+    *"refs/heads/*"*)
+      printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+      printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+      ;;
+    *" clone "*) for last; do :; done; mkdir -p "$last" ;;
+  esac
+  `,
+    { mode: 0o755 },
+  )
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+    echo "$*" >> '${dockerLog}'
+    case "$*" in
+    *inspect*) echo 'sha256:prev' ;;
+  esac
+  `,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await mkdir(path.join(host.root, 'rollback'))
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    gitPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const answer = await connection.request({
+      op: 'deploy.build',
+      args: { sha: 'bbbbbbbb' },
+    })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+    assert.match(answer.result ?? '', /could not record rollback target/u)
+    assert.doesNotMatch(await readFile(dockerLog, 'utf8'), /image ls/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('a failed build preserves the prior rollback target and its log', async () => {
   const host = await fakeHost()
   const gitPath = path.join(host.root, 'git')
   const dockerPath = path.join(host.root, 'docker')
@@ -3455,6 +3510,7 @@ esac
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
+  await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -3473,7 +3529,7 @@ esac
     assert.equal(answer.ok, false)
     assert.match(JSON.stringify(answer.error), /boom/u)
     const rollback = await readFile(path.join(host.root, 'rollback'), 'utf8')
-    assert.equal(rollback, 'sha256:prev\n')
+    assert.equal(rollback, 'sha256:older\n')
     const log = await readFile(path.join(host.root, 'build.log'), 'utf8')
     assert.match(log, /boom: the build failed/u)
   } finally {
