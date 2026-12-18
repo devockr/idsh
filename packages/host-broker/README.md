@@ -181,9 +181,10 @@ chosen source root, and the broker refuses a source-root request without it, so 
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
 associations do not count); the broker verifies it through the host-side `gcb` socket at
 `<checkout>/.dsh/git-broker/broker.sock`, uses each reviewer's latest review, and resolves the
-repository from the checkout's `origin`.
-The gcb action's exit code, timeout and truncation are checked before its JSON is trusted, and a
-query that exceeds the build deadline is reported as the build's timeout.
+repository only from a validated GitHub `origin` host.
+Approval replies are capped at 1 MiB and the query has a 30-second bound; the gcb action's exit
+code, timeout and truncation are checked before its JSON is trusted, and a query that exceeds the
+bound is reported as a timeout.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
 `Dockerfile` or `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main

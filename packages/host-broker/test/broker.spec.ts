@@ -2443,6 +2443,7 @@ void test('deploy.source and deploy.build report and bind root changes', async t
   const dockerfileDevExists = path.join(host.root, 'dockerfile-dev-exists')
   const dockerfileExists = path.join(host.root, 'dockerfile-exists')
   const gcbTimedOut = path.join(host.root, 'gcb-timed-out')
+  const badOrigin = path.join(host.root, 'bad-origin')
   const dockerfileDevSymlink = path.join(host.root, 'dockerfile-dev-symlink')
   const approvalFile = path.join(host.root, 'approval.json')
   const mainSha = 'aaaaaaaa11111111111111111111111111111111'
@@ -2483,9 +2484,13 @@ void test('deploy.source and deploy.build report and bind root changes', async t
           echo "trace: git diff" >&2
           cat '${diffFile}'
           ;;
-        *"remote get-url origin"*)
-          echo 'https://github.com/devockr/idsh.git'
-          ;;
+          *"remote get-url origin"*)
+            if [ -f '${badOrigin}' ]; then
+              echo 'https://evilgithub.com/devockr/idsh.git'
+            else
+              echo 'https://github.com/devockr/idsh.git'
+            fi
+            ;;
         *ls-tree*Dockerfile.dev.dockerignore*)
           if [ -f '${ignoreExists}' ]; then
             printf '100644 blob\\n'
@@ -3081,6 +3086,38 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     }
     assert.equal(deletedData.sourceRootAvailable, false)
     assert.match(String(deletedData.sourceRootBlockedReason ?? ''), /Dockerfile/u)
+    await writeFile(diffFile, 'Dockerfile.dev\0tools/dev/probe.ts\0entrypoint.sh\0README.md\0')
+    await writeFile(dockerfileExists, '')
+    await writeFile(dockerfileDevExists, '')
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'APPROVED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
+          },
+        ],
+      })}\n`,
+    )
+    await writeFile(badOrigin, '')
+    const badOriginPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(badOriginPreview.ok, true, JSON.stringify(badOriginPreview.error))
+    const badOriginId = (badOriginPreview.data as { previewId?: unknown }).previewId
+    if (typeof badOriginId !== 'string') {
+      throw new Error('the bad-origin preview did not return an identity')
+    }
+    const badOriginBuild = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: badOriginId },
+    })
+    assert.equal(badOriginBuild.ok, false)
+    assert.match(badOriginBuild.error?.message ?? '', /requires a GitHub origin/u)
+    await unlink(badOrigin)
     assert.ok(gcbRequests.length > 0)
     assert.ok(
       gcbRequests.every(
