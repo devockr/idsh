@@ -2338,7 +2338,7 @@ case "$*" in
   *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
   *inspect*) echo 'sha256:prev' ;;
 esac
-`,
+      `,
     { mode: 0o755 },
   )
   const checkout = path.join(host.root, 'checkout')
@@ -2432,7 +2432,7 @@ esac
   }
 })
 
-void test('deploy.source and deploy.build report and bind root changes', async () => {
+void test('deploy.source and deploy.build report and bind root changes', async t => {
   const host = await fakeHost()
   const dockerLog = path.join(host.root, 'docker.log')
   const gitLog = path.join(host.root, 'git.log')
@@ -2441,13 +2441,32 @@ void test('deploy.source and deploy.build report and bind root changes', async (
   const ignoreIsDir = path.join(host.root, 'dev-ignore-is-dir')
   const ignoreSymlink = path.join(host.root, 'dev-ignore-symlink')
   const dockerfileDevExists = path.join(host.root, 'dockerfile-dev-exists')
+  const dockerfileExists = path.join(host.root, 'dockerfile-exists')
+  const gcbTimedOut = path.join(host.root, 'gcb-timed-out')
   const dockerfileDevSymlink = path.join(host.root, 'dockerfile-dev-symlink')
+  const approvalFile = path.join(host.root, 'approval.json')
   const mainSha = 'aaaaaaaa11111111111111111111111111111111'
   const headSha = 'bbbbbbbb22222222222222222222222222222222'
   const dockerPath = path.join(host.root, 'docker')
   const gitPath = path.join(host.root, 'git')
   await writeFile(dockerfileDevExists, '')
+  await writeFile(dockerfileExists, '')
   await writeFile(diffFile, 'Dockerfile.dev\0tools/dev/probe.ts\0entrypoint.sh\0README.md\0')
+  await writeFile(
+    approvalFile,
+    `${JSON.stringify({
+      headRefOid: headSha,
+      reviews: [
+        {
+          state: 'APPROVED',
+          authorAssociation: 'MEMBER',
+          author: { login: 'reviewer' },
+          commit: { oid: headSha },
+          submittedAt: '2026-12-17T00:00:00Z',
+        },
+      ],
+    })}\n`,
+  )
   await writeFile(
     gitPath,
     `#!/bin/sh
@@ -2460,10 +2479,13 @@ void test('deploy.source and deploy.build report and bind root changes', async (
       *"ls-remote origin refs/pull/82/head"*)
         printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
         ;;
-      *"diff --name-only --no-renames"*)
-        echo "trace: git diff" >&2
-        cat '${diffFile}'
-        ;;
+        *"diff --name-only --no-renames"*)
+          echo "trace: git diff" >&2
+          cat '${diffFile}'
+          ;;
+        *"remote get-url origin"*)
+          echo 'https://github.com/devockr/idsh.git'
+          ;;
         *ls-tree*Dockerfile.dev.dockerignore*)
           if [ -f '${ignoreExists}' ]; then
             printf '100644 blob\\n'
@@ -2473,13 +2495,18 @@ void test('deploy.source and deploy.build report and bind root changes', async (
             printf '120000 blob\\n'
           fi
           ;;
-        *ls-tree*Dockerfile.dev*)
-          if [ -f '${dockerfileDevExists}' ]; then
-            printf '100644 blob\\n'
-          elif [ -f '${dockerfileDevSymlink}' ]; then
-            printf '120000 blob\\n'
-          fi
-        ;;
+          *ls-tree*Dockerfile.dev*)
+            if [ -f '${dockerfileDevExists}' ]; then
+              printf '100644 blob\\n'
+            elif [ -f '${dockerfileDevSymlink}' ]; then
+              printf '120000 blob\\n'
+            fi
+          ;;
+          *ls-tree*Dockerfile*)
+            if [ -f '${dockerfileExists}' ]; then
+              printf '100644 blob\\n'
+            fi
+          ;;
       *" clone "*)
         for last; do :; done
         mkdir -p "$last"
@@ -2492,8 +2519,14 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     dockerPath,
     `#!/bin/sh
     echo "$*" >> '${dockerLog}'
-    case "$*" in
-      *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
+        case "$*" in
+          *"RootFS.Layers"*)
+            case "$*" in
+              *"base-source-"*) printf '["sha256:base1","sha256:base2"]\\n' ;;
+              *) printf '["sha256:base1","sha256:base2","sha256:dev"]\\n' ;;
+            esac
+            ;;
+          *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
       *inspect*) echo 'sha256:prev' ;;
     esac
     `,
@@ -2501,6 +2534,66 @@ void test('deploy.source and deploy.build report and bind root changes', async (
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
+  const gcbSocket = path.join(checkout, '.dsh', 'git-broker', 'broker.sock')
+  await mkdir(path.dirname(gcbSocket), { recursive: true })
+  const gcbRequests: Record<string, unknown>[] = []
+  const gcbServer = net.createServer(socket => {
+    let buffer = ''
+    socket.on('data', async (chunk: Buffer) => {
+      buffer += chunk.toString('utf8')
+      const newline = buffer.indexOf('\n')
+      if (newline < 0) {
+        return
+      }
+      const request = JSON.parse(buffer.slice(0, newline)) as Record<string, unknown>
+      gcbRequests.push(request)
+      if (
+        await stat(gcbTimedOut).then(
+          () => true,
+          () => false,
+        )
+      ) {
+        socket.end(
+          `${JSON.stringify({
+            ok: true,
+            stdout: '',
+            stderr: '',
+            exitCode: 0,
+            truncated: false,
+            timedOut: true,
+          })}\n`,
+        )
+        return
+      }
+      const approval = JSON.parse(await readFile(approvalFile, 'utf8')) as {
+        headRefOid: string
+        reviews: unknown[]
+      }
+      socket.end(
+        `${JSON.stringify({
+          ok: true,
+          stdout: JSON.stringify({
+            headRefOid: approval.headRefOid,
+            reviews: approval.reviews,
+          }),
+          stderr: '',
+          exitCode: 0,
+          truncated: false,
+          timedOut: false,
+        })}\n`,
+      )
+    })
+  })
+  await new Promise<void>((resolve, reject) => {
+    gcbServer.once('error', reject)
+    gcbServer.listen(gcbSocket, resolve)
+  })
+  t.after(
+    () =>
+      new Promise<void>(resolve => {
+        gcbServer.close(() => resolve())
+      }),
+  )
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -2516,7 +2609,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     assert.equal(preview.ok, true, JSON.stringify(preview.error))
     assert.equal(
       preview.result,
-      `PR #82 (feat); source ${headSha}; main ${mainSha}; root changes in source: Dockerfile.dev, tools/dev/probe.ts; other root changes in source context (the base image is not rebuilt): entrypoint.sh`,
+      `PR #82 (feat); source ${headSha}; main ${mainSha}; root changes in source: Dockerfile.dev, tools/dev/probe.ts; base root changes in source: entrypoint.sh`,
     )
     const previewId = (preview.data as { previewId?: unknown }).previewId
     assert.equal(typeof previewId, 'string')
@@ -2532,6 +2625,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
       omittedDevRootChanges: 0,
       omittedNonDevRootChanges: 0,
       sourceRootAvailable: true,
+      sourceRootIncludesBase: true,
       sourceRootBlockedReason: null,
       sourceSha: headSha,
       mainSha,
@@ -2543,7 +2637,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     assert.equal(shaPreview.ok, true, JSON.stringify(shaPreview.error))
     assert.equal(
       shaPreview.result,
-      `branch feat; source ${headSha}; main ${mainSha}; root changes in source: Dockerfile.dev, tools/dev/probe.ts; other root changes in source context (the base image is not rebuilt): entrypoint.sh`,
+      `branch feat; source ${headSha}; main ${mainSha}; root changes in source: Dockerfile.dev, tools/dev/probe.ts; base root changes in source: entrypoint.sh; source root unavailable: source-root dev builds require a PR with a human approval`,
     )
     const shaPreviewId = (shaPreview.data as { previewId?: unknown }).previewId
     assert.equal(typeof shaPreviewId, 'string')
@@ -2582,15 +2676,27 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     }
     await writeFile(diffFile, 'Dockerfile.dev\0README.md\0')
     await writeFile(gitLog, '')
+    await writeFile(dockerLog, '')
     const sourceBuilt = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: firstId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: firstId },
     })
     assert.equal(sourceBuilt.ok, true, JSON.stringify(sourceBuilt.error))
     assert.match(
       sourceBuilt.result ?? '',
-      /; root files from source; root changes from source: Dockerfile\.dev, tools\/dev\/probe\.ts; other root changes in source context \(the base image is not rebuilt\): entrypoint\.sh$/u,
+      /; root files from source; root changes from source: Dockerfile\.dev, tools\/dev\/probe\.ts; base root changes from source: entrypoint\.sh$/u,
     )
+    const sourceDocker = await readFile(dockerLog, 'utf8')
+    assert.match(
+      sourceDocker,
+      /build --target base --tag devockr\/idsh:base-source-bbbbbbbb2222 --label idsh\.keep=1 --build-arg NPM_REGISTRY=\S+ /u,
+    )
+    assert.doesNotMatch(sourceDocker, /--tag devockr\/idsh:base /u)
+    assert.match(
+      sourceDocker,
+      /build --tag devockr\/idsh:dev --label idsh\.keep=1 --build-arg BASE=devockr\/idsh:base-source-bbbbbbbb2222 /u,
+    )
+    assert.match(sourceDocker, /image rm devockr\/idsh:base-source-bbbbbbbb2222/u)
     assert.doesNotMatch(await readFile(gitLog, 'utf8'), /checkout --no-overlay/u)
     const legacySecond = await connection.request({ op: 'deploy.build', args: { pr: 82 } })
     assert.equal(legacySecond.ok, true, JSON.stringify(legacySecond.error))
@@ -2611,12 +2717,35 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     if (typeof inheritedId !== 'string') {
       throw new Error('the inherited preview did not return an identity')
     }
-    const unqualified = await connection.request({
+    assert.equal(
+      (inheritedPreview.data as { sourceRootAvailable?: unknown }).sourceRootAvailable,
+      true,
+    )
+    const baseOnlySource = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: inheritedId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: inheritedId },
     })
-    assert.equal(unqualified.ok, false)
-    assert.match(unqualified.error?.message ?? '', /source root requires a preview with dev root/u)
+    assert.equal(baseOnlySource.ok, true, JSON.stringify(baseOnlySource.error))
+    assert.match(
+      baseOnlySource.result ?? '',
+      /; root files from source; base root changes from source: entrypoint\.sh$/u,
+    )
+    await writeFile(diffFile, 'README.md\0')
+    const noRootPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(noRootPreview.ok, true, JSON.stringify(noRootPreview.error))
+    const noRootId = (noRootPreview.data as { previewId?: unknown }).previewId
+    if (typeof noRootId !== 'string') {
+      throw new Error('the no-root preview did not return an identity')
+    }
+    const noRootSource = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: noRootId },
+    })
+    assert.equal(noRootSource.ok, false)
+    assert.match(
+      noRootSource.error?.message ?? '',
+      /source root requires a preview with changed root files/u,
+    )
     const replay = await connection.request({
       op: 'deploy.build',
       args: { pr: 82, root: 'main', previewId: firstId },
@@ -2631,7 +2760,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     assert.match(missing.error?.message ?? '', /a root choice requires the preview/u)
     const mismatch = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: shaPreviewId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: shaPreviewId },
     })
     assert.equal(mismatch.ok, false)
     assert.match(mismatch.error?.message ?? '', /preview does not match this build request/u)
@@ -2656,8 +2785,9 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     assert.equal(withIgnore.ok, true, JSON.stringify(withIgnore.error))
     assert.equal(
       withIgnore.result,
-      `PR #82 (feat); source ${headSha}; main ${mainSha}; other root changes in source context (the base image is not rebuilt): .dockerignore, entrypoint.sh`,
+      `PR #82 (feat); source ${headSha}; main ${mainSha}; base root changes in source: .dockerignore, entrypoint.sh`,
     )
+    assert.equal((withIgnore.data as { sourceRootAvailable?: unknown }).sourceRootAvailable, true)
     assert.deepEqual((withIgnore.data as { devRootChanges?: unknown }).devRootChanges, [])
     assert.deepEqual((withIgnore.data as { nonDevRootChanges?: unknown }).nonDevRootChanges, [
       '.dockerignore',
@@ -2668,8 +2798,9 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     assert.equal(fallback.ok, true, JSON.stringify(fallback.error))
     assert.equal(
       fallback.result,
-      `PR #82 (feat); source ${headSha}; main ${mainSha}; root changes in source: .dockerignore; other root changes in source context (the base image is not rebuilt): entrypoint.sh`,
+      `PR #82 (feat); source ${headSha}; main ${mainSha}; root changes in source: .dockerignore; base root changes in source: entrypoint.sh`,
     )
+    assert.equal((fallback.data as { sourceRootAvailable?: unknown }).sourceRootAvailable, true)
     assert.deepEqual((fallback.data as { devRootChanges?: unknown }).devRootChanges, [
       '.dockerignore',
     ])
@@ -2733,7 +2864,7 @@ void test('deploy.source and deploy.build report and bind root changes', async (
     }
     const deletedBuild = await connection.request({
       op: 'deploy.build',
-      args: { pr: 82, root: 'source', previewId: deletedId },
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: deletedId },
     })
     assert.equal(deletedBuild.ok, false)
     assert.match(
@@ -2778,7 +2909,184 @@ void test('deploy.source and deploy.build report and bind root changes', async (
       (truncatedPreview.data as { sourceRootAvailable?: unknown }).sourceRootAvailable,
       true,
     )
-    assert.doesNotMatch(truncatedPreview.result ?? '', /other root changes/u)
+    assert.doesNotMatch(truncatedPreview.result ?? '', /base root changes/u)
+    await writeFile(diffFile, 'entrypoint.sh\0README.md\0')
+    const approvalPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(approvalPreview.ok, true, JSON.stringify(approvalPreview.error))
+    const approvalId = (approvalPreview.data as { previewId?: unknown }).previewId
+    if (typeof approvalId !== 'string') {
+      throw new Error('the approval preview did not return an identity')
+    }
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'APPROVED',
+            authorAssociation: 'NONE',
+            author: { login: 'coderabbitai' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
+          },
+        ],
+      })}\n`,
+    )
+    const botApproved = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: approvalId },
+    })
+    assert.equal(botApproved.ok, false)
+    assert.match(botApproved.error?.message ?? '', /no human approval/u)
+    const contributorPreview = await connection.request({
+      op: 'deploy.source',
+      args: { pr: 82 },
+    })
+    assert.equal(contributorPreview.ok, true, JSON.stringify(contributorPreview.error))
+    const contributorId = (contributorPreview.data as { previewId?: unknown }).previewId
+    if (typeof contributorId !== 'string') {
+      throw new Error('the contributor preview did not return an identity')
+    }
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'APPROVED',
+            authorAssociation: 'CONTRIBUTOR',
+            author: { login: 'contributor' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
+          },
+        ],
+      })}\n`,
+    )
+    const contributorApproved = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: contributorId },
+    })
+    assert.equal(contributorApproved.ok, false)
+    assert.match(contributorApproved.error?.message ?? '', /no human approval/u)
+    const ackPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(ackPreview.ok, true, JSON.stringify(ackPreview.error))
+    const ackId = (ackPreview.data as { previewId?: unknown }).previewId
+    if (typeof ackId !== 'string') {
+      throw new Error('the acknowledgement preview did not return an identity')
+    }
+    const withoutAck = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', previewId: ackId },
+    })
+    assert.equal(withoutAck.ok, false)
+    assert.match(withoutAck.error?.message ?? '', /updated host-ops confirmation/u)
+    const withdrawnPreview = await connection.request({
+      op: 'deploy.source',
+      args: { pr: 82 },
+    })
+    assert.equal(withdrawnPreview.ok, true, JSON.stringify(withdrawnPreview.error))
+    const withdrawnId = (withdrawnPreview.data as { previewId?: unknown }).previewId
+    if (typeof withdrawnId !== 'string') {
+      throw new Error('the withdrawn-approval preview did not return an identity')
+    }
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'APPROVED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
+          },
+          {
+            state: 'CHANGES_REQUESTED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T01:00:00Z',
+          },
+        ],
+      })}\n`,
+    )
+    const withdrawn = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: withdrawnId },
+    })
+    assert.equal(withdrawn.ok, false)
+    assert.match(withdrawn.error?.message ?? '', /no human approval/u)
+    const reversedPreview = await connection.request({
+      op: 'deploy.source',
+      args: { pr: 82 },
+    })
+    assert.equal(reversedPreview.ok, true, JSON.stringify(reversedPreview.error))
+    const reversedId = (reversedPreview.data as { previewId?: unknown }).previewId
+    if (typeof reversedId !== 'string') {
+      throw new Error('the reversed-withdrawal preview did not return an identity')
+    }
+    await writeFile(
+      approvalFile,
+      `${JSON.stringify({
+        headRefOid: headSha,
+        reviews: [
+          {
+            state: 'CHANGES_REQUESTED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T01:00:00Z',
+          },
+          {
+            state: 'APPROVED',
+            authorAssociation: 'MEMBER',
+            author: { login: 'reviewer' },
+            commit: { oid: headSha },
+            submittedAt: '2026-12-17T00:00:00Z',
+          },
+        ],
+      })}\n`,
+    )
+    const reversedWithdrawn = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: reversedId },
+    })
+    assert.equal(reversedWithdrawn.ok, false)
+    assert.match(reversedWithdrawn.error?.message ?? '', /no human approval/u)
+    await writeFile(gcbTimedOut, '')
+    const timedOutPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(timedOutPreview.ok, true, JSON.stringify(timedOutPreview.error))
+    const timedOutId = (timedOutPreview.data as { previewId?: unknown }).previewId
+    if (typeof timedOutId !== 'string') {
+      throw new Error('the timed-out approval preview did not return an identity')
+    }
+    const timedOut = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: timedOutId },
+    })
+    assert.equal(timedOut.ok, false)
+    assert.match(timedOut.error?.message ?? '', /gcb approval query timed out/u)
+    await unlink(gcbTimedOut)
+    await unlink(dockerfileExists)
+    await writeFile(diffFile, 'Dockerfile\0README.md\0')
+    const deletedDockerfile = await connection.request({
+      op: 'deploy.source',
+      args: { pr: 82 },
+    })
+    assert.equal(deletedDockerfile.ok, true, JSON.stringify(deletedDockerfile.error))
+    const deletedData = deletedDockerfile.data as {
+      sourceRootAvailable?: unknown
+      sourceRootBlockedReason?: unknown
+    }
+    assert.equal(deletedData.sourceRootAvailable, false)
+    assert.match(String(deletedData.sourceRootBlockedReason ?? ''), /Dockerfile/u)
+    assert.ok(gcbRequests.length > 0)
+    assert.ok(
+      gcbRequests.every(
+        request => request['ghAction'] === 'pr:view' && request['path'] === 'devockr/idsh',
+      ),
+    )
   } finally {
     connection.close()
     await broker.close()

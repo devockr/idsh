@@ -548,6 +548,9 @@ function toolFor(
       const effectiveInput = {
         ...input,
         ...(confirmation.root === undefined ? {} : { root: confirmation.root }),
+        ...(confirmation.rootIncludesBase === undefined
+          ? {}
+          : { rootIncludesBase: confirmation.rootIncludesBase }),
         ...(confirmation.previewId === undefined ? {} : { previewId: confirmation.previewId }),
       }
       const endpointForCall = timeoutMs === undefined ? endpoint : { ...endpoint, timeoutMs }
@@ -668,7 +671,7 @@ function warnProtocol(ctx: HostContext, table: Record<string, unknown> | undefin
 /** The person's answer: Run (or a root choice), or the reply they typed instead of choosing. */
 type Confirmation =
   | { ok: false; reply?: string }
-  | { ok: true; root?: 'main' | 'source'; previewId?: string }
+  | { ok: true; root?: 'main' | 'source'; rootIncludesBase?: boolean; previewId?: string }
 
 function previewIdOf(data: unknown): string | undefined {
   if (!isRecord(data)) {
@@ -680,6 +683,10 @@ function previewIdOf(data: unknown): string | undefined {
 
 function sourceRootAvailableOf(data: unknown): boolean {
   return isRecord(data) && data['sourceRootAvailable'] === true
+}
+
+function sourceRootIncludesBaseOf(data: unknown): boolean {
+  return isRecord(data) && data['sourceRootIncludesBase'] === true
 }
 
 /** Whether the source context also carries changed root files outside the dev-root list. */
@@ -732,17 +739,22 @@ async function confirmed(
       blocks.push('The preview above was truncated.')
       if (op.name === ROOT_CHOICE_OP && otherRootChangesOf(resolved.data)) {
         blocks.push(
-          'Other root files changed in the source context as well; the base image is not rebuilt, but a changed recipe may copy them.',
+          sourceRootIncludesBaseOf(resolved.data)
+            ? 'Base root files changed in the source as well; choosing the source root rebuilds a temporary base image and includes them.'
+            : 'Other root files changed in the source context as well; the base image is not rebuilt, but a changed recipe may copy them.',
         )
       }
     }
   }
   const previewId = previewIdOf(resolved?.data)
+  const includesBase = sourceRootIncludesBaseOf(resolved?.data)
   const chooseRoot =
     op.name === ROOT_CHOICE_OP && previewId !== undefined && sourceRootAvailableOf(resolved?.data)
   if (chooseRoot) {
     blocks.push(
-      `The source changes the dev root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to use the source's root surface for this dev build.`,
+      includesBase
+        ? `The source changes the root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to build a temporary base image and the dev image from the source's root surface. The source's root files (Dockerfile, entrypoint, tools) run as root in the deployed container, and the PR needs an approval from a repository owner, member or collaborator on its current head.`
+        : `The source changes the dev root surface. Choose "${USE_MAIN_ROOT}" to build with main's root surface (those changes are ignored), or "${USE_SOURCE_ROOT}" to use the source's root surface for this dev build.`,
     )
     blocks.push('Choose one option to proceed; a typed reply is not an approval.')
   } else {
@@ -762,8 +774,9 @@ async function confirmed(
               },
               {
                 label: USE_SOURCE_ROOT,
-                description:
-                  "Use the source's Dockerfile.dev and root context; the base image itself is not rebuilt.",
+                description: includesBase
+                  ? "Build a temporary base and the dev image from the source's root surface; the main base tag stays untouched."
+                  : "Use the source's Dockerfile.dev and root context; the base image itself is not rebuilt.",
               },
               { label: CANCEL_OPTION },
             ]
@@ -779,9 +792,11 @@ async function confirmed(
     const selected = item?.selected ?? []
     const picked = selected.filter(entry => entry === USE_MAIN_ROOT || entry === USE_SOURCE_ROOT)
     if (picked.length === 1 && !selected.includes(CANCEL_OPTION)) {
+      const root = picked[0] === USE_SOURCE_ROOT ? 'source' : 'main'
       return {
         ok: true,
-        root: picked[0] === USE_SOURCE_ROOT ? 'source' : 'main',
+        root,
+        ...(root === 'source' && includesBase ? { rootIncludesBase: true } : {}),
         previewId,
       }
     }

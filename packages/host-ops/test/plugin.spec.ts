@@ -952,7 +952,12 @@ void test('a build with source root changes offers main root or the PR root', as
     },
   ]
   const describe = `${JSON.stringify({ ok: true, result: JSON.stringify(table) })}\n`
-  const run = async (selected: readonly string[], custom?: string, truncated = false) => {
+  const run = async (
+    selected: readonly string[],
+    custom?: string,
+    truncated = false,
+    includesBase = true,
+  ) => {
     const broker = await fakeBroker(request => {
       if (request.op === 'ops.describe') {
         return describe
@@ -961,13 +966,14 @@ void test('a build with source root changes offers main root or the PR root', as
         return `${JSON.stringify({
           ok: true,
           result:
-            'PR #82 (feat); source bbbbbbbb22222222222222222222222222222222; main aaaaaaaa11111111111111111111111111111111; root changes in source: Dockerfile.dev; other root changes in source context (the base image is not rebuilt): entrypoint.sh',
+            'PR #82 (feat); source bbbbbbbb22222222222222222222222222222222; main aaaaaaaa11111111111111111111111111111111; root changes in source: Dockerfile.dev; base root changes in source: entrypoint.sh',
           data: {
             previewId: 'preview-1',
             rootChanges: ['Dockerfile.dev', 'entrypoint.sh'],
             devRootChanges: ['Dockerfile.dev'],
             nonDevRootChanges: ['entrypoint.sh'],
             sourceRootAvailable: true,
+            ...(includesBase ? { sourceRootIncludesBase: true } : {}),
             sourceRootBlockedReason: null,
           },
           ...(truncated ? { truncated: true } : {}),
@@ -1001,6 +1007,7 @@ void test('a build with source root changes offers main root or the PR root', as
   assert.deepEqual(source.requests[2]?.args, {
     pr: 82,
     root: 'source',
+    rootIncludesBase: true,
     previewId: 'preview-1',
   })
   const asked = (
@@ -1013,12 +1020,12 @@ void test('a build with source root changes offers main root or the PR root', as
     asked?.question ?? '',
     /source bbbbbbbb22222222222222222222222222222222; main aaaaaaaa11111111111111111111111111111111/u,
   )
-  assert.match(
-    asked?.question ?? '',
-    /other root changes in source context \(the base image is not rebuilt\): entrypoint\.sh/u,
-  )
+  assert.match(asked?.question ?? '', /base root changes in source: entrypoint\.sh/u)
   assert.match(asked?.question ?? '', /Use main root/u)
   assert.match(asked?.question ?? '', /Use PR source root/u)
+  assert.match(asked?.question ?? '', /build a temporary base image/u)
+  assert.match(asked?.question ?? '', /run as root in the deployed container/u)
+  assert.match(asked?.question ?? '', /approval from a repository owner, member or collaborator/u)
   assert.deepEqual(
     asked?.options?.map(option => option.label),
     ['Use main root', 'Use PR source root', 'Cancel'],
@@ -1031,14 +1038,25 @@ void test('a build with source root changes offers main root or the PR root', as
       | undefined
   )?.[0]
   assert.match(truncatedAsked?.question ?? '', /The preview above was truncated/u)
-  assert.match(
-    truncatedAsked?.question ?? '',
-    /Other root files changed in the source context as well/u,
-  )
+  assert.match(truncatedAsked?.question ?? '', /Base root files changed in the source as well/u)
   assert.deepEqual(
     truncatedAsked?.options?.map(option => option.label),
     ['Use main root', 'Use PR source root', 'Cancel'],
   )
+  const legacy = await run(['Use PR source root'], undefined, false, false)
+  assert.equal(legacy.failure, '')
+  assert.deepEqual(legacy.requests[2]?.args, {
+    pr: 82,
+    root: 'source',
+    previewId: 'preview-1',
+  })
+  const legacyAsked = (
+    legacy.asks[0]?.['questions'] as
+      | Array<{ question: string; options?: Array<{ label: string }> }>
+      | undefined
+  )?.[0]
+  assert.match(legacyAsked?.question ?? '', /dev root surface/u)
+  assert.doesNotMatch(legacyAsked?.question ?? '', /temporary base image/u)
 
   const main = await run(['Use main root'])
   assert.equal(main.failure, '')
@@ -1132,7 +1150,7 @@ void test('a preview without root changes keeps the plain Run confirmation', asy
   }
 })
 
-void test('source root is not offered without a preview identity or a dev root change', async () => {
+void test('source root is not offered without a preview identity or source-root eligibility', async () => {
   const table = [
     {
       name: 'deploy.build',
@@ -1192,17 +1210,14 @@ void test('source root is not offered without a preview identity or a dev root c
   )
   assert.deepEqual(noIdentity.requests[2]?.args, { pr: 82 })
 
-  const inherited = await run(
-    'PR #82 (feat); other root changes in source context (the base image is not rebuilt): entrypoint.sh',
-    {
-      previewId: 'preview-3',
-      rootChanges: ['entrypoint.sh'],
-      devRootChanges: [],
-      nonDevRootChanges: ['entrypoint.sh'],
-      sourceRootAvailable: false,
-      sourceRootBlockedReason: null,
-    },
-  )
+  const inherited = await run('PR #82 (feat); base root changes in source: entrypoint.sh', {
+    previewId: 'preview-3',
+    rootChanges: ['entrypoint.sh'],
+    devRootChanges: [],
+    nonDevRootChanges: ['entrypoint.sh'],
+    sourceRootAvailable: false,
+    sourceRootBlockedReason: null,
+  })
   const inheritedQuestion = (
     inherited.asks[0]?.['questions'] as
       | Array<{ question: string; options?: Array<{ label: string }> }>
@@ -1212,10 +1227,7 @@ void test('source root is not offered without a preview identity or a dev root c
     inheritedQuestion?.options?.map(option => option.label),
     ['Run', 'Cancel'],
   )
-  assert.match(
-    inheritedQuestion?.question ?? '',
-    /other root changes in source context \(the base image is not rebuilt\)/u,
-  )
+  assert.match(inheritedQuestion?.question ?? '', /base root changes in source: entrypoint\.sh/u)
   assert.deepEqual(inherited.requests[2]?.args, { pr: 82, previewId: 'preview-3' })
 })
 

@@ -49,15 +49,22 @@ the deployment's to mount; this package names nothing else.
     "Run" option confirms it. A free-text answer is a reply, not an approval — the person may be
     asking what the operation does — so it leaves the host untouched and is passed back in the error,
     where the assistant can answer it and ask again. Cancel, a skipped question and an empty answer
-    behave the same. When a `deploy.build` preview reports changed dev root files and a preview
+    behave the same. When a `deploy.build` preview reports changed root files and a preview
     identity, the question offers "Use main root" and "Use PR source root" instead of Run; the
     selected root and preview identity are passed to the broker internally and are not tool
-    arguments. Other root changes in the source context are reported but do not offer the
-    source-root choice; previews without a preview identity or without source-root eligibility
-    fall back to the plain Run/Cancel question. The preview text, including the pinned source and
-    main revisions, is shown in the question so the person approves the commit being built. If
-    that text was truncated, the question says so; for an eligible source root it also restates
-    the other-root-changes warning from the structured data so the notice cannot be lost.
+    arguments. Choosing the source root builds a temporary base image from the source's
+    `Dockerfile` and then `:dev`, without replacing `:base`; the prompt names that the source's
+    root files run as root in the deployed container and that the PR needs an approval from a
+    repository owner, member or collaborator on its current head. Previews without a preview identity or
+    without source-root eligibility fall back to the plain Run/Cancel question. The preview text,
+    including the pinned source and main revisions, is shown in the question so the person
+    approves the commit being built. If that text was truncated, the question says so; for an
+    eligible source root it also restates the base-root-changes warning from the structured data
+    so the notice cannot be lost.
+    The preview's `sourceRootIncludesBase` field selects the description: when true the tool also
+    sends the internal `rootIncludesBase` acknowledgement, which the new broker requires for a
+    source-root build. Against an older broker without that field the legacy dev-root text is
+    shown and no acknowledgement is sent.
 
 ## Long deploys as jobs
 

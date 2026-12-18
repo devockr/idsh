@@ -28,6 +28,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
+import { connect } from 'node:net'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -994,8 +995,8 @@ const BUILD_COMMAND = 'pnpm install --frozen-lockfile && pnpm build'
 
 /** The image that carries node and pnpm for the build step, and the parent of :dev. */
 const BUILD_BASE_IMAGE = 'devockr/idsh:base'
-/** The container a dev build runs in: the base image itself, by the same tag. */
-const BUILD_CONTAINER = BUILD_BASE_IMAGE
+/** A failed or aborted build still gets its own bounded, signal-free chance to drop the temp base. */
+const TEMP_BASE_CLEANUP_TIMEOUT_MS = 30_000
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
 /** Where a dev build takes the root surface from; base and main builds keep main's. */
@@ -2799,7 +2800,7 @@ export const OPS: readonly OpDefinition[] = [
         }
         if (source.nonDevRootChanges.length > 0 || source.omittedNonDevRootChanges > 0) {
           parts.push(
-            `other root changes in source context (the base image is not rebuilt): ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
+            `base root changes in source: ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
           )
         }
       }
@@ -2817,6 +2818,7 @@ export const OPS: readonly OpDefinition[] = [
           omittedDevRootChanges: source.omittedDevRootChanges,
           omittedNonDevRootChanges: source.omittedNonDevRootChanges,
           sourceRootAvailable: source.sourceRootAvailable,
+          sourceRootIncludesBase: source.sourceRootAvailable,
           sourceRootBlockedReason: source.sourceRootBlockedReason,
           sourceSha: source.sha,
           mainSha: source.mainSha,
@@ -2865,10 +2867,23 @@ export const OPS: readonly OpDefinition[] = [
       // `root` is internal: the host-ops confirmation sets it after the person chooses between
       // main's root surface and the source's; `previewId` binds that choice to the preview the
       // person answered. Both are deliberately absent from the input schema.
-      rejectUnknown(args, ['pr', 'sha', 'log', 'target', 'root', 'previewId', 'timeoutMs'])
+      rejectUnknown(args, [
+        'pr',
+        'sha',
+        'log',
+        'target',
+        'root',
+        'rootIncludesBase',
+        'previewId',
+        'timeoutMs',
+      ])
       const log = optionalLog(args)
       const target = args['target'] === undefined ? 'dev' : choice(args, 'target', BUILD_TARGETS)
       const root = args['root'] === undefined ? 'main' : choice(args, 'root', ROOT_SOURCES)
+      const rootIncludesBase = args['rootIncludesBase']
+      if (rootIncludesBase !== undefined && rootIncludesBase !== true) {
+        throw new BrokerFault('bad-argument', 'rootIncludesBase must be true when present')
+      }
       const previewId = args['previewId']
       if (previewId !== undefined && (typeof previewId !== 'string' || previewId === '')) {
         throw new BrokerFault('bad-argument', 'previewId must be a non-empty string')
@@ -2886,6 +2901,12 @@ export const OPS: readonly OpDefinition[] = [
         throw new BrokerFault(
           'bad-argument',
           'target base builds main; root source is not available',
+        )
+      }
+      if (root === 'source' && rootIncludesBase !== true) {
+        throw new BrokerFault(
+          'unavailable',
+          'source-root dev builds build a temporary base from the source; refresh the preview and use the updated host-ops confirmation',
         )
       }
       const bound = buildBound(args)
@@ -2925,19 +2946,23 @@ export const OPS: readonly OpDefinition[] = [
         throw new BrokerFault(
           'unavailable',
           source.sourceRootBlockedReason === null
-            ? 'source root requires a preview with dev root changes; preview again before building'
+            ? 'source root requires a preview with changed root files; preview again before building'
             : `source root is unavailable: ${source.sourceRootBlockedReason}`,
         )
       }
+      if (root === 'source') {
+        await withinBound(bound, deadline, () => requireHumanApproval(ctx, args, source, deadline))
+      }
       const mainSha = source.mainSha
-      const { previous, failed } = await withinBound(bound, deadline, () =>
+      const { previous, failed, notes } = await withinBound(bound, deadline, () =>
         buildInto(ctx, source, deadline, log, target, root),
       )
       return target === 'base'
         ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
         : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
             buildRootNote(source, root) +
-            reapNote(failed)
+            reapNote(failed) +
+            buildNotesNote(notes)
     },
   },
   {
@@ -2992,7 +3017,7 @@ export const OPS: readonly OpDefinition[] = [
           'main moved since the preview; preview again before building',
         )
       }
-      const { previous, failed } = await withinBound(bound, deadline, () =>
+      const { previous, failed, notes } = await withinBound(bound, deadline, () =>
         buildInto(ctx, source, deadline, log),
       )
       const before = await existingContainerId(ctx)
@@ -3000,7 +3025,8 @@ export const OPS: readonly OpDefinition[] = [
       return {
         text:
           `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; recreating from it; previous image ${previous}` +
-          reapNote(failed),
+          reapNote(failed) +
+          buildNotesNote(notes),
         after: async () => {
           const composeExit = await composeDetached(ctx, checkout, ['up', '-d', '--no-build'])
           await verifyRecreate(ctx, checkout, { before, composeExit }, { expectImage })
@@ -3813,11 +3839,18 @@ async function resolveBuildSource(
   }
   const branch = heads.find(entry => entry.sha === matches[0])?.ref.replace(/^refs\/heads\//u, '')
   const roots = await changedRootSurface(ctx, matches[0] ?? '', main, deadline)
+  const blocked = roots.sourceRootAvailable
+    ? {
+        ...roots,
+        sourceRootAvailable: false,
+        sourceRootBlockedReason: 'source-root dev builds require a PR with a human approval',
+      }
+    : roots
   return {
     sha: matches[0] ?? '',
     mainSha: main,
     label: branch === undefined ? 'an origin branch' : `branch ${branch}`,
-    ...roots,
+    ...blocked,
   }
 }
 
@@ -3957,17 +3990,23 @@ async function changedRootSurface(
     const devRootChanges = rootChanges.filter(file => isDevRootFile(file, ignoreFallback))
     const nonDevRootChanges = rootChanges.filter(file => !isDevRootFile(file, ignoreFallback))
     const bounded = boundRootChanges(rootChanges, devRootChanges, nonDevRootChanges)
+    const dockerfileBlocked =
+      rootChanges.includes('Dockerfile') &&
+      !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile', deadline))
     const dockerfileDevBlocked =
       rootChanges.includes('Dockerfile.dev') &&
       !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile.dev', deadline))
     return {
       ...bounded,
       sourceRootAvailable:
+        !dockerfileBlocked &&
         !dockerfileDevBlocked &&
-        (bounded.devRootChanges.length > 0 || bounded.omittedDevRootChanges > 0),
-      sourceRootBlockedReason: dockerfileDevBlocked
-        ? 'the source deletes Dockerfile.dev or makes it a non-file'
-        : null,
+        (rootChanges.length > 0 || bounded.omittedRootChanges > 0),
+      sourceRootBlockedReason: dockerfileBlocked
+        ? 'the source deletes Dockerfile or makes it a non-file'
+        : dockerfileDevBlocked
+          ? 'the source deletes Dockerfile.dev or makes it a non-file'
+          : null,
     }
   } catch (error) {
     if (error instanceof BrokerFault && error.code === 'timeout') {
@@ -3998,7 +4037,7 @@ const rootChangesNote = (source: BuildSource, root: RootSource): string => {
   }
   if (source.nonDevRootChanges.length > 0 || source.omittedNonDevRootChanges > 0) {
     parts.push(
-      `; other root changes in source context (the base image is not rebuilt): ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
+      `; base root changes from source: ${formatRootPaths(source.nonDevRootChanges, source.omittedNonDevRootChanges)}`,
     )
   }
   return parts.join('')
@@ -4020,7 +4059,7 @@ async function resolveMainSource(ctx: OpContext, deadline: number): Promise<Buil
   return mainSource(main)
 }
 
-/** Prepare, build and clean up; returns the previous image and what the sweep could not remove. */
+/** Prepare, build and clean up; returns the previous image, sweep failures and build notes. */
 async function buildInto(
   ctx: OpContext,
   source: BuildSource,
@@ -4028,25 +4067,256 @@ async function buildInto(
   logId: string | undefined,
   target: 'dev' | 'base' = 'dev',
   root: RootSource = 'main',
-): Promise<{ previous?: string; failed: readonly string[] }> {
+): Promise<{ previous?: string; failed: readonly string[]; notes: readonly string[] }> {
   const dir = await prepareBuildSource(ctx, source, deadline, root)
   try {
     if (target === 'base') {
       await buildImage(ctx, dir, deadline, logId, 'base')
-      return { failed: [] }
+      return { failed: [], notes: [] }
     }
+    // A source-root dev build needs the PR's own base stage; build it into a temporary tag so the
+    // shared :base tag keeps naming main's base for every other build and for rollback.
+    const sourceBase =
+      root === 'source' ? `${BUILD_BASE_IMAGE}-source-${source.sha.slice(0, 12)}` : undefined
     // Recorded before the build, so the tag moving is what makes this the rollback target.
     const previous = await recordRollback(ctx, deadline)
-    await buildImage(ctx, dir, deadline, logId, target)
+    const notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
     const failed = await reapImages(ctx, previous, deadline).catch((error: unknown) => [
       messageOf(error),
     ])
-    return { previous, failed }
+    return { previous, failed, notes }
   } finally {
     // Best effort: a cleanup failure must not turn a tagged image into an error.
     await rm(dir, { recursive: true, force: true }).catch(() => null)
+  }
+}
+
+const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
+const HUMAN_REVIEW_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+const PR_REVIEWS_JQ =
+  '{headRefOid, reviews: [.reviews[] | {state, authorAssociation, commit: {oid: .commit.oid}, author: {login: .author.login}, submittedAt}]}'
+
+const recordOf = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined
+
+/**
+ * Read the PR and its reviews through the gcb host socket, not through the dsh container: a dev
+ * image can be replaced by a previously authorized PR, so its gcb client is not a trust anchor.
+ */
+function gcbPrView(
+  socketPath: string,
+  repo: string,
+  pr: number,
+  deadline: number,
+): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ path: socketPath })
+    socket.setEncoding('utf8')
+    let buffer = ''
+    let settled = false
+    const budget = Math.max(1, remaining(deadline))
+    const timer = setTimeout(() => {
+      fail(
+        new BrokerFault(
+          'timeout',
+          `the gcb approval query did not answer within ${String(budget)}ms`,
+        ),
+      )
+    }, budget)
+    function fail(error: Error): void {
+      if (settled) {
+        return
+      }
+      settled = true
+      clearTimeout(timer)
+      socket.destroy()
+      reject(error)
+    }
+    function finish(value: Record<string, unknown>): void {
+      if (settled) {
+        return
+      }
+      settled = true
+      clearTimeout(timer)
+      socket.destroy()
+      resolve(value)
+    }
+    socket.on('connect', () => {
+      socket.write(
+        `${JSON.stringify({
+          op: 'action',
+          host: 'github.com',
+          path: repo,
+          ghAction: 'pr:view',
+          values: { number: pr, json: 'headRefOid,reviews', jq: PR_REVIEWS_JQ },
+          session: 'gh',
+          pid: process.pid,
+        })}\n`,
+      )
+    })
+    socket.on('data', (chunk: string) => {
+      buffer += chunk
+      const newline = buffer.indexOf('\n')
+      if (newline < 0) {
+        return
+      }
+      try {
+        const message = recordOf(JSON.parse(buffer.slice(0, newline)))
+        if (message === undefined) {
+          fail(new Error('gcb approval query returned a malformed response'))
+          return
+        }
+        if (message['ok'] !== true) {
+          fail(
+            new Error(
+              `gcb refused the approval query: ${typeof message['reason'] === 'string' ? message['reason'] : 'no reason'}`,
+            ),
+          )
+          return
+        }
+        if (message['timedOut'] === true) {
+          fail(new BrokerFault('timeout', 'the gcb approval query timed out'))
+          return
+        }
+        if (message['truncated'] === true) {
+          fail(new Error('gcb approval query output was truncated'))
+          return
+        }
+        if (message['exitCode'] !== 0) {
+          fail(
+            new Error(
+              `gcb approval query exited with code ${typeof message['exitCode'] === 'number' ? String(message['exitCode']) : 'unknown'}`,
+            ),
+          )
+          return
+        }
+        const stdout = message['stdout']
+        if (typeof stdout !== 'string' || stdout === '') {
+          fail(new Error('gcb approval query returned no output'))
+          return
+        }
+        const view = recordOf(JSON.parse(stdout))
+        if (view === undefined) {
+          fail(new Error('gcb approval query returned unreadable JSON'))
+          return
+        }
+        finish(view)
+      } catch (error) {
+        fail(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+    socket.on('error', error => {
+      fail(new Error(`could not reach the gcb socket at ${socketPath}: ${messageOf(error)}`))
+    })
+    socket.on('close', () => {
+      fail(new Error('the gcb socket closed before answering the approval query'))
+    })
+  })
+}
+
+/**
+ * A source-root dev build runs the PR's root files as root in the deployment. Only a PR with an
+ * approving review from a repository owner/member/collaborator on its current head may take that
+ * path. The check is redone at build time, uses each reviewer's latest review, and reads through
+ * the host-side gcb socket so the replaceable dsh image cannot authorize a later build.
+ */
+async function requireHumanApproval(
+  ctx: OpContext,
+  args: Record<string, unknown>,
+  source: BuildSource,
+  deadline: number,
+): Promise<void> {
+  const pr = args['pr']
+  if (typeof pr !== 'number' || !Number.isInteger(pr) || pr < 1) {
+    throw new BrokerFault(
+      'unavailable',
+      'a source-root dev build requires the PR number so its human approval can be checked',
+    )
+  }
+  // The repository always comes from the checkout's origin; a probe setting must not redirect the
+  // approval lookup for the code this build actually checks out.
+  const remote = await git(ctx, ['remote', 'get-url', 'origin'], {
+    stdoutOnly: true,
+    timeoutMs: remaining(deadline),
+  }).catch(() => '')
+  const cleaned = remote.trim().replace(/\.git$/u, '')
+  const match = /github\.com[/:]([^/\s]+\/[^/\s]+)$/u.exec(cleaned)
+  const repo = match?.[1]
+  if (repo === undefined || !GITHUB_REPO_PATTERN.test(repo)) {
+    throw new BrokerFault(
+      'unavailable',
+      'a source-root dev build requires a GitHub origin to verify the PR approval',
+    )
+  }
+  const socketPath = path.join(requireCheckout(ctx), '.dsh', 'git-broker', 'broker.sock')
+  let view: Record<string, unknown>
+  try {
+    view = await gcbPrView(socketPath, repo, pr, deadline)
+  } catch (error) {
+    if (error instanceof BrokerFault && error.code === 'timeout') {
+      throw error
+    }
+    throw new BrokerFault(
+      'unavailable',
+      `could not verify PR approval through gcb: ${messageOf(error)}`,
+    )
+  }
+  const head = typeof view['headRefOid'] === 'string' ? view['headRefOid'] : ''
+  if (head === '') {
+    throw new BrokerFault('unavailable', `PR #${String(pr)} approval check returned no head commit`)
+  }
+  if (head !== source.sha) {
+    throw new BrokerFault(
+      'unavailable',
+      `PR #${String(pr)} head is ${head}, not the pinned ${source.sha}; preview again before building`,
+    )
+  }
+  const rawReviews: unknown = view['reviews']
+  const reviews: readonly unknown[] = Array.isArray(rawReviews) ? rawReviews : []
+  const latest = new Map<string, { at: string; order: number; review: Record<string, unknown> }>()
+  reviews.forEach((item, order) => {
+    const review = recordOf(item)
+    if (review === undefined) {
+      return
+    }
+    const author = recordOf(review['author'])
+    const login = typeof author?.['login'] === 'string' ? author['login'] : ''
+    if (login === '') {
+      return
+    }
+    const at = typeof review['submittedAt'] === 'string' ? review['submittedAt'] : ''
+    const previous = latest.get(login)
+    if (
+      previous === undefined ||
+      at > previous.at ||
+      (at === previous.at && order > previous.order)
+    ) {
+      latest.set(login, { at, order, review })
+    }
+  })
+  const approved = [...latest.values()].some(({ review }) => {
+    if (review['state'] !== 'APPROVED') {
+      return false
+    }
+    const author = recordOf(review['author'])
+    const login = typeof author?.['login'] === 'string' ? author['login'] : ''
+    const association =
+      typeof review['authorAssociation'] === 'string' ? review['authorAssociation'] : ''
+    const commit = recordOf(review['commit'])
+    return (
+      login !== '' &&
+      !login.endsWith('[bot]') &&
+      HUMAN_REVIEW_ASSOCIATIONS.has(association) &&
+      commit?.['oid'] === source.sha
+    )
+  })
+  if (!approved) {
+    throw new BrokerFault(
+      'unavailable',
+      `PR #${String(pr)} has no human approval on its current head ${source.sha}; approve the PR with a repository owner, member or collaborator and preview again before a source-root dev build`,
+    )
   }
 }
 
@@ -4066,7 +4336,9 @@ async function prepareBuildSource(
   try {
     await git(
       ctx,
-      ['clone', '--quiet', '--no-checkout', checkout, dir],
+      // The PR-controlled worker can write the clone; never let it share object files with the
+      // authoritative deployment checkout through Git's local hard-link optimization.
+      ['clone', '--quiet', '--no-hardlinks', '--no-checkout', checkout, dir],
       { timeoutMs: remaining(deadline) },
       root,
     )
@@ -4235,6 +4507,10 @@ function reapNote(failed: readonly string[]): string {
   return failed.length === 0 ? '' : `; the image sweep did not finish: ${failed.join('; ')}`
 }
 
+function buildNotesNote(notes: readonly string[]): string {
+  return notes.length === 0 ? '' : `; ${notes.join('; ')}`
+}
+
 /** The optional log id a caller picks, so its job can follow exactly this build. */
 /**
  * The caller's bound for one build, kept inside what the broker will hold open. A cold `:dev` needs
@@ -4305,7 +4581,8 @@ async function buildImage(
   deadline: number,
   logId: string | undefined,
   target: 'dev' | 'base' = 'dev',
-): Promise<void> {
+  sourceBase?: string,
+): Promise<readonly string[]> {
   // One file per build: a job follows exactly the log its own call writes.
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
   // Create the log before the first program: a silent failure still leaves the file behind.
@@ -4320,10 +4597,7 @@ async function buildImage(
   const user = uid === undefined || gid === undefined ? undefined : `${String(uid)}:${String(gid)}`
   const registry = process.env['NPM_REGISTRY'] ?? 'https://registry.npmmirror.com/'
   const cidFile = path.join(dir, 'container.cid')
-  if (target === 'base') {
-    // The base stage needs only the root surface, not a compiled tree: the dev build is what runs
-    // the container. It does carry the keep label — a host prune respects that — and the dev sweep
-    // keeps the base id explicitly, because removing it would untag :base under the next build.
+  const buildBase = async (tag: string, keep: boolean): Promise<void> => {
     await docker(
       ctx,
       [
@@ -4331,9 +4605,8 @@ async function buildImage(
         '--target',
         'base',
         '--tag',
-        BUILD_BASE_IMAGE,
-        '--label',
-        KEEP_LABEL,
+        tag,
+        ...(keep ? ['--label', KEEP_LABEL] : []),
         '--build-arg',
         `NPM_REGISTRY=${registry}`,
         '--file',
@@ -4343,60 +4616,89 @@ async function buildImage(
       'tail',
       { timeoutMs: remaining(deadline), logPath },
     )
-    return
   }
+  if (target === 'base') {
+    // The base stage needs only the root surface, not a compiled tree: the dev build is what runs
+    // the container. It does carry the keep label — a host prune respects that — and the dev sweep
+    // keeps the base id explicitly, because removing it would untag :base under the next build.
+    await buildBase(BUILD_BASE_IMAGE, true)
+    return []
+  }
+  const notes: string[] = []
+  const devBase = sourceBase ?? BUILD_BASE_IMAGE
   // The image's entrypoint is dsh itself; without --entrypoint the command would be handed to it
   // as dsh arguments and boot a second server. --user keeps the mounted tree owned by the broker's
   // uid, since --entrypoint bypasses the entrypoint's own setpriv drop. Not a Windows target: the
   // broker runs on the host as the same POSIX user that owns the checkout.
   try {
+    if (sourceBase !== undefined) {
+      // Labelled so a cleanup failure or interrupted build stays visible to the next image sweep.
+      await buildBase(sourceBase, true)
+    }
+    try {
+      await docker(
+        ctx,
+        [
+          'run',
+          '--rm',
+          '--cidfile',
+          cidFile,
+          '--entrypoint',
+          'sh',
+          ...(user === undefined ? [] : ['--user', user]),
+          '-v',
+          `${dir}:/src`,
+          '-w',
+          '/src',
+          '-e',
+          `npm_config_registry=${registry}`,
+          devBase,
+          '-c',
+          BUILD_COMMAND,
+        ],
+        'tail',
+        { timeoutMs: remaining(deadline), logPath },
+      )
+    } catch (error) {
+      // A killed client does not stop its container: remove the one this run started, with a
+      // context that is not the aborted one (that would cancel the cleanup too).
+      const cid = await readFile(cidFile, 'utf8').catch(() => null)
+      if (cid !== null && cid.trim() !== '') {
+        const cleanup = { ...ctx, signal: undefined }
+        await docker(cleanup, ['rm', '--force', cid.trim()]).catch(() => null)
+      }
+      throw error
+    }
     await docker(
       ctx,
       [
-        'run',
-        '--rm',
-        '--cidfile',
-        cidFile,
-        '--entrypoint',
-        'sh',
-        ...(user === undefined ? [] : ['--user', user]),
-        '-v',
-        `${dir}:/src`,
-        '-w',
-        '/src',
-        '-e',
-        `npm_config_registry=${registry}`,
-        BUILD_CONTAINER,
-        '-c',
-        BUILD_COMMAND,
+        'build',
+        '--tag',
+        BUILD_IMAGE,
+        // Retention: the previous :dev image becomes untagged, and a prune keeps this one.
+        '--label',
+        KEEP_LABEL,
+        ...(sourceBase === undefined ? [] : ['--build-arg', `BASE=${sourceBase}`]),
+        '--file',
+        path.join(dir, 'Dockerfile.dev'),
+        dir,
       ],
       'tail',
       { timeoutMs: remaining(deadline), logPath },
     )
-  } catch (error) {
-    // A killed client does not stop its container: remove the one this run started, with a context
-    // that is not the aborted one (that would cancel the cleanup too).
-    const cid = await readFile(cidFile, 'utf8').catch(() => null)
-    if (cid !== null && cid.trim() !== '') {
+  } finally {
+    if (sourceBase !== undefined) {
       const cleanup = { ...ctx, signal: undefined }
-      await docker(cleanup, ['rm', '--force', cid.trim()]).catch(() => null)
+      await docker(cleanup, ['image', 'rm', sourceBase], 'tail', {
+        timeoutMs: TEMP_BASE_CLEANUP_TIMEOUT_MS,
+      }).catch(async (error: unknown) => {
+        notes.push(`temporary base ${sourceBase} could not be removed: ${messageOf(error)}`)
+        await appendFile(
+          logPath,
+          `could not remove temporary base ${sourceBase}: ${messageOf(error)}\n`,
+        ).catch(() => null)
+      })
     }
-    throw error
   }
-  await docker(
-    ctx,
-    [
-      'build',
-      '--tag',
-      BUILD_IMAGE,
-      // Retention: the previous :dev image becomes untagged, and a prune keeps this one.
-      '--label',
-      KEEP_LABEL,
-      '--file',
-      path.join(dir, 'Dockerfile.dev'),
-      dir,
-    ],
-    'tail',
-    { timeoutMs: remaining(deadline), logPath },
-  )
+  return notes
 }

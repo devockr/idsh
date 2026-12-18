@@ -12,13 +12,17 @@ with a small set of validated arguments.
 
 ```text
 idsh-host --socket <path> --audit <path> [--log-dir <dir>] [--proc-dir <dir>]
-         [--container <name>] [--docker <path>] [--git <path>]
-         [--ip <path>] [--ss <path>] [--pnpm <path>] [--npm <path>] [--checkout <dir>]
-         [--gcb-checkout <dir>] [--gcb-compose <file>] [--gcb-probe-repo <owner/name>]
+           [--container <name>] [--docker <path>] [--git <path>]
+           [--ip <path>] [--ss <path>] [--pnpm <path>] [--npm <path>] [--checkout <dir>]
+           [--gcb-checkout <dir>] [--gcb-compose <file>] [--gcb-probe-repo <owner/name>]
 ```
 
 Both paths belong **outside every bind mount**, and the host's scheduler is what keeps the process
 alive:
+
+Source-root dev builds read PR approvals through the host-side gcb socket at
+`<checkout>/.dsh/git-broker/broker.sock`. Main-root builds do not need gcb. Endpoint hardening is
+tracked separately (see #185).
 
 A user unit, so the broker runs as the same uid the socket is for:
 
@@ -164,21 +168,38 @@ the dev sweep keeps the base id explicitly, so a later `target: dev` build still
 When the requested source changes root entries, `deploy.source` reports the changed paths as
 structured preview data beside its text: `previewId`, all `rootChanges`, the `devRootChanges`
 (`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, `tools/dev/`) and the `nonDevRootChanges`
-(other context files such as `entrypoint.sh` and `Dockerfile`; the base image is not rebuilt,
-though a changed recipe may copy them). The person
+(other context files such as `entrypoint.sh` and `Dockerfile`). The person
 then chooses main's root or the source's root in the `deploy.build` confirmation, bound to that
 `previewId`; both the selected root and the identity are internal build arguments, not schema
-fields. Only `devRootChanges` justify the source-root choice, and a source-root build reports
-the other root changes without claiming exclusion. A missing, mismatched, or already consumed
+fields. Choosing the source root for a dev build builds the source's `Dockerfile` base into a
+temporary tag, builds `Dockerfile.dev` from that base into `:dev`, and removes the temporary tag;
+`:base` stays main's. The source root choice is available whenever any root entry changed, not
+only when the dev root changed. The preview data carries `sourceRootIncludesBase: true` when that
+is the mode; the plugin returns the internal `rootIncludesBase: true` acknowledgement with the
+chosen source root, and the broker refuses a source-root request without it, so an older plugin's
+"base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
+PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
+associations do not count); the broker verifies it through the host-side `gcb` socket at
+`<checkout>/.dsh/git-broker/broker.sock`, uses each reviewer's latest review, and resolves the
+repository from the checkout's `origin`.
+The gcb action's exit code, timeout and truncation are checked before its JSON is trusted, and a
+query that exceeds the build deadline is reported as the build's timeout.
+A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
-`Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
+`Dockerfile` or `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
   <sha>`), and the structured data carries `sourceSha`/`mainSha`, so the reviewer can check the
 revision before choosing. `target: base` and `deploy.main` accept only main's root. The default
 replacement is exact: `git checkout --no-overlay` removes source-only additions under those
 paths and restores main's files, and the root diff disables rename detection so both sides of a
-renamed root entry are named. Each path list is byte-bounded; omitted entries are counted in
+renamed root entry are named. The temporary base carries the `idsh.keep=1` label, so a cleanup
+failure or interrupted build is retired by the next image sweep, and the build result reports a
+cleanup failure. Choosing the source root always rebuilds the temporary base from the source
+`Dockerfile`, even when only dev-root inputs changed; the earlier dev-root-only path without a
+base rebuild is intentionally replaced. Known hardening follow-ups are tracked in #185 and #186.
+Each path list
+is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
-the preview has dev root changes, and when the source removes `Dockerfile.dev.dockerignore`, a
+the preview has changed root entries, and when the source removes `Dockerfile.dev.dockerignore`, a
 changed root `.dockerignore` (or a directory/symlink at that path, which does not supply a usable
 ignore file) counts as a dev input because Docker falls back to it. Control files must be regular
 blobs in the source; a symlink at `Dockerfile.dev` is not a usable recipe and blocks source root.

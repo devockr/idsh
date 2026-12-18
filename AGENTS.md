@@ -127,6 +127,8 @@ rather than joining it — a host-supervised broker is still supported by droppi
 `dsh`'s `depends_on` entry; that also drops the IPv6 `networks:` settings the overlay carries, so
 such a deployment keeps IPv4 or supplies its own. The socket directory is the state directory's
 `git-broker`; the deployment directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise.
+Source-root approval checks read through this dsh-mounted socket; hardening that endpoint to a
+host-only directory is tracked separately.
 
 A cached layer once left a browser-dependency set inside `:latest` that the Dockerfile no longer
 declared. After an apt change, check the image instead of trusting the build; `--no-cache` when in
@@ -138,20 +140,32 @@ Rebuilding the container kills whatever is running inside it — including an ag
 live in the state directory, so the conversation survives, the process does not).
 
 A change in `Dockerfile`'s **base** stage, `entrypoint.sh`, or `tools/sync-companions.mts` needs
-that base rebuilt from `main`: `deploy.build` with `target: base`, then a `dev` build, then the
-recreate. The base build is main-only, so an unmerged change there is not in it; `pnpm dev` builds
-both images from the checkout for that case, but it starts nothing — run the resulting `:dev` (or a
-recreate) to exercise the entrypoint. A recreate from those locally built images is a manual
-deployment: it is outside `deploy.rollback`'s record, which still names the broker's last build.
+that base rebuilt: after merge, `deploy.build` with `target: base`, then a `dev` build, then the
+recreate. An unmerged dev build can instead choose the source root, which builds a temporary base
+from the PR and then `:dev` without moving `:base`; `pnpm dev` builds both images from the checkout
+for local work and starts nothing — run the resulting `:dev` (or a recreate) to exercise the
+entrypoint. A recreate from locally built images is a manual deployment: it is outside
+`deploy.rollback`'s record, which still names the broker's last build.
 A change in `Dockerfile`'s **published** stages (the profile install, including `gcb-client`) is not
 in `:dev` at all; it ships through the published-image workflow.
 `deploy.build` takes the root surface from `main` by default; when a PR or branch changes any of
 those files, `deploy.source` reports them and the confirmation asks the person to choose main's
-root or the source's for a dev build, bound to the preview identity. Only dev root files
-(`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, `tools/dev/`) justify the source-root choice;
-other root files are reported separately in the source context, and the base image itself is not
-rebuilt (a changed recipe may still copy them). Base, published and `deploy.main` builds stay
-main-only. Merge the root change before production.
+root or the source's for a dev build, bound to the preview identity. Choosing the source root
+builds a temporary base from the source's `Dockerfile`, then `:dev` from that base; the shared
+`:base` tag and the rest of the deployment are untouched. The source may change `Dockerfile.dev`
+as well as `Dockerfile`, `entrypoint.sh` or other `tools/`; the confirmation names the root risk
+because those files run as root when the image starts. A source-root dev build also requires an
+approving review from a repository owner, member or collaborator on the PR's current head; the
+broker checks that through the host-side gcb socket at the checkout's
+`.dsh/git-broker/broker.sock`, using each reviewer's latest review and the checkout's `origin`. The
+temporary base is labelled so a cleanup failure is retired by the next image sweep, and the build
+result reports cleanup failures. Selecting the source root always rebuilds the temporary base,
+replacing the previous dev-root-only path without a base rebuild. The preview carries
+`sourceRootIncludesBase` and the plugin must
+send the internal `rootIncludesBase: true` acknowledgement for a source-root build, so an older
+plugin's "base image is not rebuilt" confirmation cannot silently trigger a base rebuild; an older
+broker without the field keeps the legacy dev-root flow. Base, published and `deploy.main` builds
+stay main-only. Merge the root change before production.
 
 - **The broker and the plugin are two lifecycles.** The plugin ships in the image; the broker runs
   from the deployment's checkout on the host. The plugin reads `ops.describe` at load and again every

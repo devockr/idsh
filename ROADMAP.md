@@ -231,15 +231,24 @@ SHAs are shown, and the build resolves `main` again when it runs — a `main` th
 up and named in the answer rather than silently pinned to the preview. Everything
 else comes from the PR, including `packages/`: the dev image copies that directory whole and
 links every package that declares itself a plugin, so **a new plugin needs no Dockerfile change
-and can be verified before it is merged**. A PR that changes a root file the dev image can build
-(`Dockerfile.dev`, `Dockerfile.dev.dockerignore`, or `tools/dev/`) can still be verified: the
+and can be verified before it is merged**. A PR that changes any root file (`Dockerfile`,
+`Dockerfile.dev`, `entrypoint.sh`, `tools/`, either ignore file) can still be verified: the
 `deploy.source` preview returns the changed entries plus a preview identity, and the
 `deploy.build` confirmation asks the person to choose main's root surface or the source's root
 surface for that preview (Cancel leaves the host untouched). The choice is the person's, not a
-model argument, and the build consumes that exact preview. Other root files in the source
-context (`entrypoint.sh`, `Dockerfile`, `.dockerignore`, other `tools/`) are reported separately:
-the base image is not rebuilt, though a changed dev recipe may still copy them. Base, published
-and `deploy.main` builds always use main's root. Without that choice, the preview and build
+model argument, and the build consumes that exact preview. Choosing the source root builds a
+temporary base from the source's `Dockerfile` and then `:dev`, leaving `:base` and the rest of the
+deployment untouched; the confirmation names that those root files run as root when the image
+starts. A source-root dev build also requires an approving review from a repository owner, member
+or collaborator on the PR's current head, verified by the broker through the host-side gcb socket
+at the checkout's `.dsh/git-broker/broker.sock`, using each reviewer's latest review and the
+checkout's origin. Hardening that endpoint is tracked separately. The temporary base is labelled for
+the next image sweep, and the build result reports cleanup failures. Selecting the source root
+always rebuilds the temporary base, replacing the previous dev-root-only path without a base
+rebuild. Base, published and
+`deploy.main` builds always use main's root. The preview reports `sourceRootIncludesBase`; the
+plugin must acknowledge it with the internal `rootIncludesBase` argument, so an older plugin's
+confirmation cannot silently trigger a base rebuild. Without that choice, the preview and build
 result report the ignored source root changes, so nothing is silently omitted.
 
 **The build runs in a container, and it is a disposable one.** `pnpm install` and `pnpm build`
