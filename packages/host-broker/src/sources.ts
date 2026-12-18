@@ -4735,7 +4735,9 @@ async function buildImage(
     return []
   }
   const notes: string[] = []
-  const workerOwner = createHash('sha256').update(path.resolve(ctx.stateDir)).digest('hex')
+  const workerOwner = createHash('sha256')
+    .update(`${path.resolve(ctx.stateDir)}\0${path.resolve(ctx.socketPath)}`)
+    .digest('hex')
   await removeOrphanedBuildWorkers(ctx, deadline, workerOwner, notes)
   const devBase = sourceBase ?? BUILD_BASE_IMAGE
   // The image's entrypoint is dsh itself; without --entrypoint the command would be handed to it
