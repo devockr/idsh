@@ -4081,8 +4081,12 @@ async function buildInto(
     // Read the target before the build; write it only after :dev is tagged, so a failed or
     // interrupted build leaves the explicit rollback record untouched.
     const previous = await readRollbackTarget(ctx, deadline)
-    const notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
-    await writeRollbackTarget(ctx, previous)
+    const buildNotes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
+    const rollbackNotes = await writeRollbackTarget(ctx, previous).then(
+      () => [],
+      (error: unknown) => [`could not record rollback target: ${messageOf(error)}`],
+    )
+    const notes = [...buildNotes, ...rollbackNotes]
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
     const failed = await reapImages(ctx, previous, deadline).catch((error: unknown) => [
@@ -4453,8 +4457,15 @@ async function readRollbackTarget(ctx: OpContext, deadline: number): Promise<str
 /** Commit the target only after the build has moved `:dev`; failures leave the old record intact. */
 async function writeRollbackTarget(ctx: OpContext, previous: string): Promise<void> {
   const file = path.join(ctx.stateDir, 'rollback')
-  await writeFile(file, `${previous}\n`, { mode: FILE_MODE })
-  await chmod(file, FILE_MODE).catch(() => null)
+  const temp = path.join(ctx.stateDir, `rollback-${randomUUID()}`)
+  try {
+    await writeFile(temp, `${previous}\n`, { mode: FILE_MODE })
+    await chmod(temp, FILE_MODE)
+    await rename(temp, file)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => null)
+    throw error
+  }
 }
 /**
  * Retire the builds this one makes unnecessary.
