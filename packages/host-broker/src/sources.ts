@@ -4657,6 +4657,7 @@ async function removeOrphanedBuildWorkers(
     ctx,
     [
       'ps',
+      '--all',
       '--quiet',
       '--no-trunc',
       '--filter',

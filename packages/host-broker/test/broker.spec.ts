@@ -3532,7 +3532,7 @@ void test('orphaned build workers for the broker are removed before the next bui
     const docker = await readFile(dockerLog, 'utf8')
     assert.match(
       docker,
-      /ps --quiet --no-trunc --filter label=idsh\.build-worker=1 --filter label=idsh\.build-owner=[0-9a-f]{64}/u,
+      /ps --all --quiet --no-trunc --filter label=idsh\.build-worker=1 --filter label=idsh\.build-owner=[0-9a-f]{64}/u,
     )
     assert.match(docker, new RegExp(`rm --force ${orphan}`, 'u'))
     assert.match(
