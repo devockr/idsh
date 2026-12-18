@@ -4121,7 +4121,7 @@ function githubRepoFromRemote(remote: string): string | undefined {
     } catch {
       return undefined
     }
-    if (url.hostname !== 'github.com') {
+    if (url.hostname.toLowerCase() !== 'github.com') {
       return undefined
     }
     if (url.protocol !== 'https:' && url.protocol !== 'ssh:' && url.protocol !== 'git:') {

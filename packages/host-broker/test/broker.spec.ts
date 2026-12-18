@@ -2444,6 +2444,8 @@ void test('deploy.source and deploy.build report and bind root changes', async t
   const dockerfileExists = path.join(host.root, 'dockerfile-exists')
   const gcbTimedOut = path.join(host.root, 'gcb-timed-out')
   const badOrigin = path.join(host.root, 'bad-origin')
+  const sshOrigin = path.join(host.root, 'ssh-origin')
+  const gitOrigin = path.join(host.root, 'git-origin')
   const dockerfileDevSymlink = path.join(host.root, 'dockerfile-dev-symlink')
   const approvalFile = path.join(host.root, 'approval.json')
   const mainSha = 'aaaaaaaa11111111111111111111111111111111'
@@ -2487,6 +2489,10 @@ void test('deploy.source and deploy.build report and bind root changes', async t
           *"remote get-url origin"*)
             if [ -f '${badOrigin}' ]; then
               echo 'https://evilgithub.com/devockr/idsh.git'
+            elif [ -f '${sshOrigin}' ]; then
+              echo 'ssh://git@GitHub.com/devockr/idsh.git'
+            elif [ -f '${gitOrigin}' ]; then
+              echo 'git://GitHub.com/devockr/idsh.git'
             else
               echo 'https://github.com/devockr/idsh.git'
             fi
@@ -3118,6 +3124,32 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     assert.equal(badOriginBuild.ok, false)
     assert.match(badOriginBuild.error?.message ?? '', /requires a GitHub origin/u)
     await unlink(badOrigin)
+    await writeFile(sshOrigin, '')
+    const sshOriginPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(sshOriginPreview.ok, true, JSON.stringify(sshOriginPreview.error))
+    const sshOriginId = (sshOriginPreview.data as { previewId?: unknown }).previewId
+    if (typeof sshOriginId !== 'string') {
+      throw new Error('the mixed-case ssh-origin preview did not return an identity')
+    }
+    const sshOriginBuild = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: sshOriginId },
+    })
+    assert.equal(sshOriginBuild.ok, true, JSON.stringify(sshOriginBuild.error))
+    await unlink(sshOrigin)
+    await writeFile(gitOrigin, '')
+    const gitOriginPreview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(gitOriginPreview.ok, true, JSON.stringify(gitOriginPreview.error))
+    const gitOriginId = (gitOriginPreview.data as { previewId?: unknown }).previewId
+    if (typeof gitOriginId !== 'string') {
+      throw new Error('the mixed-case git-origin preview did not return an identity')
+    }
+    const gitOriginBuild = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId: gitOriginId },
+    })
+    assert.equal(gitOriginBuild.ok, true, JSON.stringify(gitOriginBuild.error))
+    await unlink(gitOrigin)
     assert.ok(gcbRequests.length > 0)
     assert.ok(
       gcbRequests.every(
