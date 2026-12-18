@@ -4078,9 +4078,11 @@ async function buildInto(
     // shared :base tag keeps naming main's base for every other build and for rollback.
     const sourceBase =
       root === 'source' ? `${BUILD_BASE_IMAGE}-source-${source.sha.slice(0, 12)}` : undefined
-    // Recorded before the build, so the tag moving is what makes this the rollback target.
-    const previous = await recordRollback(ctx, deadline)
+    // Read the target before the build; write it only after :dev is tagged, so a failed or
+    // interrupted build leaves the explicit rollback record untouched.
+    const previous = await readRollbackTarget(ctx, deadline)
     const notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
+    await writeRollbackTarget(ctx, previous)
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
     const failed = await reapImages(ctx, previous, deadline).catch((error: unknown) => [
@@ -4407,13 +4409,13 @@ async function prepareBuildSource(
   }
 }
 
-/** Remember the image the container runs now, before a build retags `:dev`. */
 /**
- * Records what a recreate would restore. Its budgets end with the operation's deadline: a budget of
+ * Read the image the container runs now, before a build retags `:dev`; the rollback record is
+ * written only after the build succeeds. Its budgets end with the operation's deadline: a budget of
  * its own could expire after the deadline and be read as the build's bound expiring, which is a
  * different answer.
  */
-async function recordRollback(ctx: OpContext, deadline: number): Promise<string> {
+async function readRollbackTarget(ctx: OpContext, deadline: number): Promise<string> {
   // RepoDigests lives on the image, not on the container: read the id first, then the image.
   const idText = await docker(
     ctx,
@@ -4445,10 +4447,14 @@ async function recordRollback(ctx: OpContext, deadline: number): Promise<string>
   } catch {
     // No digests: the id is the target.
   }
+  return previous
+}
+
+/** Commit the target only after the build has moved `:dev`; failures leave the old record intact. */
+async function writeRollbackTarget(ctx: OpContext, previous: string): Promise<void> {
   const file = path.join(ctx.stateDir, 'rollback')
   await writeFile(file, `${previous}\n`, { mode: FILE_MODE })
   await chmod(file, FILE_MODE).catch(() => null)
-  return previous
 }
 /**
  * Retire the builds this one makes unnecessary.

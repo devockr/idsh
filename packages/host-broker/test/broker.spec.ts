@@ -3429,7 +3429,7 @@ esac
   }
 })
 
-void test('a failed build still records the rollback target and its log', async () => {
+void test('a failed build preserves the prior rollback target and its log', async () => {
   const host = await fakeHost()
   const gitPath = path.join(host.root, 'git')
   const dockerPath = path.join(host.root, 'docker')
@@ -3455,6 +3455,7 @@ esac
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
+  await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -3473,7 +3474,7 @@ esac
     assert.equal(answer.ok, false)
     assert.match(JSON.stringify(answer.error), /boom/u)
     const rollback = await readFile(path.join(host.root, 'rollback'), 'utf8')
-    assert.equal(rollback, 'sha256:prev\n')
+    assert.equal(rollback, 'sha256:older\n')
     const log = await readFile(path.join(host.root, 'build.log'), 'utf8')
     assert.match(log, /boom: the build failed/u)
   } finally {
