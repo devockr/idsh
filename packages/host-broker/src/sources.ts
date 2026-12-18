@@ -4095,11 +4095,43 @@ async function buildInto(
 
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
 const HUMAN_REVIEW_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+/**
+ * A gcb approval reply is one JSON line; cap it before parsing so a faulty peer cannot exhaust
+ * memory.
+ */
+const MAX_APPROVAL_REPLY_BYTES = 1024 * 1024
+/** Bound how long a silent gcb endpoint can hold the shared deployment lock on a source-root query. */
+const GCB_APPROVAL_TIMEOUT_MS = 30_000
 const PR_REVIEWS_JQ =
   '{headRefOid, reviews: [.reviews[] | {state, authorAssociation, commit: {oid: .commit.oid}, author: {login: .author.login}, submittedAt}]}'
 
 const recordOf = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined
+
+/** GitHub repository from a checkout origin, validating the host instead of matching a URL suffix. */
+function githubRepoFromRemote(remote: string): string | undefined {
+  const trimmed = remote.trim()
+  let pathPart: string
+  if (trimmed.toLowerCase().startsWith('git@github.com:')) {
+    pathPart = trimmed.slice('git@github.com:'.length)
+  } else {
+    let url: URL
+    try {
+      url = new URL(trimmed)
+    } catch {
+      return undefined
+    }
+    if (url.hostname.toLowerCase() !== 'github.com') {
+      return undefined
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'ssh:' && url.protocol !== 'git:') {
+      return undefined
+    }
+    pathPart = url.pathname.replace(/^\/+/u, '')
+  }
+  pathPart = pathPart.replace(/\/+$/u, '').replace(/\.git$/u, '')
+  return GITHUB_REPO_PATTERN.test(pathPart) ? pathPart : undefined
+}
 
 /**
  * Read the PR and its reviews through the gcb host socket, not through the dsh container: a dev
@@ -4115,8 +4147,9 @@ function gcbPrView(
     const socket = connect({ path: socketPath })
     socket.setEncoding('utf8')
     let buffer = ''
+    let bufferedBytes = 0
     let settled = false
-    const budget = Math.max(1, remaining(deadline))
+    const budget = Math.min(Math.max(1, remaining(deadline)), GCB_APPROVAL_TIMEOUT_MS)
     const timer = setTimeout(() => {
       fail(
         new BrokerFault(
@@ -4157,6 +4190,12 @@ function gcbPrView(
       )
     })
     socket.on('data', (chunk: string) => {
+      const chunkBytes = Buffer.byteLength(chunk, 'utf8')
+      if (bufferedBytes + chunkBytes > MAX_APPROVAL_REPLY_BYTES) {
+        fail(new Error(`gcb approval reply exceeded ${String(MAX_APPROVAL_REPLY_BYTES)} bytes`))
+        return
+      }
+      bufferedBytes += chunkBytes
       buffer += chunk
       const newline = buffer.indexOf('\n')
       if (newline < 0) {
@@ -4237,14 +4276,19 @@ async function requireHumanApproval(
   }
   // The repository always comes from the checkout's origin; a probe setting must not redirect the
   // approval lookup for the code this build actually checks out.
-  const remote = await git(ctx, ['remote', 'get-url', 'origin'], {
-    stdoutOnly: true,
-    timeoutMs: remaining(deadline),
-  }).catch(() => '')
-  const cleaned = remote.trim().replace(/\.git$/u, '')
-  const match = /github\.com[/:]([^/\s]+\/[^/\s]+)$/u.exec(cleaned)
-  const repo = match?.[1]
-  if (repo === undefined || !GITHUB_REPO_PATTERN.test(repo)) {
+  let remote = ''
+  try {
+    remote = await git(ctx, ['remote', 'get-url', 'origin'], {
+      stdoutOnly: true,
+      timeoutMs: remaining(deadline),
+    })
+  } catch (error) {
+    if (error instanceof BrokerFault && error.code === 'timeout') {
+      throw error
+    }
+  }
+  const repo = githubRepoFromRemote(remote)
+  if (repo === undefined) {
     throw new BrokerFault(
       'unavailable',
       'a source-root dev build requires a GitHub origin to verify the PR approval',
@@ -4596,7 +4640,9 @@ async function buildImage(
   const gid = process.getgid?.()
   const user = uid === undefined || gid === undefined ? undefined : `${String(uid)}:${String(gid)}`
   const registry = process.env['NPM_REGISTRY'] ?? 'https://registry.npmmirror.com/'
-  const cidFile = path.join(dir, 'container.cid')
+  // The clone is mounted read-write into the PR-controlled build worker; keep its container ID file
+  // on the host side so the worker cannot redirect cleanup at an unrelated container.
+  const cidFile = path.join(ctx.stateDir, `build-container-${randomUUID()}.cid`)
   const buildBase = async (tag: string, keep: boolean): Promise<void> => {
     await docker(
       ctx,
@@ -4636,38 +4682,42 @@ async function buildImage(
       await buildBase(sourceBase, true)
     }
     try {
-      await docker(
-        ctx,
-        [
-          'run',
-          '--rm',
-          '--cidfile',
-          cidFile,
-          '--entrypoint',
-          'sh',
-          ...(user === undefined ? [] : ['--user', user]),
-          '-v',
-          `${dir}:/src`,
-          '-w',
-          '/src',
-          '-e',
-          `npm_config_registry=${registry}`,
-          devBase,
-          '-c',
-          BUILD_COMMAND,
-        ],
-        'tail',
-        { timeoutMs: remaining(deadline), logPath },
-      )
-    } catch (error) {
-      // A killed client does not stop its container: remove the one this run started, with a
-      // context that is not the aborted one (that would cancel the cleanup too).
-      const cid = await readFile(cidFile, 'utf8').catch(() => null)
-      if (cid !== null && cid.trim() !== '') {
-        const cleanup = { ...ctx, signal: undefined }
-        await docker(cleanup, ['rm', '--force', cid.trim()]).catch(() => null)
+      try {
+        await docker(
+          ctx,
+          [
+            'run',
+            '--rm',
+            '--cidfile',
+            cidFile,
+            '--entrypoint',
+            'sh',
+            ...(user === undefined ? [] : ['--user', user]),
+            '-v',
+            `${dir}:/src`,
+            '-w',
+            '/src',
+            '-e',
+            `npm_config_registry=${registry}`,
+            devBase,
+            '-c',
+            BUILD_COMMAND,
+          ],
+          'tail',
+          { timeoutMs: remaining(deadline), logPath },
+        )
+      } catch (error) {
+        // A killed client does not stop its container: remove the one this run started, with a
+        // context that is not the aborted one (that would cancel the cleanup too).
+        const cid = (await readFile(cidFile, 'utf8').catch(() => '')).trim()
+        if (/^[0-9a-f]{64}$/u.test(cid)) {
+          const cleanup = { ...ctx, signal: undefined }
+          await docker(cleanup, ['rm', '--force', cid]).catch(() => null)
+        }
+        throw error
       }
-      throw error
+    } finally {
+      await rm(cidFile, { force: true }).catch(() => null)
     }
     await docker(
       ctx,
