@@ -9,7 +9,7 @@
  * yet, so there is no path guard to get wrong.
  */
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import {
   appendFile,
@@ -997,6 +997,8 @@ const BUILD_COMMAND = 'pnpm install --frozen-lockfile && pnpm build'
 const BUILD_BASE_IMAGE = 'devockr/idsh:base'
 /** A failed or aborted build still gets its own bounded, signal-free chance to drop the temp base. */
 const TEMP_BASE_CLEANUP_TIMEOUT_MS = 30_000
+const BUILD_WORKER_LABEL = 'idsh.build-worker'
+const BUILD_WORKER_OWNER_LABEL = 'idsh.build-owner'
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
 /** Where a dev build takes the root surface from; base and main builds keep main's. */
@@ -4644,6 +4646,43 @@ function optionalLog(args: Record<string, unknown>): string | undefined {
   return log
 }
 
+/** Retire package-build workers left behind by an interrupted build for this broker state dir. */
+async function removeOrphanedBuildWorkers(
+  ctx: OpContext,
+  deadline: number,
+  owner: string,
+  notes: string[],
+): Promise<void> {
+  const listed = await docker(
+    ctx,
+    [
+      'ps',
+      '--quiet',
+      '--no-trunc',
+      '--filter',
+      `label=${BUILD_WORKER_LABEL}=1`,
+      '--filter',
+      `label=${BUILD_WORKER_OWNER_LABEL}=${owner}`,
+    ],
+    'head',
+    { stdoutOnly: true, timeoutMs: remaining(deadline) },
+  ).catch((error: unknown) => {
+    notes.push(`could not list orphaned build workers: ${messageOf(error)}`)
+    return ''
+  })
+  for (const id of linesOf(listed)) {
+    if (!/^[0-9a-f]{64}$/u.test(id)) {
+      continue
+    }
+    const cleanup = { ...ctx, signal: undefined }
+    await docker(cleanup, ['rm', '--force', id], 'tail', {
+      timeoutMs: remaining(deadline),
+    }).catch((error: unknown) => {
+      notes.push(`could not remove orphaned build worker ${id}: ${messageOf(error)}`)
+    })
+  }
+}
+
 async function buildImage(
   ctx: OpContext,
   dir: string,
@@ -4696,6 +4735,8 @@ async function buildImage(
     return []
   }
   const notes: string[] = []
+  const workerOwner = createHash('sha256').update(path.resolve(ctx.stateDir)).digest('hex')
+  await removeOrphanedBuildWorkers(ctx, deadline, workerOwner, notes)
   const devBase = sourceBase ?? BUILD_BASE_IMAGE
   // The image's entrypoint is dsh itself; without --entrypoint the command would be handed to it
   // as dsh arguments and boot a second server. --user keeps the mounted tree owned by the broker's
@@ -4715,6 +4756,10 @@ async function buildImage(
             '--rm',
             '--cidfile',
             cidFile,
+            '--label',
+            `${BUILD_WORKER_LABEL}=1`,
+            '--label',
+            `${BUILD_WORKER_OWNER_LABEL}=${workerOwner}`,
             '--entrypoint',
             'sh',
             ...(user === undefined ? [] : ['--user', user]),
