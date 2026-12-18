@@ -232,10 +232,6 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
   ) {
     throw new Error(`--gcb-probe-repo must be owner/name, got ${JSON.stringify(gcbProbeRepo)}`)
   }
-  // Approval lookup reads through the deployment's existing gcb socket; hardening that endpoint to
-  // a host-only path is tracked separately so source-root builds do not need host config edits.
-  const gcbSocket =
-    checkout === undefined ? undefined : path.join(checkout, '.dsh', 'git-broker', 'broker.sock')
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,
   // and a program started with a delay past Node's ceiling is killed at 1 ms.
@@ -289,7 +285,6 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     gcbService,
     ...(options.gcbClientImage === undefined ? {} : { gcbClientImage: options.gcbClientImage }),
     ...(gcbProbeRepo === undefined ? {} : { gcbProbeRepo }),
-    ...(gcbSocket === undefined ? {} : { gcbSocket }),
   }
   const limiter = new RateLimiter(rateLimitPerMinute)
   const sockets = new Set<net.Socket>()

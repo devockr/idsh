@@ -69,8 +69,6 @@ export interface OpContext {
   readonly checkout?: string
   /** The credential broker's checkout; `gcb.update` pulls it and rebuilds from it. */
   readonly gcbCheckout?: string
-  /** Host-side gcb socket for source-root approval checks, derived from the checkout. */
-  readonly gcbSocket?: string
   /** The host broker's own directory: `app.ref`, its pid file and the staged export. */
   readonly gcbDeployDir?: string
   /** Whether `gcb.update` also moves the host-supervised broker to the same commit. */
@@ -2908,7 +2906,7 @@ export const OPS: readonly OpDefinition[] = [
       if (root === 'source' && rootIncludesBase !== true) {
         throw new BrokerFault(
           'unavailable',
-          'source-root dev builds now build a temporary base from the source; refresh the preview and use the updated host-ops confirmation',
+          'source-root dev builds build a temporary base from the source; refresh the preview and use the updated host-ops confirmation',
         )
       }
       const bound = buildBound(args)
@@ -4115,6 +4113,7 @@ function gcbPrView(
 ): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const socket = connect({ path: socketPath })
+    socket.setEncoding('utf8')
     let buffer = ''
     let settled = false
     const budget = Math.max(1, remaining(deadline))
@@ -4157,8 +4156,8 @@ function gcbPrView(
         })}\n`,
       )
     })
-    socket.on('data', (chunk: Buffer) => {
-      buffer += chunk.toString('utf8')
+    socket.on('data', (chunk: string) => {
+      buffer += chunk
       const newline = buffer.indexOf('\n')
       if (newline < 0) {
         return
@@ -4251,13 +4250,7 @@ async function requireHumanApproval(
       'a source-root dev build requires a GitHub origin to verify the PR approval',
     )
   }
-  const socketPath = ctx.gcbSocket
-  if (socketPath === undefined) {
-    throw new BrokerFault(
-      'unavailable',
-      'a source-root dev build requires a checkout with a gcb socket; main-root builds do not need it',
-    )
-  }
+  const socketPath = path.join(requireCheckout(ctx), '.dsh', 'git-broker', 'broker.sock')
   let view: Record<string, unknown>
   try {
     view = await gcbPrView(socketPath, repo, pr, deadline)
