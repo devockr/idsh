@@ -999,6 +999,7 @@ const BUILD_BASE_IMAGE = 'devockr/idsh:base'
 const TEMP_BASE_CLEANUP_TIMEOUT_MS = 30_000
 const BUILD_WORKER_LABEL = 'idsh.build-worker'
 const BUILD_WORKER_OWNER_LABEL = 'idsh.build-owner'
+const BUILD_WORKER_CLEANUP_TIMEOUT_MS = 10_000
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
 /** Where a dev build takes the root surface from; base and main builds keep main's. */
@@ -4653,8 +4654,17 @@ async function removeOrphanedBuildWorkers(
   owner: string,
   notes: string[],
 ): Promise<void> {
+  const cleanupBudget = Math.min(
+    BUILD_WORKER_CLEANUP_TIMEOUT_MS,
+    Math.floor(Math.max(0, remaining(deadline)) / 2),
+  )
+  if (cleanupBudget === 0) {
+    return
+  }
+  const cleanupDeadline = Date.now() + cleanupBudget
+  const cleanup = { ...ctx, signal: undefined }
   const listed = await docker(
-    ctx,
+    cleanup,
     [
       'ps',
       '--all',
@@ -4666,18 +4676,21 @@ async function removeOrphanedBuildWorkers(
       `label=${BUILD_WORKER_OWNER_LABEL}=${owner}`,
     ],
     'head',
-    { stdoutOnly: true, timeoutMs: remaining(deadline) },
+    { stdoutOnly: true, timeoutMs: remaining(cleanupDeadline) },
   ).catch((error: unknown) => {
     notes.push(`could not list orphaned build workers: ${messageOf(error)}`)
     return ''
   })
-  for (const id of linesOf(listed)) {
-    if (!/^[0-9a-f]{64}$/u.test(id)) {
-      continue
+  const ids = linesOf(listed).filter(id => /^[0-9a-f]{64}$/u.test(id))
+  for (const [index, id] of ids.entries()) {
+    if (Date.now() >= cleanupDeadline) {
+      notes.push(
+        `orphaned build-worker cleanup reached its budget; ${String(ids.length - index)} worker(s) left behind`,
+      )
+      break
     }
-    const cleanup = { ...ctx, signal: undefined }
     await docker(cleanup, ['rm', '--force', id], 'tail', {
-      timeoutMs: remaining(deadline),
+      timeoutMs: remaining(cleanupDeadline),
     }).catch((error: unknown) => {
       notes.push(`could not remove orphaned build worker ${id}: ${messageOf(error)}`)
     })
