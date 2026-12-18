@@ -4336,7 +4336,9 @@ async function prepareBuildSource(
   try {
     await git(
       ctx,
-      ['clone', '--quiet', '--no-checkout', checkout, dir],
+      // The PR-controlled worker can write the clone; never let it share object files with the
+      // authoritative deployment checkout through Git's local hard-link optimization.
+      ['clone', '--quiet', '--no-hardlinks', '--no-checkout', checkout, dir],
       { timeoutMs: remaining(deadline) },
       root,
     )
