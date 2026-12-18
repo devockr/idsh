@@ -4112,7 +4112,7 @@ const recordOf = (value: unknown): Record<string, unknown> | undefined =>
 function githubRepoFromRemote(remote: string): string | undefined {
   const trimmed = remote.trim()
   let pathPart: string
-  if (trimmed.startsWith('git@github.com:')) {
+  if (trimmed.toLowerCase().startsWith('git@github.com:')) {
     pathPart = trimmed.slice('git@github.com:'.length)
   } else {
     let url: URL
@@ -4147,6 +4147,7 @@ function gcbPrView(
     const socket = connect({ path: socketPath })
     socket.setEncoding('utf8')
     let buffer = ''
+    let bufferedBytes = 0
     let settled = false
     const budget = Math.min(Math.max(1, remaining(deadline)), GCB_APPROVAL_TIMEOUT_MS)
     const timer = setTimeout(() => {
@@ -4189,10 +4190,12 @@ function gcbPrView(
       )
     })
     socket.on('data', (chunk: string) => {
-      if (buffer.length + chunk.length > MAX_APPROVAL_REPLY_BYTES) {
+      const chunkBytes = Buffer.byteLength(chunk, 'utf8')
+      if (bufferedBytes + chunkBytes > MAX_APPROVAL_REPLY_BYTES) {
         fail(new Error(`gcb approval reply exceeded ${String(MAX_APPROVAL_REPLY_BYTES)} bytes`))
         return
       }
+      bufferedBytes += chunkBytes
       buffer += chunk
       const newline = buffer.indexOf('\n')
       if (newline < 0) {
