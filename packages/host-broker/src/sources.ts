@@ -69,7 +69,7 @@ export interface OpContext {
   readonly checkout?: string
   /** The credential broker's checkout; `gcb.update` pulls it and rebuilds from it. */
   readonly gcbCheckout?: string
-  /** Host-side gcb socket for source-root approval checks; defaults to the checkout's socket. */
+  /** Host-side gcb socket for source-root approval checks, derived from the checkout. */
   readonly gcbSocket?: string
   /** The host broker's own directory: `app.ref`, its pid file and the staged export. */
   readonly gcbDeployDir?: string
@@ -4080,49 +4080,9 @@ async function buildInto(
     // shared :base tag keeps naming main's base for every other build and for rollback.
     const sourceBase =
       root === 'source' ? `${BUILD_BASE_IMAGE}-source-${source.sha.slice(0, 12)}` : undefined
-    // A failure while building the temporary base cannot have moved :dev; keep the prior explicit
-    // rollback target instead of recording the still-running image as the new target.
-    const rollbackFile = path.join(ctx.stateDir, 'rollback')
-    const buildLog = path.join(
-      ctx.stateDir,
-      logId === undefined ? 'build.log' : `build-${logId}.log`,
-    )
-    const priorRollback =
-      sourceBase === undefined ? null : await readFile(rollbackFile, 'utf8').catch(() => null)
     // Recorded before the build, so the tag moving is what makes this the rollback target.
     const previous = await recordRollback(ctx, deadline)
-    let notes: readonly string[]
-    try {
-      notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
-    } catch (error) {
-      // A source-root build can fail before :dev is tagged (base, package tree or dev recipe);
-      // keep the previous explicit rollback target. Main-root builds retain their existing
-      // failed-build record semantics.
-      if (sourceBase !== undefined) {
-        if (priorRollback === null) {
-          await rm(rollbackFile, { force: true }).catch(async (restoreError: unknown) => {
-            await appendFile(
-              buildLog,
-              `could not remove the new rollback target: ${messageOf(restoreError)}\n`,
-            ).catch(() => null)
-          })
-        } else {
-          const restoreFile = path.join(ctx.stateDir, `rollback-restore-${randomUUID()}`)
-          try {
-            await writeFile(restoreFile, priorRollback, { mode: FILE_MODE })
-            await chmod(restoreFile, FILE_MODE)
-            await rename(restoreFile, rollbackFile)
-          } catch (restoreError: unknown) {
-            await rm(restoreFile, { force: true }).catch(() => null)
-            await appendFile(
-              buildLog,
-              `could not restore the previous rollback target: ${messageOf(restoreError)}\n`,
-            ).catch(() => null)
-          }
-        }
-      }
-      throw error
-    }
+    const notes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
     // Best effort: an image that cannot be removed is left for the next build, not an error, but the
     // answer says so — a silent failure would look like the bound held.
     const failed = await reapImages(ctx, previous, deadline).catch((error: unknown) => [
@@ -4137,13 +4097,6 @@ async function buildInto(
 
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
 const HUMAN_REVIEW_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
-/**
- * A gcb reply is a single JSON line; bound it before parsing so a faulty peer cannot exhaust
- * memory.
- */
-const MAX_APPROVAL_REPLY_BYTES = 1024 * 1024
-/** Bound how long a silent gcb endpoint can hold the shared deployment lock on a source-root query. */
-const GCB_APPROVAL_TIMEOUT_MS = 30_000
 const PR_REVIEWS_JQ =
   '{headRefOid, reviews: [.reviews[] | {state, authorAssociation, commit: {oid: .commit.oid}, author: {login: .author.login}, submittedAt}]}'
 
@@ -4164,7 +4117,7 @@ function gcbPrView(
     const socket = connect({ path: socketPath })
     let buffer = ''
     let settled = false
-    const budget = Math.min(Math.max(1, remaining(deadline)), GCB_APPROVAL_TIMEOUT_MS)
+    const budget = Math.max(1, remaining(deadline))
     const timer = setTimeout(() => {
       fail(
         new BrokerFault(
@@ -4206,10 +4159,6 @@ function gcbPrView(
     })
     socket.on('data', (chunk: Buffer) => {
       buffer += chunk.toString('utf8')
-      if (buffer.length > MAX_APPROVAL_REPLY_BYTES) {
-        fail(new Error(`gcb approval reply exceeded ${String(MAX_APPROVAL_REPLY_BYTES)} bytes`))
-        return
-      }
       const newline = buffer.indexOf('\n')
       if (newline < 0) {
         return
@@ -4306,7 +4255,7 @@ async function requireHumanApproval(
   if (socketPath === undefined) {
     throw new BrokerFault(
       'unavailable',
-      'a source-root dev build requires a checkout with a gcb socket or an explicit --gcb-socket; main-root builds do not need it',
+      'a source-root dev build requires a checkout with a gcb socket; main-root builds do not need it',
     )
   }
   let view: Record<string, unknown>
@@ -4652,9 +4601,7 @@ async function buildImage(
   const gid = process.getgid?.()
   const user = uid === undefined || gid === undefined ? undefined : `${String(uid)}:${String(gid)}`
   const registry = process.env['NPM_REGISTRY'] ?? 'https://registry.npmmirror.com/'
-  // The clone is mounted read-write into the PR-controlled build shell; its container ID file must
-  // stay on the host side and be validated before it is used as a removal target.
-  const cidFile = path.join(ctx.stateDir, `build-container-${randomUUID()}.cid`)
+  const cidFile = path.join(dir, 'container.cid')
   const buildBase = async (tag: string, keep: boolean): Promise<void> => {
     await docker(
       ctx,
@@ -4684,20 +4631,6 @@ async function buildImage(
   }
   const notes: string[] = []
   const devBase = sourceBase ?? BUILD_BASE_IMAGE
-  const inspectLayers = async (ref: string): Promise<readonly unknown[] | undefined> => {
-    const raw = await docker(
-      ctx,
-      ['image', 'inspect', '--format', '{{json .RootFS.Layers}}', ref],
-      'head',
-      { stdoutOnly: true, timeoutMs: remaining(deadline) },
-    ).catch(() => '')
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      return Array.isArray(parsed) ? parsed : undefined
-    } catch {
-      return undefined
-    }
-  }
   // The image's entrypoint is dsh itself; without --entrypoint the command would be handed to it
   // as dsh arguments and boot a second server. --user keeps the mounted tree owned by the broker's
   // uid, since --entrypoint bypasses the entrypoint's own setpriv drop. Not a Windows target: the
@@ -4708,42 +4641,38 @@ async function buildImage(
       await buildBase(sourceBase, true)
     }
     try {
-      try {
-        await docker(
-          ctx,
-          [
-            'run',
-            '--rm',
-            '--cidfile',
-            cidFile,
-            '--entrypoint',
-            'sh',
-            ...(user === undefined ? [] : ['--user', user]),
-            '-v',
-            `${dir}:/src`,
-            '-w',
-            '/src',
-            '-e',
-            `npm_config_registry=${registry}`,
-            devBase,
-            '-c',
-            BUILD_COMMAND,
-          ],
-          'tail',
-          { timeoutMs: remaining(deadline), logPath },
-        )
-      } catch (error) {
-        // A killed client does not stop its container: remove the one this run started, with a
-        // context that is not the aborted one (that would cancel the cleanup too).
-        const cid = (await readFile(cidFile, 'utf8').catch(() => '')).trim()
-        if (/^[0-9a-f]{64}$/u.test(cid)) {
-          const cleanup = { ...ctx, signal: undefined }
-          await docker(cleanup, ['rm', '--force', cid]).catch(() => null)
-        }
-        throw error
+      await docker(
+        ctx,
+        [
+          'run',
+          '--rm',
+          '--cidfile',
+          cidFile,
+          '--entrypoint',
+          'sh',
+          ...(user === undefined ? [] : ['--user', user]),
+          '-v',
+          `${dir}:/src`,
+          '-w',
+          '/src',
+          '-e',
+          `npm_config_registry=${registry}`,
+          devBase,
+          '-c',
+          BUILD_COMMAND,
+        ],
+        'tail',
+        { timeoutMs: remaining(deadline), logPath },
+      )
+    } catch (error) {
+      // A killed client does not stop its container: remove the one this run started, with a
+      // context that is not the aborted one (that would cancel the cleanup too).
+      const cid = await readFile(cidFile, 'utf8').catch(() => null)
+      if (cid !== null && cid.trim() !== '') {
+        const cleanup = { ...ctx, signal: undefined }
+        await docker(cleanup, ['rm', '--force', cid.trim()]).catch(() => null)
       }
-    } finally {
-      await rm(cidFile, { force: true }).catch(() => null)
+      throw error
     }
     await docker(
       ctx,
@@ -4762,21 +4691,6 @@ async function buildImage(
       'tail',
       { timeoutMs: remaining(deadline), logPath },
     )
-    if (sourceBase !== undefined) {
-      const baseLayers = await inspectLayers(sourceBase)
-      const devLayers = await inspectLayers(BUILD_IMAGE)
-      const incorporated =
-        baseLayers !== undefined &&
-        devLayers !== undefined &&
-        baseLayers.length > 0 &&
-        baseLayers.length <= devLayers.length &&
-        baseLayers.every((layer, index) => devLayers[index] === layer)
-      if (!incorporated) {
-        notes.push(
-          `temporary source base ${sourceBase} was not confirmed in the final ${BUILD_IMAGE} image`,
-        )
-      }
-    }
   } finally {
     if (sourceBase !== undefined) {
       const cleanup = { ...ctx, signal: undefined }

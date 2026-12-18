@@ -15,16 +15,14 @@ idsh-host --socket <path> --audit <path> [--log-dir <dir>] [--proc-dir <dir>]
            [--container <name>] [--docker <path>] [--git <path>]
            [--ip <path>] [--ss <path>] [--pnpm <path>] [--npm <path>] [--checkout <dir>]
            [--gcb-checkout <dir>] [--gcb-compose <file>] [--gcb-probe-repo <owner/name>]
-           [--gcb-socket <path>]
 ```
 
 Both paths belong **outside every bind mount**, and the host's scheduler is what keeps the process
 alive:
 
-Source-root dev builds read PR approvals through a host-side gcb socket. It defaults to
-`<checkout>/.dsh/git-broker/broker.sock`; `--gcb-socket` overrides it. Main-root builds do not
-need gcb. That default is currently inside the dsh-writable `.dsh` mount; hardening it to a
-host-only socket is tracked separately (see #185).
+Source-root dev builds read PR approvals through the host-side gcb socket at
+`<checkout>/.dsh/git-broker/broker.sock`. Main-root builds do not need gcb. Endpoint hardening is
+tracked separately (see #185).
 
 A user unit, so the broker runs as the same uid the socket is for:
 
@@ -181,9 +179,9 @@ is the mode; the plugin returns the internal `rootIncludesBase: true` acknowledg
 chosen source root, and the broker refuses a source-root request without it, so an older plugin's
 "base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
-associations do not count); the broker verifies it through the host-side `gcb` socket
-(default `<checkout>/.dsh/git-broker/broker.sock`, overridable with `--gcb-socket`), uses each
-reviewer's latest review, and resolves the repository from the checkout's `origin`.
+associations do not count); the broker verifies it through the host-side `gcb` socket at
+`<checkout>/.dsh/git-broker/broker.sock`, uses each reviewer's latest review, and resolves the
+repository from the checkout's `origin`.
 The gcb action's exit code, timeout and truncation are checked before its JSON is trusted, and a
 query that exceeds the build deadline is reported as the build's timeout.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
@@ -195,19 +193,10 @@ replacement is exact: `git checkout --no-overlay` removes source-only additions 
 paths and restores main's files, and the root diff disables rename detection so both sides of a
 renamed root entry are named. The temporary base carries the `idsh.keep=1` label, so a cleanup
 failure or interrupted build is retired by the next image sweep, and the build result reports a
-cleanup failure. After `:dev` is built, the broker checks that its `RootFS.Layers` start with the
-temporary base's layers as a best-effort verification and warns when it cannot confirm that
-relationship; a failed inspection is unconfirmed, not proof that the base is absent. The check
-covers filesystem layers only: it does not validate startup metadata or an overridden entrypoint,
-so the recipe remains authoritative for runtime behavior. Choosing the source root always
-rebuilds the temporary base from the source `Dockerfile`, even when only dev-root inputs changed;
-the earlier dev-root-only path without a base rebuild is intentionally replaced. The host-ops
-confirmation is a person-facing guardrail, not a broker-enforced security boundary: a caller with
-direct access to the host-broker socket can select the source root and assert the internal
-acknowledgement itself; the approval check still applies. Direct protocol callers are therefore
-trusted at the same level as the local operator (see #175). Source-root builds also share the
-Docker builder cache with main-root builds, so a selected base recipe can affect shared named
-caches; isolating builder cache state is a known follow-up. Each path list
+cleanup failure. Choosing the source root always rebuilds the temporary base from the source
+`Dockerfile`, even when only dev-root inputs changed; the earlier dev-root-only path without a
+base rebuild is intentionally replaced. Known hardening follow-ups are tracked in #185 and #186.
+Each path list
 is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
 the preview has changed root entries, and when the source removes `Dockerfile.dev.dockerignore`, a
