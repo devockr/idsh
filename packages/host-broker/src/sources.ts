@@ -4083,6 +4083,10 @@ async function buildInto(
     // A failure while building the temporary base cannot have moved :dev; keep the prior explicit
     // rollback target instead of recording the still-running image as the new target.
     const rollbackFile = path.join(ctx.stateDir, 'rollback')
+    const buildLog = path.join(
+      ctx.stateDir,
+      logId === undefined ? 'build.log' : `build-${logId}.log`,
+    )
     const priorRollback =
       sourceBase === undefined ? null : await readFile(rollbackFile, 'utf8').catch(() => null)
     // Recorded before the build, so the tag moving is what makes this the rollback target.
@@ -4096,10 +4100,25 @@ async function buildInto(
     } catch (error) {
       if (!sourceBaseBuilt) {
         if (priorRollback === null) {
-          await rm(rollbackFile, { force: true }).catch(() => null)
+          await rm(rollbackFile, { force: true }).catch(async (restoreError: unknown) => {
+            await appendFile(
+              buildLog,
+              `could not remove the new rollback target: ${messageOf(restoreError)}\n`,
+            ).catch(() => null)
+          })
         } else {
-          await writeFile(rollbackFile, priorRollback, { mode: FILE_MODE }).catch(() => null)
-          await chmod(rollbackFile, FILE_MODE).catch(() => null)
+          const restoreFile = path.join(ctx.stateDir, `rollback-restore-${randomUUID()}`)
+          try {
+            await writeFile(restoreFile, priorRollback, { mode: FILE_MODE })
+            await chmod(restoreFile, FILE_MODE)
+            await rename(restoreFile, rollbackFile)
+          } catch (restoreError: unknown) {
+            await rm(restoreFile, { force: true }).catch(() => null)
+            await appendFile(
+              buildLog,
+              `could not restore the previous rollback target: ${messageOf(restoreError)}\n`,
+            ).catch(() => null)
+          }
         }
       }
       throw error
@@ -4123,6 +4142,8 @@ const HUMAN_REVIEW_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
  * memory.
  */
 const MAX_APPROVAL_REPLY_BYTES = 1024 * 1024
+/** Bound how long a silent gcb endpoint can hold the shared deployment lock on a source-root query. */
+const GCB_APPROVAL_TIMEOUT_MS = 30_000
 const PR_REVIEWS_JQ =
   '{headRefOid, reviews: [.reviews[] | {state, authorAssociation, commit: {oid: .commit.oid}, author: {login: .author.login}, submittedAt}]}'
 
@@ -4143,7 +4164,7 @@ function gcbPrView(
     const socket = connect({ path: socketPath })
     let buffer = ''
     let settled = false
-    const budget = Math.max(1, remaining(deadline))
+    const budget = Math.min(Math.max(1, remaining(deadline)), GCB_APPROVAL_TIMEOUT_MS)
     const timer = setTimeout(() => {
       fail(
         new BrokerFault(
@@ -4632,7 +4653,9 @@ async function buildImage(
   const gid = process.getgid?.()
   const user = uid === undefined || gid === undefined ? undefined : `${String(uid)}:${String(gid)}`
   const registry = process.env['NPM_REGISTRY'] ?? 'https://registry.npmmirror.com/'
-  const cidFile = path.join(dir, 'container.cid')
+  // The clone is mounted read-write into the PR-controlled build shell; its container ID file must
+  // stay on the host side and be validated before it is used as a removal target.
+  const cidFile = path.join(ctx.stateDir, `build-container-${randomUUID()}.cid`)
   const buildBase = async (tag: string, keep: boolean): Promise<void> => {
     await docker(
       ctx,
@@ -4687,38 +4710,42 @@ async function buildImage(
       onSourceBaseBuilt?.()
     }
     try {
-      await docker(
-        ctx,
-        [
-          'run',
-          '--rm',
-          '--cidfile',
-          cidFile,
-          '--entrypoint',
-          'sh',
-          ...(user === undefined ? [] : ['--user', user]),
-          '-v',
-          `${dir}:/src`,
-          '-w',
-          '/src',
-          '-e',
-          `npm_config_registry=${registry}`,
-          devBase,
-          '-c',
-          BUILD_COMMAND,
-        ],
-        'tail',
-        { timeoutMs: remaining(deadline), logPath },
-      )
-    } catch (error) {
-      // A killed client does not stop its container: remove the one this run started, with a context
-      // that is not the aborted one (that would cancel the cleanup too).
-      const cid = await readFile(cidFile, 'utf8').catch(() => null)
-      if (cid !== null && cid.trim() !== '') {
-        const cleanup = { ...ctx, signal: undefined }
-        await docker(cleanup, ['rm', '--force', cid.trim()]).catch(() => null)
+      try {
+        await docker(
+          ctx,
+          [
+            'run',
+            '--rm',
+            '--cidfile',
+            cidFile,
+            '--entrypoint',
+            'sh',
+            ...(user === undefined ? [] : ['--user', user]),
+            '-v',
+            `${dir}:/src`,
+            '-w',
+            '/src',
+            '-e',
+            `npm_config_registry=${registry}`,
+            devBase,
+            '-c',
+            BUILD_COMMAND,
+          ],
+          'tail',
+          { timeoutMs: remaining(deadline), logPath },
+        )
+      } catch (error) {
+        // A killed client does not stop its container: remove the one this run started, with a
+        // context that is not the aborted one (that would cancel the cleanup too).
+        const cid = (await readFile(cidFile, 'utf8').catch(() => '')).trim()
+        if (/^[0-9a-f]{64}$/u.test(cid)) {
+          const cleanup = { ...ctx, signal: undefined }
+          await docker(cleanup, ['rm', '--force', cid]).catch(() => null)
+        }
+        throw error
       }
-      throw error
+    } finally {
+      await rm(cidFile, { force: true }).catch(() => null)
     }
     await docker(
       ctx,
