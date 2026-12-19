@@ -3719,10 +3719,10 @@ esac
     assert.equal(answer.ok, false)
     assert.match(JSON.stringify(answer.error), /rollback-pending/u)
     assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8'), `${ROLLBACK_TARGET}\n`)
-    assert.equal(
-      JSON.parse(await readFile(path.join(host.root, 'rollback-pending'), 'utf8')).previous,
-      ROLLBACK_TARGET,
+    const pending: { previous?: unknown } = JSON.parse(
+      await readFile(path.join(host.root, 'rollback-pending'), 'utf8'),
     )
+    assert.equal(pending.previous, ROLLBACK_TARGET)
   } finally {
     if (readOnly) {
       await chmod(host.root, DIRECTORY_MODE)
