@@ -3452,15 +3452,15 @@ void test('a rollback-record write failure is reported without failing the build
     dockerPath,
     `#!/bin/sh
     echo "$*" >> '${dockerLog}'
-    case "$*" in
-    *inspect*) echo 'sha256:prev' ;;
+    case "$1" in
+    build) rm -f '${host.root}/rollback'; mkdir -p '${host.root}/rollback' ;;
+    inspect) echo 'sha256:prev' ;;
   esac
   `,
     { mode: 0o755 },
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
-  await mkdir(path.join(host.root, 'rollback'))
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -3699,7 +3699,7 @@ esac
   await writeFile(path.join(host.root, 'rollback'), `${ROLLBACK_TARGET}\n`)
   await writeFile(
     path.join(host.root, 'rollback-pending'),
-    `${JSON.stringify({ previous: ROLLBACK_TARGET, devBefore: 'sha256:old', attempt: 'attempt-1' })}\n`,
+    `${JSON.stringify({ previous: ROLLBACK_TARGET, devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: `${ROLLBACK_TARGET}\n` })}\n`,
   )
   const broker = await startBroker({
     socketPath: host.socketPath,
@@ -3767,7 +3767,7 @@ esac
   await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
   await writeFile(
     path.join(host.root, 'rollback-pending'),
-    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1' })}\n`,
+    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: 'sha256:older\n' })}\n`,
   )
   const broker = await startBroker({
     socketPath: host.socketPath,
@@ -3829,7 +3829,7 @@ esac
   await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
   await writeFile(
     path.join(host.root, 'rollback-pending'),
-    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1' })}\n`,
+    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: 'sha256:older\n' })}\n`,
   )
   const broker = await startBroker({
     socketPath: host.socketPath,
@@ -3854,6 +3854,63 @@ esac
   }
 })
 
+void test('a pending journal does not overwrite a newer rollback target', async () => {
+  const host = await fakeHost()
+  const gitPath = path.join(host.root, 'git')
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+case "$*" in
+  *"refs/heads/*"*) echo 'aaaaaaaa11111111111111111111111111111111 refs/heads/main' ;;
+  *" clone "*) for last; do :; done; mkdir -p "$last" ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$1" in
+  image)
+    case "$*" in
+      *"{{.Id}}"*) echo 'sha256:new' ;;
+      *"{{json .Config.Labels}}"*) echo '{"idsh.build-attempt":"attempt-1"}' ;;
+    esac
+    ;;
+  inspect) echo 'sha256:prev' ;;
+  build) printf 'boom: the build failed\\n'; exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await writeFile(path.join(host.root, 'rollback'), `${ROLLBACK_TARGET}\n`)
+  await writeFile(
+    path.join(host.root, 'rollback-pending'),
+    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: 'sha256:older\n' })}\n`,
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    gitPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const answer = await connection.request({ op: 'deploy.build', args: { sha: 'aaaaaaaa' } })
+    assert.equal(answer.ok, false)
+    assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8'), `${ROLLBACK_TARGET}\n`)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('a pending rollback journal blocks recovery when :dev cannot be inspected', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
@@ -3871,7 +3928,7 @@ esac
   await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
   await writeFile(
     path.join(host.root, 'rollback-pending'),
-    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1' })}\n`,
+    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: 'sha256:older\n' })}\n`,
   )
   const broker = await startBroker({
     socketPath: host.socketPath,

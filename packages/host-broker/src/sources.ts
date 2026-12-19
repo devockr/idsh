@@ -4095,8 +4095,9 @@ async function buildInto(
     // interrupted build leaves the explicit rollback record untouched.
     const previous = await readRollbackTarget(ctx, deadline)
     const devBefore = await optionalImageId(ctx, BUILD_IMAGE, remaining(deadline))
+    const rollbackBefore = await readRollbackRecord(ctx)
     const attempt = randomUUID()
-    await writePendingRollback(ctx, { previous, devBefore, attempt })
+    await writePendingRollback(ctx, { previous, devBefore, attempt, rollbackBefore })
     const buildNotes = await buildImage(ctx, dir, deadline, logId, target, sourceBase, attempt)
     const rollbackNotes = await writeRollbackTarget(ctx, previous).then(
       async () => {
@@ -4498,6 +4499,7 @@ interface PendingRollback {
   readonly previous: string
   readonly devBefore: string | null
   readonly attempt: string
+  readonly rollbackBefore: string | null
 }
 
 const pendingRollbackPath = (ctx: OpContext): string => path.join(ctx.stateDir, 'rollback-pending')
@@ -4517,6 +4519,17 @@ async function writePendingRollback(ctx: OpContext, pending: PendingRollback): P
 
 async function clearPendingRollback(ctx: OpContext): Promise<void> {
   await rm(pendingRollbackPath(ctx), { force: true })
+}
+
+async function readRollbackRecord(ctx: OpContext): Promise<string | null> {
+  try {
+    return await readFile(path.join(ctx.stateDir, 'rollback'), 'utf8')
+  } catch (error) {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return null
+    }
+    throw error
+  }
 }
 
 /** Close the crash window between tagging `:dev` and writing the final rollback record. */
@@ -4543,7 +4556,8 @@ async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Prom
       record['previous'] === '' ||
       (record['devBefore'] !== null && typeof record['devBefore'] !== 'string') ||
       typeof record['attempt'] !== 'string' ||
-      record['attempt'] === ''
+      record['attempt'] === '' ||
+      (record['rollbackBefore'] !== null && typeof record['rollbackBefore'] !== 'string')
     ) {
       throw new Error('invalid record')
     }
@@ -4554,12 +4568,19 @@ async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Prom
           ? record['devBefore']
           : null,
       attempt: record['attempt'],
+      rollbackBefore:
+        typeof record['rollbackBefore'] === 'string' ? record['rollbackBefore'] : null,
     }
   } catch (error) {
     throw new BrokerFault(
       'unavailable',
       `the pending rollback record is unreadable: ${messageOf(error)}`,
     )
+  }
+  const rollbackBefore = await readRollbackRecord(ctx)
+  if (rollbackBefore !== pending.rollbackBefore) {
+    await clearPendingRollback(ctx)
+    return
   }
   const current = await optionalImageId(ctx, BUILD_IMAGE, timeoutMs)
   if (current === null) {

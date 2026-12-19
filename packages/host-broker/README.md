@@ -162,7 +162,8 @@ failure and skips the sweep so the surviving target stays available. A broker st
 `:dev` and writing the record is covered by a pending rollback journal, which the next build,
 recreate or rollback reconciles after restart; the journal is bound to a build-attempt label on
 `:dev` so an external host-side build moving the tag is not mistaken for the broker's build, and
-journal read/removal failures stop the operation instead of guessing. If reconciliation refuses
+journal read/removal failures stop the operation instead of guessing; it also discards a pending
+journal when the committed rollback record has changed since journaling. If reconciliation refuses
 because `:dev` is missing or inspection fails, inspect the image and both rollback records before
 retagging or deliberately removing the pending journal. Automatic recreate recovery in the same
 `deploy.main` uses the pre-build image directly.
