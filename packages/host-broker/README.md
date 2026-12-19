@@ -205,7 +205,12 @@ renamed root entry are named. The temporary base carries the `idsh.keep=1` label
 failure or interrupted build is retired by the next image sweep, and the build result reports a
 cleanup failure. Choosing the source root always rebuilds the temporary base from the source
 `Dockerfile`, even when only dev-root inputs changed; the earlier dev-root-only path without a
-base rebuild is intentionally replaced. Known hardening follow-ups are tracked in #185 and #186.
+base rebuild is intentionally replaced. Known limits: the broker does not verify that the final
+image's startup metadata or filesystem layers derive from the selected source base, so the recipe
+remains authoritative; source-root builds share the Docker builder cache with main-root builds;
+and the host-ops confirmation is a person-facing guardrail rather than a broker-enforced boundary,
+so direct host-broker protocol callers are trusted like the local operator (see #175). Follow-ups
+are tracked in #185 and #186.
 Each path list
 is byte-bounded; omitted entries are counted in
 the structured data and shown as `+N more` in the text. A source-root build is refused unless
