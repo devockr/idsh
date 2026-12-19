@@ -4662,7 +4662,9 @@ async function removeOrphanedBuildWorkers(
   if (cleanupBudget === 0) {
     return
   }
-  const cleanupDeadline = Date.now() + cleanupBudget
+  const start = Date.now()
+  const cleanupDeadline = start + cleanupBudget
+  const verificationDeadline = start + Math.floor(cleanupBudget / 2)
   const cleanup = { ...ctx, signal: undefined }
   const listed = await docker(
     cleanup,
@@ -4677,16 +4679,15 @@ async function removeOrphanedBuildWorkers(
       `label=${BUILD_WORKER_OWNER_LABEL}=${owner}`,
     ],
     'head',
-    { stdoutOnly: true, timeoutMs: remaining(cleanupDeadline) },
+    { stdoutOnly: true, timeoutMs: remaining(verificationDeadline) },
   ).catch((error: unknown) => {
     notes.push(`could not list orphaned build workers: ${messageOf(error)}`)
     return ''
   })
-  const inspectionDeadline = Date.now() + Math.floor(Math.max(0, remaining(cleanupDeadline)) / 2)
   const ids = linesOf(listed).filter(id => /^[0-9a-f]{64}$/u.test(id))
   const removable: string[] = []
   for (const [index, id] of ids.entries()) {
-    if (Date.now() >= inspectionDeadline) {
+    if (Date.now() >= verificationDeadline) {
       notes.push(
         `orphaned build-worker verification reached its budget; ${String(ids.length - index)} candidate(s) left unverified`,
       )
@@ -4696,7 +4697,7 @@ async function removeOrphanedBuildWorkers(
       cleanup,
       ['inspect', '--type', 'container', '--format', '{{.Name}}', id],
       'head',
-      { stdoutOnly: true, timeoutMs: remaining(inspectionDeadline) },
+      { stdoutOnly: true, timeoutMs: remaining(verificationDeadline) },
     ).catch((error: unknown) => {
       notes.push(`could not inspect candidate build worker ${id}: ${messageOf(error)}`)
       return ''
