@@ -999,6 +999,7 @@ const BUILD_BASE_IMAGE = 'devockr/idsh:base'
 const TEMP_BASE_CLEANUP_TIMEOUT_MS = 30_000
 const BUILD_WORKER_LABEL = 'idsh.build-worker'
 const BUILD_WORKER_OWNER_LABEL = 'idsh.build-owner'
+const BUILD_WORKER_NAME_PREFIX = 'idsh-build-worker'
 const BUILD_WORKER_CLEANUP_TIMEOUT_MS = 10_000
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
@@ -4689,6 +4690,24 @@ async function removeOrphanedBuildWorkers(
       )
       break
     }
+    const name = await docker(
+      cleanup,
+      ['inspect', '--type', 'container', '--format', '{{.Name}}', id],
+      'head',
+      { stdoutOnly: true, timeoutMs: remaining(cleanupDeadline) },
+    ).catch((error: unknown) => {
+      notes.push(`could not inspect candidate build worker ${id}: ${messageOf(error)}`)
+      return ''
+    })
+    const containerName = name.trim()
+    if (!containerName.startsWith(`/${BUILD_WORKER_NAME_PREFIX}-`)) {
+      if (containerName !== '') {
+        notes.push(
+          `skipped build-worker candidate ${id}: container name is not ${BUILD_WORKER_NAME_PREFIX}-*`,
+        )
+      }
+      continue
+    }
     await docker(cleanup, ['rm', '--force', id], 'tail', {
       timeoutMs: remaining(cleanupDeadline),
     }).catch((error: unknown) => {
@@ -4776,6 +4795,8 @@ async function buildImage(
             `${BUILD_WORKER_LABEL}=1`,
             '--label',
             `${BUILD_WORKER_OWNER_LABEL}=${workerOwner}`,
+            '--name',
+            `${BUILD_WORKER_NAME_PREFIX}-${randomUUID()}`,
             '--entrypoint',
             'sh',
             ...(user === undefined ? [] : ['--user', user]),
@@ -4822,6 +4843,11 @@ async function buildImage(
       'tail',
       { timeoutMs: remaining(deadline), logPath },
     )
+  } catch (error) {
+    for (const note of notes) {
+      await appendFile(logPath, `${note}\n`, { mode: FILE_MODE }).catch(() => null)
+    }
+    throw error
   } finally {
     if (sourceBase !== undefined) {
       const cleanup = { ...ctx, signal: undefined }
@@ -4832,6 +4858,7 @@ async function buildImage(
         await appendFile(
           logPath,
           `could not remove temporary base ${sourceBase}: ${messageOf(error)}\n`,
+          { mode: FILE_MODE },
         ).catch(() => null)
       })
     }
