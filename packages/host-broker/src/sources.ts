@@ -4845,7 +4845,7 @@ async function buildImage(
     )
   } catch (error) {
     for (const note of notes) {
-      await appendFile(logPath, `${note}\n`).catch(() => null)
+      await appendFile(logPath, `${note}\n`, { mode: FILE_MODE }).catch(() => null)
     }
     throw error
   } finally {
@@ -4858,6 +4858,7 @@ async function buildImage(
         await appendFile(
           logPath,
           `could not remove temporary base ${sourceBase}: ${messageOf(error)}\n`,
+          { mode: FILE_MODE },
         ).catch(() => null)
       })
     }
