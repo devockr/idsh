@@ -3567,6 +3567,7 @@ void test('a failed build preserves the prior rollback target and its log', asyn
   const host = await fakeHost()
   const gitPath = path.join(host.root, 'git')
   const dockerPath = path.join(host.root, 'docker')
+  const skipped = 'd'.repeat(DIGEST_LENGTH)
   await writeFile(
     gitPath,
     `#!/bin/sh
@@ -3581,7 +3582,13 @@ esac
     dockerPath,
     `#!/bin/sh
 case "$1" in
-  *inspect*) echo 'sha256:prev' ;;
+  ps) echo '${skipped}' ;;
+  inspect)
+    case "$*" in
+      *"{{.Name}}"*) echo '/not-a-worker' ;;
+      *) echo 'sha256:prev' ;;
+    esac
+    ;;
   build) printf 'boom: the build failed\\n'; exit 1 ;;
 esac
 `,
@@ -3611,6 +3618,7 @@ esac
     assert.equal(rollback, 'sha256:older\n')
     const log = await readFile(path.join(host.root, 'build.log'), 'utf8')
     assert.match(log, /boom: the build failed/u)
+    assert.match(log, new RegExp(`skipped build-worker candidate ${skipped}`, 'u'))
   } finally {
     connection.close()
     await broker.close()

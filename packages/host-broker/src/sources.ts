@@ -4842,6 +4842,11 @@ async function buildImage(
       'tail',
       { timeoutMs: remaining(deadline), logPath },
     )
+  } catch (error) {
+    for (const note of notes) {
+      await appendFile(logPath, `${note}\n`).catch(() => null)
+    }
+    throw error
   } finally {
     if (sourceBase !== undefined) {
       const cleanup = { ...ctx, signal: undefined }
