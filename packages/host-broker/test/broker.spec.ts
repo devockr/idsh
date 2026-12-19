@@ -3686,6 +3686,49 @@ esac
   }
 })
 
+void test('a pending rollback journal blocks recovery when :dev cannot be inspected', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$1" in
+  image) echo 'daemon unavailable' >&2; exit 1 ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
+  await writeFile(
+    path.join(host.root, 'rollback-pending'),
+    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old' })}\n`,
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const answer = await connection.request({ op: 'deploy.rollback', args: {} })
+    assert.equal(answer.ok, false)
+    assert.match(JSON.stringify(answer.error), /daemon unavailable/u)
+    assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8'), 'sha256:older\n')
+    assert.match(
+      await readFile(path.join(host.root, 'rollback-pending'), 'utf8'),
+      /sha256:recovered/u,
+    )
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('a planted build directory is swept at boot', async () => {
   const host = await fakeHost()
   const key = createHash('sha256').update(path.resolve(host.socketPath)).digest('hex').slice(
@@ -6185,6 +6228,7 @@ void test('deploy.main removes nothing when it cannot resolve the image it built
   const dockerLog = path.join(host.root, 'docker.log')
   const dockerPath = path.join(host.root, 'docker')
   const gitPath = path.join(host.root, 'git')
+  const built = path.join(host.root, 'built')
   await writeFile(
     gitPath,
     `#!/bin/sh
@@ -6203,12 +6247,13 @@ case "$1" in
   image)
     case "$2" in
       ls) printf 'sha256:old1\\nsha256:old2\\n' ;;
-      # The image this build produced cannot be resolved: nothing may be removed on a guess.
-      inspect) exit 1 ;;
+      # Before the build the tag is resolvable; after the build it cannot be resolved.
+      inspect) if [ -f '${built}' ]; then exit 1; else echo 'sha256:before'; fi ;;
       rm) echo "removed $3" ;;
     esac ;;
   inspect) echo '${ROLLBACK_TARGET}' ;;
   compose) echo "$*" ;;
+  build) : > '${built}' ;;
 esac
 `,
     { mode: 0o755 },

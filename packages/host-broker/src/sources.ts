@@ -3095,6 +3095,7 @@ export const OPS: readonly OpDefinition[] = [
     async run(args, ctx) {
       rejectUnknown(args, [])
       const checkout = requireCheckout(ctx)
+      await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
       const before = await existingContainerId(ctx)
       // The recorded rollback file belongs to the last build, not to what runs now: a recreate
       // restores the image it found, and only falls back to the file on a first deploy.
@@ -4092,7 +4093,7 @@ async function buildInto(
     // Read the target before the build; write it only after :dev is tagged, so a failed or
     // interrupted build leaves the explicit rollback record untouched.
     const previous = await readRollbackTarget(ctx, deadline)
-    const devBefore = (await imageId(ctx, BUILD_IMAGE, remaining(deadline))) || null
+    const devBefore = await optionalImageId(ctx, BUILD_IMAGE, remaining(deadline))
     await writePendingRollback(ctx, { previous, devBefore })
     const buildNotes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
     const rollbackNotes = await writeRollbackTarget(ctx, previous).then(
@@ -4545,8 +4546,15 @@ async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Prom
       `the pending rollback record is unreadable: ${messageOf(error)}`,
     )
   }
-  const current = await imageId(ctx, BUILD_IMAGE, timeoutMs)
-  if (current === '') {
+  const current = await optionalImageId(ctx, BUILD_IMAGE, timeoutMs)
+  if (current === null) {
+    if (pending.devBefore !== null) {
+      throw new BrokerFault(
+        'unavailable',
+        'the :dev image is missing while reconciling the pending rollback record',
+      )
+    }
+    await clearPendingRollback(ctx)
     return
   }
   if (current === pending.devBefore) {
@@ -4651,6 +4659,28 @@ async function imageId(ctx: OpContext, ref: string, timeoutMs: number): Promise<
     timeoutMs,
   }).catch(() => '')
   return describedId.trim()
+}
+
+async function optionalImageId(
+  ctx: OpContext,
+  ref: string,
+  timeoutMs: number,
+): Promise<string | null> {
+  try {
+    const describedId = await docker(
+      ctx,
+      ['image', 'inspect', '--format', '{{.Id}}', ref],
+      'head',
+      { stdoutOnly: true, timeoutMs },
+    )
+    const id = describedId.trim()
+    return id === '' ? null : id
+  } catch (error) {
+    if (/no such (?:image|object)/iu.test(messageOf(error))) {
+      return null
+    }
+    throw error
+  }
 }
 
 /** What the answer says about a sweep that could not finish. */

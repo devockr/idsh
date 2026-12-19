@@ -159,9 +159,9 @@ records the previous image id for `deploy.rollback` only after the dev image is 
 removes every `idsh.keep=1` image that is neither the image it produced, nor the base the dev build
 starts from, nor that recorded target. If the record cannot be written, the build reports that
 failure and skips the sweep so the surviving target stays available. A broker stop between tagging
-`:dev` and writing the record is covered by a pending rollback journal, which the next build or
-rollback reconciles after restart; automatic recreate recovery in the same `deploy.main` uses the
-pre-build image directly.
+`:dev` and writing the record is covered by a pending rollback journal, which the next build,
+recreate or rollback reconciles after restart; automatic recreate recovery in the same
+`deploy.main` uses the pre-build image directly.
 What it could not remove, could not list in full, could not resolve, or ran out of time for is
 reported and retried by the next dev build, so builds do not accumulate. The package-build worker
 carries `idsh.build-worker` and `idsh.build-owner` labels and a broker-generated
