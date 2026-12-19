@@ -161,7 +161,8 @@ starts from, nor that recorded target. If the record cannot be written, the buil
 failure and skips the sweep so the surviving target stays available. A broker stop between tagging
 `:dev` and writing the record is covered by a pending rollback journal, which the next dev build,
 recreate or rollback reconciles after restart; the journal is bound to a build-attempt label on
-`:dev` so an external host-side build moving the tag is not mistaken for the broker's build;
+`:dev` so an ordinary external host-side build moving the tag is not mistaken for the broker's
+build; an external build that inherits this label from the previous `:dev` image can still match it;
 journal read failures stop the operation, and a pending-journal removal failure during
 reconciliation stops the dev build, recreate or rollback, while a completed build that cannot clear
 its own pending journal reports a note and still succeeds. A base-only build does not touch this
