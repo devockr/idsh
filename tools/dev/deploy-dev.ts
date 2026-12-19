@@ -101,8 +101,17 @@ if (
 ) {
   files.push('docker-compose.broker.yml')
 }
+if (
+  await fs.access(path.join(repo, 'docker-compose.agent.yml')).then(
+    () => true,
+    () => false,
+  )
+) {
+  files.push('docker-compose.agent.yml')
+}
 files.push('docker-compose.dev.yml')
 const hasBroker = files.includes('docker-compose.broker.yml')
+const hasAgent = files.includes('docker-compose.agent.yml')
 const missing = (
   await Promise.all(
     files.map(async file => {
@@ -344,7 +353,19 @@ const isReady = async (): Promise<boolean> => {
       return false
     }
     const logs = await docker(['logs', '--tail', '100', 'dsh'])
-    return logs.includes('dsh web:')
+    if (!logs.includes('dsh web:')) {
+      return false
+    }
+    if (!hasAgent) {
+      return true
+    }
+    const agent = await docker([
+      'inspect',
+      'idsh-agent',
+      '--format',
+      '{{.State.Running}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}',
+    ])
+    return agent.trim() === 'true healthy'
   } catch {
     return false
   }

@@ -60,6 +60,14 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   the host's credential broker at push time, and nothing in this container holds a token. Without
   the mount the setup is skipped and the deployment behaves as before — no helper, no credentials,
   no surprise.
+- **Agent shell isolation uses the execution sidecar, not the broker's socket.** The dsh container
+  mounts the host-broker socket and runs host-ops as the host user; the model's shell and file tools
+  must run on the `idsh-agent` execution host from `docker-compose.agent.yml`, which carries the same
+  image and workspace but never the host-broker socket. The dsh entrypoint prepares cached SSH
+  material under `.dsh/cache/ssh` only when `IDSH_AGENT_SSH=1`; host-ops tools declare
+  `host: 'independent'` so the confirmation stays local. While sidecar mode is active, host-ops
+  refuses local-machine tools in a Session that has not selected a remote execution host; do not
+  remove that guard or the model's local shell can reach the broker socket again.
 - **The forge panel reads through the broker too.** `@idsh/forge-gcb` replaces the stock
   `forge-github` provider: its bundle patch must follow the official forge bundle layer in
   `dsh.profile.bundles`, and the image installs that bundle before the idsh packages. An existing
@@ -72,12 +80,13 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   `dsh.profile.bundles`; drop that entry and restart to restore the stock `forge-github` row.
 - **Machine specifics never get committed.** The real compose file is gitignored; what is tracked
   is `docker-compose.example.yml` for the deployment, `docker-compose.broker.yml` for the broker,
-  and the two channel overlays (`docker-compose.dev.yml` for the browser settings,
+  `docker-compose.agent.yml` for the agent execution sidecar, and the two channel overlays
+  (`docker-compose.dev.yml` for the browser settings,
   `docker-compose.prod.yml` for the pinned images), which are a state-directory path, a
   public mirror and image names and hold nothing personal.
 - **Each image has its own ignore file**: `.dockerignore` for `Dockerfile` (which copies
-  `entrypoint.sh` and the tools the entrypoint runs, `tools/sync-companions.mts` and
-  `tools/yaml-default.mts`),
+  `entrypoint.sh` and the tools the entrypoint runs, `tools/sync-companions.mts`,
+  `tools/yaml-default.mts`, `tools/agent-sidecar.mts` and `tools/agent-sidecar-start.sh`),
   `Dockerfile.dev.dockerignore` for the dev image (`packages/` and `tools/dev/`, plus the Dockerfile
   itself, which BuildKit reads from the context). Neither build carries the other's
   content, and a new `COPY` has to be whitelisted in the right one or the build fails loudly.
@@ -296,7 +305,8 @@ Observe the running thing; do not reason from source.
 - **`tools/` itself holds what ships or what CI runs**: the release and check scripts
   (`sync-image-pins.mts`, `check-image-changesets.mts`, `check-peer-ranges.mts`), the shared
   `image-pins.mts` and `types.d.ts`, and
-  `sync-companions.mts` and `yaml-default.mts` — the scripts `entrypoint.sh` runs at boot, which
+  `sync-companions.mts`, `yaml-default.mts`, `agent-sidecar.mts` and `agent-sidecar-start.sh` — the
+  boot-sidecar scripts, which
   the `Dockerfile` copies by name so that everything else here stays out of the image.
 - **`tools/dev/` is for local development only** — `deploy-dev.ts`, `deploy-prod.ts`,
   `ui-probe.mts` — nothing in there runs in CI or ships. A directory of its own, rather than a

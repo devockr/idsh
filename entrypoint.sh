@@ -277,6 +277,16 @@ elif [ -d /opt/dsh/home/.dsh/profiles/web/node_modules ]; then
   repair_profile "$HOME/.dsh/profiles/web"
 fi
 
+# The agent execution sidecar uses this container's cached sshd material and our SSH alias;
+# prepare it while we still have root, before dsh drops to the deployment user. The sidecar
+# itself has no host-broker socket, so its shell tools cannot reach confirm-gated broker calls.
+if [ "${IDSH_AGENT_SSH:-0}" = 1 ]; then
+  if ! PUID="$PUID" PGID="$PGID" node /opt/dsh/tools/agent-sidecar.mts; then
+    echo "entrypoint: agent sidecar SSH setup failed" >&2
+    exit 1
+  fi
+fi
+
 # Drop privileges before exec: dsh and everything it spawns must run as the host
 # user, so files written into the bind mounts belong to the host user.
 #

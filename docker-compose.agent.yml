@@ -1,0 +1,42 @@
+# The agent execution sidecar: the same image as dsh, with no host-broker socket mounted.
+#
+# The model's shell and file tools run here through DSH's SSH execution host, while host-ops and
+# the broker socket stay in the dsh container. The sidecar's sshd runs as the unprivileged app user
+# from the ssh material cached under ~/.dsh/cache/ssh; the entrypoint prepares that cache before
+# dsh becomes healthy. dsh must start a Session with the `idsh-agent` execution host selected.
+services:
+  dsh:
+    environment:
+      - IDSH_AGENT_SSH=1
+
+  idsh-agent:
+    image: ${IDSH_IMAGE:-devockr/idsh:dev}
+    container_name: idsh-agent
+    restart: unless-stopped
+    depends_on:
+      dsh:
+        condition: service_healthy
+    environment:
+      - 'PUID=${UID:?UID is not set - run compose from zsh, see DEPLOY.md}'
+      - 'PGID=${GID:?PGID is not set - run compose from zsh, see DEPLOY.md}'
+      - NPM_REGISTRY=${NPM_REGISTRY:-https://registry.npmmirror.com/}
+      - GIT_BROKER_SOCKET=/home/app/.dsh/git-broker/broker.sock
+      - GIT_CONFIG_GLOBAL=/home/app/.dsh/git-broker/gitconfig
+      - http_proxy=${http_proxy:-${HTTP_PROXY:-}}
+      - https_proxy=${https_proxy:-${HTTPS_PROXY:-}}
+      - no_proxy=${no_proxy:-${NO_PROXY:-}}
+    entrypoint: ['/bin/sh', '/opt/dsh/tools/agent-sidecar-start.sh']
+    volumes:
+      - ./.dsh/cache/ssh:/home/app/.dsh/cache/ssh:ro
+      - ./.dsh/git-broker:/home/app/.dsh/git-broker:ro
+      # Mount only this checkout at a fixed path, independent of the host directory name, and
+      # mask its .dsh directory. The sidecar must never see the deployment state or the cache
+      # through a second path under the workspace.
+      - .:/home/app/Workspaces/idsh
+      - type: tmpfs
+        target: /home/app/Workspaces/idsh/.dsh
+    healthcheck:
+      test: ['CMD-SHELL', 'test -f /tmp/idsh-sshd.pid']
+      interval: 5s
+      timeout: 2s
+      retries: 12

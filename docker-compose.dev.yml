@@ -21,3 +21,7 @@ services:
       # public npmmirror of the same builds — the host NPM_REGISTRY already defaults to in both
       # Dockerfiles. Point it elsewhere, or drop the line, if you prefer.
       - PLAYWRIGHT_DOWNLOAD_HOST=${PLAYWRIGHT_DOWNLOAD_HOST:-https://cdn.npmmirror.com/binaries/playwright}
+  idsh-agent:
+    # The agent sidecar shares the dsh image; a production IDSH_IMAGE pin in .env must not leak in.
+    image: devockr/idsh:dev
+    pull_policy: never
