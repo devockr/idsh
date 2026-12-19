@@ -163,7 +163,10 @@ failure and skips the sweep so the surviving target stays available. A broker st
 the same `deploy.main` uses the pre-build image directly, and the restart-reconciliation window is
 tracked in #186.
 What it could not remove, could not list in full, could not resolve, or ran out of time for is
-reported and retried by the next dev build, so builds do not accumulate. With `target: base` it
+reported and retried by the next dev build, so builds do not accumulate. The package-build worker
+carries `idsh.build-worker` and `idsh.build-owner` labels; before starting a new worker, a dev
+build attempts to remove orphaned workers for the same broker owner with a bounded cleanup budget.
+With `target: base` it
 builds `devockr/idsh:base` instead. That build takes **no `pr`/`sha`** and answers `built
 devockr/idsh:base from main <sha>`: the root surface (including `Dockerfile` and `entrypoint.sh`) is
 main's either way, and the base stage reads nothing else, so attributing it to a PR head would claim
