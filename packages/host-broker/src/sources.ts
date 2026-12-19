@@ -3052,6 +3052,7 @@ export const OPS: readonly OpDefinition[] = [
     async run(args, ctx) {
       rejectUnknown(args, [])
       const checkout = requireCheckout(ctx)
+      await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
       const target = await rollbackTarget(ctx)
       // Read-only: a target docker no longer has must fail before anything is acknowledged.
       const targetId = (
@@ -4077,6 +4078,7 @@ async function buildInto(
   target: 'dev' | 'base' = 'dev',
   root: RootSource = 'main',
 ): Promise<{ previous?: string; failed: readonly string[]; notes: readonly string[] }> {
+  await reconcilePendingRollback(ctx, remaining(deadline))
   const dir = await prepareBuildSource(ctx, source, deadline, root)
   try {
     if (target === 'base') {
@@ -4090,9 +4092,14 @@ async function buildInto(
     // Read the target before the build; write it only after :dev is tagged, so a failed or
     // interrupted build leaves the explicit rollback record untouched.
     const previous = await readRollbackTarget(ctx, deadline)
+    const devBefore = (await imageId(ctx, BUILD_IMAGE, remaining(deadline))) || null
+    await writePendingRollback(ctx, { previous, devBefore })
     const buildNotes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
     const rollbackNotes = await writeRollbackTarget(ctx, previous).then(
-      () => [],
+      async () => {
+        await clearPendingRollback(ctx)
+        return []
+      },
       (error: unknown) => [`could not record rollback target: ${messageOf(error)}`],
     )
     const notes = [...buildNotes, ...rollbackNotes]
@@ -4479,6 +4486,77 @@ async function writeRollbackTarget(ctx: OpContext, previous: string): Promise<vo
     throw error
   }
 }
+
+interface PendingRollback {
+  readonly previous: string
+  readonly devBefore: string | null
+}
+
+const pendingRollbackPath = (ctx: OpContext): string => path.join(ctx.stateDir, 'rollback-pending')
+
+async function writePendingRollback(ctx: OpContext, pending: PendingRollback): Promise<void> {
+  const file = pendingRollbackPath(ctx)
+  const temp = path.join(ctx.stateDir, `rollback-pending-${randomUUID()}`)
+  try {
+    await writeFile(temp, `${JSON.stringify(pending)}\n`, { mode: FILE_MODE })
+    await chmod(temp, FILE_MODE)
+    await rename(temp, file)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => null)
+    throw error
+  }
+}
+
+async function clearPendingRollback(ctx: OpContext): Promise<void> {
+  await rm(pendingRollbackPath(ctx), { force: true }).catch(() => null)
+}
+
+/** Close the crash window between tagging `:dev` and writing the final rollback record. */
+async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Promise<void> {
+  const raw = await readFile(pendingRollbackPath(ctx), 'utf8').catch(() => null)
+  if (raw === null) {
+    return
+  }
+  let pending: PendingRollback
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const record =
+      typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>)
+        : undefined
+    if (
+      record === undefined ||
+      typeof record['previous'] !== 'string' ||
+      record['previous'] === '' ||
+      (record['devBefore'] !== null && typeof record['devBefore'] !== 'string')
+    ) {
+      throw new Error('invalid record')
+    }
+    pending = {
+      previous: record['previous'],
+      devBefore:
+        typeof record['devBefore'] === 'string' && record['devBefore'] !== ''
+          ? record['devBefore']
+          : null,
+    }
+  } catch (error) {
+    throw new BrokerFault(
+      'unavailable',
+      `the pending rollback record is unreadable: ${messageOf(error)}`,
+    )
+  }
+  const current = await imageId(ctx, BUILD_IMAGE, timeoutMs)
+  if (current === '') {
+    return
+  }
+  if (current === pending.devBefore) {
+    await clearPendingRollback(ctx)
+    return
+  }
+  await writeRollbackTarget(ctx, pending.previous)
+  await clearPendingRollback(ctx)
+}
+
 /**
  * Retire the builds this one makes unnecessary.
  *
