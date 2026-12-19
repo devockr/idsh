@@ -1,5 +1,23 @@
 # @idsh/host-broker
 
+## 0.7.0
+
+### Minor Changes
+
+- [#183](https://github.com/devockr/idsh/pull/183) [`f60a014`](https://github.com/devockr/idsh/commit/f60a014cc5cd22d8df61743b8ea0639cbb477899) Thanks [@JounQin](https://github.com/JounQin)! - Build a complete dev image from a PR's root surface when the person chooses the source root: build the source Dockerfile's base into a temporary tag, build `:dev` from it, and remove the temporary tag while leaving `:base` on main. The confirmation names that the source's Dockerfile/entrypoint/tools run as root in the deployed container, the broker requires an explicit `rootIncludesBase` acknowledgement so an older plugin's legacy confirmation cannot trigger a base rebuild, and only a PR with a human approval on its current head is allowed. Approval is read through the host-side gcb socket at the checkout's `.dsh/git-broker/broker.sock`, using each reviewer's latest review and the checkout's origin; the gcb action result, timeout and truncation are checked before trusting its output. The temporary base is labelled for the next image sweep, and the result reports cleanup failures.
+
+- [#174](https://github.com/devockr/idsh/pull/174) [`1b88218`](https://github.com/devockr/idsh/commit/1b88218c068abb9b692cd73073e8a63d2b1c14c7) Thanks [@JounQin](https://github.com/JounQin)! - Report root-surface changes when the requested source differs from `main` on those files: the `deploy.source` preview carries them as bounded structured data with a preview identity, pinned source/main commits, and omitted counts, and the `deploy.build` confirmation lets the person choose main's root or the PR source's root for that dev preview while base/published builds keep main's. Distinguish dev root files from other root files in the source context, surface a truncated preview and restate the other-root warning from structured data, bind the root choice to the preview identity, reject symlinked control files and missing `Dockerfile.dev`, make the default replacement exact, and report both sides of root-file renames.
+
+### Patch Changes
+
+- [#187](https://github.com/devockr/idsh/pull/187) [`b0927eb`](https://github.com/devockr/idsh/commit/b0927eb3f4f727cc20a1bd413b371b3fe5ff3f38) Thanks [@JounQin](https://github.com/JounQin)! - Validate that the checkout origin is a GitHub repository before looking up PR approval, bound gcb approval replies and lookup waits, preserve origin-lookup timeouts, and keep build container-ID files on the host side before cleanup.
+
+- [#188](https://github.com/devockr/idsh/pull/188) [`8a80b45`](https://github.com/devockr/idsh/commit/8a80b455c4e2db373881533e7e36b1cb596891ab) Thanks [@JounQin](https://github.com/JounQin)! - Write the explicit rollback target only after a dev build has tagged `:dev`, atomically via a temporary file, and report a write failure as a build note; failed or interrupted builds leave the previous target intact, and a failed record update skips the image sweep so the surviving target is retained. `deploy.main` passes the pre-build image directly to recreate recovery.
+
+- [#192](https://github.com/devockr/idsh/pull/192) [`93c634b`](https://github.com/devockr/idsh/commit/93c634bc4d00dd181aee4ed8a3b4c2bcd82ec066) Thanks [@JounQin](https://github.com/JounQin)! - Split orphaned build-worker verification and removal budgets so slow name inspections cannot consume the time reserved for removal; document the source-root runtime, cache and confirmation limits.
+
+- [#190](https://github.com/devockr/idsh/pull/190) [`e8b146a`](https://github.com/devockr/idsh/commit/e8b146a3400ff41e965a75afd4bbd4cdeb4108e0) Thanks [@JounQin](https://github.com/JounQin)! - Label package-build workers with a stable broker owner derived from the state directory and socket path and give them broker-generated names, and attempt to remove orphaned workers for that owner before the next dev build with a bounded cleanup budget, targeting only containers carrying both labels and the generated name.
+
 ## 0.6.2
 
 ### Patch Changes
