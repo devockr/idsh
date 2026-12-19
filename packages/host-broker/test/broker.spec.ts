@@ -3509,6 +3509,7 @@ void test('orphaned build workers for the broker are removed before the next bui
   echo "$*" >> '${dockerLog}'
   case "$*" in
     "ps "*) echo '${orphan}' ;;
+    *"{{.Name}}"*) echo '/idsh-build-worker-test' ;;
     *inspect*) echo 'sha256:prev' ;;
   esac
   `,
@@ -3535,9 +3536,10 @@ void test('orphaned build workers for the broker are removed before the next bui
       /ps --all --quiet --no-trunc --filter label=idsh\.build-worker=1 --filter label=idsh\.build-owner=[0-9a-f]{64}/u,
     )
     assert.match(docker, new RegExp(`rm --force ${orphan}`, 'u'))
+    assert.match(docker, /inspect --type container --format \{\{\.Name\}\} [0-9a-f]{64}/u)
     assert.match(
       docker,
-      /run --rm --cidfile \S+ --label idsh\.build-worker=1 --label idsh\.build-owner=[0-9a-f]{64}/u,
+      /run --rm --cidfile \S+ --label idsh\.build-worker=1 --label idsh\.build-owner=[0-9a-f]{64} --name idsh-build-worker-[0-9a-f-]{36}/u,
     )
     assert.ok(docker.indexOf(`rm --force ${orphan}`) < docker.indexOf('run --rm'))
   } finally {

@@ -999,6 +999,7 @@ const BUILD_BASE_IMAGE = 'devockr/idsh:base'
 const TEMP_BASE_CLEANUP_TIMEOUT_MS = 30_000
 const BUILD_WORKER_LABEL = 'idsh.build-worker'
 const BUILD_WORKER_OWNER_LABEL = 'idsh.build-owner'
+const BUILD_WORKER_NAME_PREFIX = 'idsh-build-worker'
 const BUILD_WORKER_CLEANUP_TIMEOUT_MS = 10_000
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
@@ -4689,6 +4690,15 @@ async function removeOrphanedBuildWorkers(
       )
       break
     }
+    const name = await docker(
+      cleanup,
+      ['inspect', '--type', 'container', '--format', '{{.Name}}', id],
+      'head',
+      { stdoutOnly: true, timeoutMs: remaining(cleanupDeadline) },
+    ).catch(() => '')
+    if (!name.trim().startsWith(`/${BUILD_WORKER_NAME_PREFIX}-`)) {
+      continue
+    }
     await docker(cleanup, ['rm', '--force', id], 'tail', {
       timeoutMs: remaining(cleanupDeadline),
     }).catch((error: unknown) => {
@@ -4776,6 +4786,8 @@ async function buildImage(
             `${BUILD_WORKER_LABEL}=1`,
             '--label',
             `${BUILD_WORKER_OWNER_LABEL}=${workerOwner}`,
+            '--name',
+            `${BUILD_WORKER_NAME_PREFIX}-${randomUUID()}`,
             '--entrypoint',
             'sh',
             ...(user === undefined ? [] : ['--user', user]),

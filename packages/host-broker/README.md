@@ -164,8 +164,9 @@ the same `deploy.main` uses the pre-build image directly, and the restart-reconc
 tracked in #186.
 What it could not remove, could not list in full, could not resolve, or ran out of time for is
 reported and retried by the next dev build, so builds do not accumulate. The package-build worker
-carries `idsh.build-worker` and `idsh.build-owner` labels; before starting a new worker, a dev
-build attempts to remove orphaned workers for the same broker owner with a bounded cleanup budget.
+carries `idsh.build-worker` and `idsh.build-owner` labels and a broker-generated
+`idsh-build-worker-*` name; before starting a new worker, a dev build attempts to remove orphaned
+workers for the same broker owner with a bounded cleanup budget, only after verifying that name.
 With `target: base` it
 builds `devockr/idsh:base` instead. That build takes **no `pr`/`sha`** and answers `built
 devockr/idsh:base from main <sha>`: the root surface (including `Dockerfile` and `entrypoint.sh`) is
