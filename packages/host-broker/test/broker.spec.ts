@@ -3696,10 +3696,10 @@ esac
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
-  await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
+  await writeFile(path.join(host.root, 'rollback'), `${ROLLBACK_TARGET}\n`)
   await writeFile(
     path.join(host.root, 'rollback-pending'),
-    `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1' })}\n`,
+    `${JSON.stringify({ previous: ROLLBACK_TARGET, devBefore: 'sha256:old', attempt: 'attempt-1' })}\n`,
   )
   const broker = await startBroker({
     socketPath: host.socketPath,
@@ -3712,14 +3712,16 @@ esac
   const connection = client(host.socketPath)
   let readOnly = false
   try {
+    await writeFile(host.auditPath, '')
     await chmod(host.root, READ_ONLY_DIRECTORY_MODE)
     readOnly = true
     const answer = await connection.request({ op: 'deploy.rollback', args: {} })
     assert.equal(answer.ok, false)
-    assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8'), 'sha256:older\n')
-    assert.match(
-      await readFile(path.join(host.root, 'rollback-pending'), 'utf8'),
-      /sha256:recovered/u,
+    assert.match(JSON.stringify(answer.error), /rollback-pending/u)
+    assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8'), `${ROLLBACK_TARGET}\n`)
+    assert.equal(
+      JSON.parse(await readFile(path.join(host.root, 'rollback-pending'), 'utf8')).previous,
+      ROLLBACK_TARGET,
     )
   } finally {
     if (readOnly) {
