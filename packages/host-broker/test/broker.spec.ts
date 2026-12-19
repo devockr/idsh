@@ -109,7 +109,7 @@ const OUTPUT_CAP_BYTES = MAX_OUTPUT_BYTES
 const MODE_MASK = 0o777
 const SOCKET_MODE = 0o600
 const DIRECTORY_MODE = 0o700
-const READ_ONLY_DIRECTORY_MODE = 0o500
+const PENDING_KEY_CHARS = 16
 
 interface FakeHost {
   root: string
@@ -146,6 +146,14 @@ async function fakeHost(): Promise<FakeHost> {
     socketPath: path.join(root, 'sock', 'host.sock'),
     auditPath: path.join(root, 'audit.jsonl'),
   }
+}
+
+function pendingRollbackPath(host: FakeHost): string {
+  const key = createHash('sha256')
+    .update(path.resolve(host.socketPath))
+    .digest('hex')
+    .slice(0, PENDING_KEY_CHARS)
+  return path.join(host.root, `rollback-pending-${key}`)
 }
 
 interface Client {
@@ -3310,6 +3318,9 @@ echo "$*" >> '${dockerLog}'
   })
   const connection = client(host.socketPath)
   try {
+    const pending = pendingRollbackPath(host)
+    const pendingRecord = `${JSON.stringify({ previous: 'sha256:old', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: null })}\n`
+    await writeFile(pending, pendingRecord)
     const answer = await connection.request({
       op: 'deploy.build',
       args: { target: 'base' },
@@ -3324,6 +3335,7 @@ echo "$*" >> '${dockerLog}'
     // A base build neither compiles nor sweeps, and there is no rollback tag to write.
     assert.doesNotMatch(docker, / run |image ls/u)
     assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8').catch(() => null), null)
+    assert.equal(await readFile(pending, 'utf8'), pendingRecord)
   } finally {
     connection.close()
     await broker.close()
@@ -3630,7 +3642,7 @@ void test('a completed build reports a pending-journal cleanup failure', async (
   const host = await fakeHost()
   const gitPath = path.join(host.root, 'git')
   const dockerPath = path.join(host.root, 'docker')
-  const pending = path.join(host.root, 'rollback-pending')
+  const pending = pendingRollbackPath(host)
   await writeFile(
     gitPath,
     `#!/bin/sh
@@ -3685,11 +3697,12 @@ esac
 void test('a journal removal failure stops rollback before retagging', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
+  const pendingPath = pendingRollbackPath(host)
   await writeFile(
     dockerPath,
     `#!/bin/sh
 case "$1" in
-  image) echo 'sha256:old' ;;
+  image) rm -f '${pendingPath}'; mkdir -p '${pendingPath}'; echo 'sha256:old' ;;
 esac
 `,
     { mode: 0o755 },
@@ -3698,7 +3711,7 @@ esac
   await mkdir(checkout)
   await writeFile(path.join(host.root, 'rollback'), `${ROLLBACK_TARGET}\n`)
   await writeFile(
-    path.join(host.root, 'rollback-pending'),
+    pendingPath,
     `${JSON.stringify({ previous: ROLLBACK_TARGET, devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: `${ROLLBACK_TARGET}\n` })}\n`,
   )
   const broker = await startBroker({
@@ -3710,25 +3723,42 @@ esac
     checkout,
   })
   const connection = client(host.socketPath)
-  let readOnly = false
   try {
-    await writeFile(host.auditPath, '')
-    await chmod(host.root, READ_ONLY_DIRECTORY_MODE)
-    readOnly = true
     const answer = await connection.request({ op: 'deploy.rollback', args: {} })
     assert.equal(answer.ok, false)
     assert.match(JSON.stringify(answer.error), /rollback-pending/u)
     assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8'), `${ROLLBACK_TARGET}\n`)
-    const pending: { previous?: unknown } = JSON.parse(
-      await readFile(path.join(host.root, 'rollback-pending'), 'utf8'),
-    )
-    assert.equal(pending.previous, ROLLBACK_TARGET)
+    assert.equal((await stat(pendingPath)).isDirectory(), true)
   } finally {
-    if (readOnly) {
-      await chmod(host.root, DIRECTORY_MODE)
-    }
     connection.close()
     await broker.close()
+  }
+})
+
+void test('a rollback lock held by another broker refuses rollback', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await writeFile(path.join(host.root, 'rollback'), `${ROLLBACK_TARGET}\n`)
+  const lock = path.join(host.root, 'rollback.lock')
+  await symlink(`${String(process.pid)}:`, lock)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const answer = await connection.request({ op: 'deploy.rollback', args: {} })
+    assert.equal(answer.ok, false)
+    assert.match(JSON.stringify(answer.error), /in use by another broker/u)
+    assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8'), `${ROLLBACK_TARGET}\n`)
+  } finally {
+    connection.close()
+    await broker.close()
+    await unlink(lock).catch(() => null)
   }
 })
 
@@ -3766,7 +3796,7 @@ esac
   await mkdir(checkout)
   await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
   await writeFile(
-    path.join(host.root, 'rollback-pending'),
+    pendingRollbackPath(host),
     `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: 'sha256:older\n' })}\n`,
   )
   const broker = await startBroker({
@@ -3828,7 +3858,7 @@ esac
   await mkdir(checkout)
   await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
   await writeFile(
-    path.join(host.root, 'rollback-pending'),
+    pendingRollbackPath(host),
     `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: 'sha256:older\n' })}\n`,
   )
   const broker = await startBroker({
@@ -3888,7 +3918,7 @@ esac
   await mkdir(checkout)
   await writeFile(path.join(host.root, 'rollback'), `${ROLLBACK_TARGET}\n`)
   await writeFile(
-    path.join(host.root, 'rollback-pending'),
+    pendingRollbackPath(host),
     `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: 'sha256:older\n' })}\n`,
   )
   const broker = await startBroker({
@@ -3927,7 +3957,7 @@ esac
   await mkdir(checkout)
   await writeFile(path.join(host.root, 'rollback'), 'sha256:older\n')
   await writeFile(
-    path.join(host.root, 'rollback-pending'),
+    pendingRollbackPath(host),
     `${JSON.stringify({ previous: 'sha256:recovered', devBefore: 'sha256:old', attempt: 'attempt-1', rollbackBefore: 'sha256:older\n' })}\n`,
   )
   const broker = await startBroker({
@@ -3944,10 +3974,7 @@ esac
     assert.equal(answer.ok, false)
     assert.match(JSON.stringify(answer.error), /daemon unavailable/u)
     assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8'), 'sha256:older\n')
-    assert.match(
-      await readFile(path.join(host.root, 'rollback-pending'), 'utf8'),
-      /sha256:recovered/u,
-    )
+    assert.match(await readFile(pendingRollbackPath(host), 'utf8'), /sha256:recovered/u)
   } finally {
     connection.close()
     await broker.close()

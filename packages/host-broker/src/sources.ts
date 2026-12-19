@@ -4080,7 +4080,6 @@ async function buildInto(
   target: 'dev' | 'base' = 'dev',
   root: RootSource = 'main',
 ): Promise<{ previous?: string; failed: readonly string[]; notes: readonly string[] }> {
-  await reconcilePendingRollback(ctx, remaining(deadline))
   const dir = await prepareBuildSource(ctx, source, deadline, root)
   try {
     if (target === 'base') {
@@ -4091,6 +4090,7 @@ async function buildInto(
     // shared :base tag keeps naming main's base for every other build and for rollback.
     const sourceBase =
       root === 'source' ? `${BUILD_BASE_IMAGE}-source-${source.sha.slice(0, 12)}` : undefined
+    await reconcilePendingRollback(ctx, remaining(deadline))
     // Read the target before the build; write it only after :dev is tagged, so a failed or
     // interrupted build leaves the explicit rollback record untouched.
     const previous = await readRollbackTarget(ctx, deadline)
@@ -4481,8 +4481,81 @@ async function readRollbackTarget(ctx: OpContext, deadline: number): Promise<str
   return previous
 }
 
+async function processStartTime(pid: number): Promise<string | null> {
+  try {
+    const content = await readFile(`/proc/${String(pid)}/stat`, 'utf8')
+    const fields = content.slice(content.lastIndexOf(')') + 2).split(' ')
+    return fields[19] ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * A short cross-process lock around the shared rollback record. A second broker that shares the
+ * state directory is refused rather than allowed to overwrite a target it did not compare against.
+ */
+async function withRollbackLock<T>(ctx: OpContext, run: () => Promise<T>): Promise<T> {
+  const lockPath = path.join(ctx.stateDir, 'rollback.lock')
+  const start = await processStartTime(process.pid)
+  const owner = `${String(process.pid)}:${start ?? ''}`
+  let acquired = false
+  for (let attempt = 0; attempt < 2 && !acquired; attempt += 1) {
+    try {
+      await symlink(owner, lockPath)
+      acquired = true
+      break
+    } catch (error) {
+      if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw error
+      }
+    }
+    const raw = await readlink(lockPath).catch(() => null)
+    if (raw === null) {
+      continue
+    }
+    const separator = raw.indexOf(':')
+    const pid = separator < 0 ? Number.NaN : Number(raw.slice(0, separator))
+    const ownerStart = separator < 0 ? '' : raw.slice(separator + 1)
+    if (!Number.isInteger(pid) || pid <= 0) {
+      await rm(lockPath, { force: true }).catch(() => null)
+      continue
+    }
+    let alive: boolean
+    try {
+      process.kill(pid, 0)
+      alive = true
+    } catch (error) {
+      alive = (error as NodeJS.ErrnoException).code === 'EPERM'
+    }
+    const actualStart = await processStartTime(pid)
+    if (alive && (ownerStart === '' || actualStart === null || actualStart === ownerStart)) {
+      throw new BrokerFault(
+        'unavailable',
+        `the rollback record is in use by another broker (pid ${String(pid)})`,
+      )
+    }
+    await rm(lockPath, { force: true }).catch(() => null)
+  }
+  if (!acquired) {
+    throw new BrokerFault('unavailable', 'could not lock the rollback record')
+  }
+  try {
+    return await run()
+  } finally {
+    const current = await readlink(lockPath).catch(() => null)
+    if (current === owner) {
+      await rm(lockPath, { force: true }).catch(() => null)
+    }
+  }
+}
+
 /** Commit the target only after the build has moved `:dev`; failures leave the old record intact. */
 async function writeRollbackTarget(ctx: OpContext, previous: string): Promise<void> {
+  await withRollbackLock(ctx, () => writeRollbackTargetUnlocked(ctx, previous))
+}
+
+async function writeRollbackTargetUnlocked(ctx: OpContext, previous: string): Promise<void> {
   const file = path.join(ctx.stateDir, 'rollback')
   const temp = path.join(ctx.stateDir, `rollback-${randomUUID()}`)
   try {
@@ -4502,7 +4575,8 @@ interface PendingRollback {
   readonly rollbackBefore: string | null
 }
 
-const pendingRollbackPath = (ctx: OpContext): string => path.join(ctx.stateDir, 'rollback-pending')
+const pendingRollbackPath = (ctx: OpContext): string =>
+  path.join(ctx.stateDir, `rollback-pending-${path.basename(ctx.buildRoot)}`)
 
 async function writePendingRollback(ctx: OpContext, pending: PendingRollback): Promise<void> {
   const file = pendingRollbackPath(ctx)
@@ -4534,6 +4608,10 @@ async function readRollbackRecord(ctx: OpContext): Promise<string | null> {
 
 /** Close the crash window between tagging `:dev` and writing the final rollback record. */
 async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Promise<void> {
+  await withRollbackLock(ctx, () => reconcilePendingRollbackLocked(ctx, timeoutMs))
+}
+
+async function reconcilePendingRollbackLocked(ctx: OpContext, timeoutMs: number): Promise<void> {
   let raw: string
   try {
     raw = await readFile(pendingRollbackPath(ctx), 'utf8')
@@ -4619,7 +4697,7 @@ async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Prom
     await clearPendingRollback(ctx)
     return
   }
-  await writeRollbackTarget(ctx, pending.previous)
+  await writeRollbackTargetUnlocked(ctx, pending.previous)
   await clearPendingRollback(ctx)
 }
 
