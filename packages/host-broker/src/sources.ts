@@ -4699,8 +4699,9 @@ async function removeOrphanedBuildWorkers(
       notes.push(`could not inspect candidate build worker ${id}: ${messageOf(error)}`)
       return ''
     })
-    if (!name.trim().startsWith(`/${BUILD_WORKER_NAME_PREFIX}-`)) {
-      if (name.trim() !== '') {
+    const containerName = name.trim()
+    if (!containerName.startsWith(`/${BUILD_WORKER_NAME_PREFIX}-`)) {
+      if (containerName !== '') {
         notes.push(
           `skipped build-worker candidate ${id}: container name is not ${BUILD_WORKER_NAME_PREFIX}-*`,
         )
