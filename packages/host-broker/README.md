@@ -159,17 +159,14 @@ records the previous image id for `deploy.rollback` only after the dev image is 
 removes every `idsh.keep=1` image that is neither the image it produced, nor the base the dev build
 starts from, nor that recorded target. If the record cannot be written, the build reports that
 failure and skips the sweep so the surviving target stays available. A broker stop between tagging
-`:dev` and writing the record is covered by a pending rollback journal keyed by the broker socket,
-which the next dev build, recreate or rollback reconciles after restart; the journal is bound to a
-build-attempt label on `:dev` so an external host-side build moving the tag is not mistaken for the
-broker's build, and journal read/removal failures stop the operation instead of guessing; it also
-discards a pending journal when the committed rollback record has changed since journaling.
-Reconciliation and rollback-record writes hold a short `rollback.lock`, so another broker sharing
-the state directory is refused rather than overwriting a newer target; a base-only build does not
-touch this state. If reconciliation refuses
-because `:dev` is missing or inspection fails, inspect the image and both rollback records before
-retagging or deliberately removing the pending journal. Automatic recreate recovery in the same
-`deploy.main` uses the pre-build image directly.
+`:dev` and writing the record is covered by a pending rollback journal, which the next dev build,
+recreate or rollback reconciles after restart; the journal is bound to a build-attempt label on
+`:dev` so an external host-side build moving the tag is not mistaken for the broker's build, and
+journal read/removal failures stop the operation instead of guessing. A base-only build does not
+touch this state. One state directory belongs to one broker socket; concurrent brokers sharing it
+are not supported. If reconciliation refuses because `:dev` is missing or inspection fails, inspect
+the image and both rollback records before retagging or deliberately removing the pending journal.
+Automatic recreate recovery in the same `deploy.main` uses the pre-build image directly.
 What it could not remove, could not list in full, could not resolve, or ran out of time for is
 reported and retried by the next dev build, so builds do not accumulate. The package-build worker
 carries `idsh.build-worker` and `idsh.build-owner` labels and a broker-generated

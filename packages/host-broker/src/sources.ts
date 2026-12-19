@@ -4095,9 +4095,8 @@ async function buildInto(
     // interrupted build leaves the explicit rollback record untouched.
     const previous = await readRollbackTarget(ctx, deadline)
     const devBefore = await optionalImageId(ctx, BUILD_IMAGE, remaining(deadline))
-    const rollbackBefore = await readRollbackRecord(ctx)
     const attempt = randomUUID()
-    await writePendingRollback(ctx, { previous, devBefore, attempt, rollbackBefore })
+    await writePendingRollback(ctx, { previous, devBefore, attempt })
     const buildNotes = await buildImage(ctx, dir, deadline, logId, target, sourceBase, attempt)
     const rollbackNotes = await writeRollbackTarget(ctx, previous).then(
       async () => {
@@ -4481,81 +4480,8 @@ async function readRollbackTarget(ctx: OpContext, deadline: number): Promise<str
   return previous
 }
 
-async function processStartTime(pid: number): Promise<string | null> {
-  try {
-    const content = await readFile(`/proc/${String(pid)}/stat`, 'utf8')
-    const fields = content.slice(content.lastIndexOf(')') + 2).split(' ')
-    return fields[19] ?? null
-  } catch {
-    return null
-  }
-}
-
-/**
- * A short cross-process lock around the shared rollback record. A second broker that shares the
- * state directory is refused rather than allowed to overwrite a target it did not compare against.
- */
-async function withRollbackLock<T>(ctx: OpContext, run: () => Promise<T>): Promise<T> {
-  const lockPath = path.join(ctx.stateDir, 'rollback.lock')
-  const start = await processStartTime(process.pid)
-  const owner = `${String(process.pid)}:${start ?? ''}`
-  let acquired = false
-  for (let attempt = 0; attempt < 2 && !acquired; attempt += 1) {
-    try {
-      await symlink(owner, lockPath)
-      acquired = true
-      break
-    } catch (error) {
-      if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'EEXIST') {
-        throw error
-      }
-    }
-    const raw = await readlink(lockPath).catch(() => null)
-    if (raw === null) {
-      continue
-    }
-    const separator = raw.indexOf(':')
-    const pid = separator < 0 ? Number.NaN : Number(raw.slice(0, separator))
-    const ownerStart = separator < 0 ? '' : raw.slice(separator + 1)
-    if (!Number.isInteger(pid) || pid <= 0) {
-      await rm(lockPath, { force: true }).catch(() => null)
-      continue
-    }
-    let alive: boolean
-    try {
-      process.kill(pid, 0)
-      alive = true
-    } catch (error) {
-      alive = (error as NodeJS.ErrnoException).code === 'EPERM'
-    }
-    const actualStart = await processStartTime(pid)
-    if (alive && (ownerStart === '' || actualStart === null || actualStart === ownerStart)) {
-      throw new BrokerFault(
-        'unavailable',
-        `the rollback record is in use by another broker (pid ${String(pid)})`,
-      )
-    }
-    await rm(lockPath, { force: true }).catch(() => null)
-  }
-  if (!acquired) {
-    throw new BrokerFault('unavailable', 'could not lock the rollback record')
-  }
-  try {
-    return await run()
-  } finally {
-    const current = await readlink(lockPath).catch(() => null)
-    if (current === owner) {
-      await rm(lockPath, { force: true }).catch(() => null)
-    }
-  }
-}
-
 /** Commit the target only after the build has moved `:dev`; failures leave the old record intact. */
 async function writeRollbackTarget(ctx: OpContext, previous: string): Promise<void> {
-  await withRollbackLock(ctx, () => writeRollbackTargetUnlocked(ctx, previous))
-}
-
-async function writeRollbackTargetUnlocked(ctx: OpContext, previous: string): Promise<void> {
   const file = path.join(ctx.stateDir, 'rollback')
   const temp = path.join(ctx.stateDir, `rollback-${randomUUID()}`)
   try {
@@ -4572,11 +4498,9 @@ interface PendingRollback {
   readonly previous: string
   readonly devBefore: string | null
   readonly attempt: string
-  readonly rollbackBefore: string | null
 }
 
-const pendingRollbackPath = (ctx: OpContext): string =>
-  path.join(ctx.stateDir, `rollback-pending-${path.basename(ctx.buildRoot)}`)
+const pendingRollbackPath = (ctx: OpContext): string => path.join(ctx.stateDir, 'rollback-pending')
 
 async function writePendingRollback(ctx: OpContext, pending: PendingRollback): Promise<void> {
   const file = pendingRollbackPath(ctx)
@@ -4595,23 +4519,8 @@ async function clearPendingRollback(ctx: OpContext): Promise<void> {
   await rm(pendingRollbackPath(ctx), { force: true })
 }
 
-async function readRollbackRecord(ctx: OpContext): Promise<string | null> {
-  try {
-    return await readFile(path.join(ctx.stateDir, 'rollback'), 'utf8')
-  } catch (error) {
-    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return null
-    }
-    throw error
-  }
-}
-
 /** Close the crash window between tagging `:dev` and writing the final rollback record. */
 async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Promise<void> {
-  await withRollbackLock(ctx, () => reconcilePendingRollbackLocked(ctx, timeoutMs))
-}
-
-async function reconcilePendingRollbackLocked(ctx: OpContext, timeoutMs: number): Promise<void> {
   let raw: string
   try {
     raw = await readFile(pendingRollbackPath(ctx), 'utf8')
@@ -4634,8 +4543,7 @@ async function reconcilePendingRollbackLocked(ctx: OpContext, timeoutMs: number)
       record['previous'] === '' ||
       (record['devBefore'] !== null && typeof record['devBefore'] !== 'string') ||
       typeof record['attempt'] !== 'string' ||
-      record['attempt'] === '' ||
-      (record['rollbackBefore'] !== null && typeof record['rollbackBefore'] !== 'string')
+      record['attempt'] === ''
     ) {
       throw new Error('invalid record')
     }
@@ -4646,19 +4554,12 @@ async function reconcilePendingRollbackLocked(ctx: OpContext, timeoutMs: number)
           ? record['devBefore']
           : null,
       attempt: record['attempt'],
-      rollbackBefore:
-        typeof record['rollbackBefore'] === 'string' ? record['rollbackBefore'] : null,
     }
   } catch (error) {
     throw new BrokerFault(
       'unavailable',
       `the pending rollback record is unreadable: ${messageOf(error)}`,
     )
-  }
-  const rollbackBefore = await readRollbackRecord(ctx)
-  if (rollbackBefore !== pending.rollbackBefore) {
-    await clearPendingRollback(ctx)
-    return
   }
   const current = await optionalImageId(ctx, BUILD_IMAGE, timeoutMs)
   if (current === null) {
@@ -4697,7 +4598,7 @@ async function reconcilePendingRollbackLocked(ctx: OpContext, timeoutMs: number)
     await clearPendingRollback(ctx)
     return
   }
-  await writeRollbackTargetUnlocked(ctx, pending.previous)
+  await writeRollbackTarget(ctx, pending.previous)
   await clearPendingRollback(ctx)
 }
 
