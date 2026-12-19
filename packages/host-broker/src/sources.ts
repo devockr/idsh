@@ -4695,8 +4695,16 @@ async function removeOrphanedBuildWorkers(
       ['inspect', '--type', 'container', '--format', '{{.Name}}', id],
       'head',
       { stdoutOnly: true, timeoutMs: remaining(cleanupDeadline) },
-    ).catch(() => '')
+    ).catch((error: unknown) => {
+      notes.push(`could not inspect candidate build worker ${id}: ${messageOf(error)}`)
+      return ''
+    })
     if (!name.trim().startsWith(`/${BUILD_WORKER_NAME_PREFIX}-`)) {
+      if (name.trim() !== '') {
+        notes.push(
+          `skipped build-worker candidate ${id}: container name is not ${BUILD_WORKER_NAME_PREFIX}-*`,
+        )
+      }
       continue
     }
     await docker(cleanup, ['rm', '--force', id], 'tail', {

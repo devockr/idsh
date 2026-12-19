@@ -3490,6 +3490,8 @@ void test('orphaned build workers for the broker are removed before the next bui
   const dockerPath = path.join(host.root, 'docker')
   const dockerLog = path.join(host.root, 'docker.log')
   const orphan = 'c'.repeat(DIGEST_LENGTH)
+  const skipped = 'd'.repeat(DIGEST_LENGTH)
+  const uninspectable = 'f'.repeat(DIGEST_LENGTH)
   await writeFile(
     gitPath,
     `#!/bin/sh
@@ -3508,8 +3510,14 @@ void test('orphaned build workers for the broker are removed before the next bui
     `#!/bin/sh
   echo "$*" >> '${dockerLog}'
   case "$*" in
-    "ps "*) echo '${orphan}' ;;
-    *"{{.Name}}"*) echo '/idsh-build-worker-test' ;;
+    "ps "*) printf '%s\\n' '${orphan}' '${skipped}' '${uninspectable}' ;;
+    *"{{.Name}}"*)
+      case "$*" in
+        *${orphan}*) echo '/idsh-build-worker-test' ;;
+        *${skipped}*) echo '/deployment-container' ;;
+        *${uninspectable}*) echo 'inspect failed' >&2; exit 1 ;;
+      esac
+      ;;
     *inspect*) echo 'sha256:prev' ;;
   esac
   `,
@@ -3536,6 +3544,13 @@ void test('orphaned build workers for the broker are removed before the next bui
       /ps --all --quiet --no-trunc --filter label=idsh\.build-worker=1 --filter label=idsh\.build-owner=[0-9a-f]{64}/u,
     )
     assert.match(docker, new RegExp(`rm --force ${orphan}`, 'u'))
+    assert.match(answer.result ?? '', new RegExp(`skipped build-worker candidate ${skipped}`, 'u'))
+    assert.match(
+      answer.result ?? '',
+      new RegExp(`could not inspect candidate build worker ${uninspectable}`, 'u'),
+    )
+    assert.doesNotMatch(docker, new RegExp(`rm --force ${skipped}`, 'u'))
+    assert.doesNotMatch(docker, new RegExp(`rm --force ${uninspectable}`, 'u'))
     assert.match(docker, /inspect --type container --format \{\{\.Name\}\} [0-9a-f]{64}/u)
     assert.match(
       docker,
