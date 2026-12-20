@@ -3688,15 +3688,14 @@ interface LegacySourcePin {
 }
 
 const SOURCE_PINS = new Map<string, LegacySourcePin>()
-const PREVIEW_PINS = new Map<
-  string,
-  {
-    readonly op: 'deploy.build' | 'deploy.main'
-    readonly requestKey: string
-    readonly source: BuildSource
-    readonly at: number
-  }
->()
+interface PreviewPin {
+  readonly op: 'deploy.build' | 'deploy.main'
+  readonly requestKey: string
+  readonly source?: BuildSource
+  readonly at: number
+}
+
+const PREVIEW_PINS = new Map<string, PreviewPin>()
 
 /** @internal The tests assert expired legacy previews release their root inventory. */
 export function legacySourcePinStateForTest(): readonly {
@@ -3707,6 +3706,12 @@ export function legacySourcePinStateForTest(): readonly {
     previewId: pin.previewId,
     hasSource: pin.source !== undefined,
   }))
+}
+
+/** @internal The tests assert an expired matching preview releases its root inventory too. */
+export function previewPinHasSourceForTest(previewId: string): boolean | undefined {
+  const pin = PREVIEW_PINS.get(previewId)
+  return pin === undefined ? undefined : pin.source !== undefined
 }
 
 function pinKey(op: 'deploy.build' | 'deploy.main', args: Record<string, unknown>): string {
@@ -3765,7 +3770,7 @@ function takePin(
     if (hit.op !== op || hit.requestKey !== pinKey(op, args)) {
       return { kind: 'mismatched-preview' }
     }
-    if (Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
+    if (hit.source === undefined || Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
       const legacy = SOURCE_PINS.get(hit.requestKey)
       if (legacy?.previewId === previewId && legacy.source !== undefined) {
         SOURCE_PINS.set(hit.requestKey, { at: legacy.at, previewId: legacy.previewId })
@@ -3788,6 +3793,14 @@ function takePin(
     // preview replaces it.
     if (hit.source !== undefined) {
       SOURCE_PINS.set(key, { at: hit.at, previewId: hit.previewId })
+      const preview = PREVIEW_PINS.get(hit.previewId)
+      if (preview !== undefined && preview.requestKey === key && preview.source !== undefined) {
+        PREVIEW_PINS.set(hit.previewId, {
+          op: preview.op,
+          requestKey: preview.requestKey,
+          at: preview.at,
+        })
+      }
     }
     return { kind: 'expired' }
   }

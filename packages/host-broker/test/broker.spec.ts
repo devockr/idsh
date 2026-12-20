@@ -32,6 +32,7 @@ import {
   MAX_PROC_LINES,
   MAX_OUTPUT_BYTES,
   parseRequest,
+  previewPinHasSourceForTest,
   RateLimiter,
   startBroker,
   TAIL_WINDOW_BYTES,
@@ -7602,6 +7603,7 @@ esac
       )?.hasSource,
       true,
     )
+    assert.equal(previewPinHasSourceForTest(previewId), true)
     now += PREVIEW_TTL_MS + 1
     const expired = await connection.request({ op: 'deploy.build', args: { pr: 82 } })
     assert.equal(expired.ok, false)
@@ -7612,6 +7614,13 @@ esac
       )?.hasSource,
       false,
     )
+    assert.equal(previewPinHasSourceForTest(previewId), false)
+    const explicit = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, previewId },
+    })
+    assert.equal(explicit.ok, false)
+    assert.match(JSON.stringify(explicit.error), /preview expired/u)
   } finally {
     t.mock.restoreAll()
     connection.close()

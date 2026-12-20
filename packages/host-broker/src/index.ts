@@ -11,7 +11,7 @@ export { MAX_OUTPUT_BYTES, TAIL_WINDOW_BYTES } from './constants.ts'
 /** @internal The tests assert the process-table bounds; stripped from the published types. */
 export { DEFAULT_PROC_LINES, MAX_PROC_LINES } from './sources.ts'
 /** @internal The tests assert expired legacy previews release their root inventory. */
-export { legacySourcePinStateForTest } from './sources.ts'
+export { legacySourcePinStateForTest, previewPinHasSourceForTest } from './sources.ts'
 /** @internal The tests assert these bounds; stripped from the published types. */
 export {
   BUILD_CEILING_MS,
