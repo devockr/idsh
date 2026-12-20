@@ -1000,6 +1000,7 @@ const TEMP_BASE_CLEANUP_TIMEOUT_MS = 30_000
 const BUILD_WORKER_LABEL = 'idsh.build-worker'
 const BUILD_WORKER_OWNER_LABEL = 'idsh.build-owner'
 const BUILD_WORKER_NAME_PREFIX = 'idsh-build-worker'
+const BUILD_ATTEMPT_LABEL = 'idsh.build-attempt'
 const BUILD_WORKER_CLEANUP_TIMEOUT_MS = 10_000
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
@@ -3052,6 +3053,7 @@ export const OPS: readonly OpDefinition[] = [
     async run(args, ctx) {
       rejectUnknown(args, [])
       const checkout = requireCheckout(ctx)
+      await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
       const target = await rollbackTarget(ctx)
       // Read-only: a target docker no longer has must fail before anything is acknowledged.
       const targetId = (
@@ -3094,6 +3096,7 @@ export const OPS: readonly OpDefinition[] = [
     async run(args, ctx) {
       rejectUnknown(args, [])
       const checkout = requireCheckout(ctx)
+      await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
       const before = await existingContainerId(ctx)
       // The recorded rollback file belongs to the last build, not to what runs now: a recreate
       // restores the image it found, and only falls back to the file on a first deploy.
@@ -4087,12 +4090,23 @@ async function buildInto(
     // shared :base tag keeps naming main's base for every other build and for rollback.
     const sourceBase =
       root === 'source' ? `${BUILD_BASE_IMAGE}-source-${source.sha.slice(0, 12)}` : undefined
+    await reconcilePendingRollback(ctx, remaining(deadline))
     // Read the target before the build; write it only after :dev is tagged, so a failed or
     // interrupted build leaves the explicit rollback record untouched.
     const previous = await readRollbackTarget(ctx, deadline)
-    const buildNotes = await buildImage(ctx, dir, deadline, logId, target, sourceBase)
+    const devBefore = await optionalImageId(ctx, BUILD_IMAGE, remaining(deadline))
+    const attempt = randomUUID()
+    await writePendingRollback(ctx, { previous, devBefore, attempt })
+    const buildNotes = await buildImage(ctx, dir, deadline, logId, target, sourceBase, attempt)
     const rollbackNotes = await writeRollbackTarget(ctx, previous).then(
-      () => [],
+      async () => {
+        try {
+          await clearPendingRollback(ctx)
+          return []
+        } catch (error) {
+          return [`could not clear pending rollback record: ${messageOf(error)}`]
+        }
+      },
       (error: unknown) => [`could not record rollback target: ${messageOf(error)}`],
     )
     const notes = [...buildNotes, ...rollbackNotes]
@@ -4479,6 +4493,115 @@ async function writeRollbackTarget(ctx: OpContext, previous: string): Promise<vo
     throw error
   }
 }
+
+interface PendingRollback {
+  readonly previous: string
+  readonly devBefore: string | null
+  readonly attempt: string
+}
+
+const pendingRollbackPath = (ctx: OpContext): string => path.join(ctx.stateDir, 'rollback-pending')
+
+async function writePendingRollback(ctx: OpContext, pending: PendingRollback): Promise<void> {
+  const file = pendingRollbackPath(ctx)
+  const temp = path.join(ctx.stateDir, `rollback-pending-${randomUUID()}`)
+  try {
+    await writeFile(temp, `${JSON.stringify(pending)}\n`, { mode: FILE_MODE })
+    await chmod(temp, FILE_MODE)
+    await rename(temp, file)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => null)
+    throw error
+  }
+}
+
+async function clearPendingRollback(ctx: OpContext): Promise<void> {
+  await rm(pendingRollbackPath(ctx), { force: true })
+}
+
+/** Close the crash window between tagging `:dev` and writing the final rollback record. */
+async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Promise<void> {
+  let raw: string
+  try {
+    raw = await readFile(pendingRollbackPath(ctx), 'utf8')
+  } catch (error) {
+    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return
+    }
+    throw error
+  }
+  let pending: PendingRollback
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const record =
+      typeof parsed === 'object' && parsed !== null
+        ? (parsed as Record<string, unknown>)
+        : undefined
+    if (
+      record === undefined ||
+      typeof record['previous'] !== 'string' ||
+      record['previous'] === '' ||
+      (record['devBefore'] !== null && typeof record['devBefore'] !== 'string') ||
+      typeof record['attempt'] !== 'string' ||
+      record['attempt'] === ''
+    ) {
+      throw new Error('invalid record')
+    }
+    pending = {
+      previous: record['previous'],
+      devBefore:
+        typeof record['devBefore'] === 'string' && record['devBefore'] !== ''
+          ? record['devBefore']
+          : null,
+      attempt: record['attempt'],
+    }
+  } catch (error) {
+    throw new BrokerFault(
+      'unavailable',
+      `the pending rollback record is unreadable: ${messageOf(error)}`,
+    )
+  }
+  const current = await optionalImageId(ctx, BUILD_IMAGE, timeoutMs)
+  if (current === null) {
+    if (pending.devBefore !== null) {
+      throw new BrokerFault(
+        'unavailable',
+        'the :dev image is missing while reconciling the pending rollback record',
+      )
+    }
+    await clearPendingRollback(ctx)
+    return
+  }
+  if (current === pending.devBefore) {
+    await clearPendingRollback(ctx)
+    return
+  }
+  const labelsText = await docker(
+    ctx,
+    ['image', 'inspect', '--format', '{{json .Config.Labels}}', BUILD_IMAGE],
+    'head',
+    { stdoutOnly: true, timeoutMs },
+  )
+  let labels: Record<string, unknown> = {}
+  try {
+    const parsed: unknown = JSON.parse(labelsText.trim().split('\n')[0] ?? 'null')
+    if (typeof parsed === 'object' && parsed !== null) {
+      labels = parsed as Record<string, unknown>
+    }
+  } catch (error) {
+    throw new BrokerFault(
+      'unavailable',
+      `could not read :dev labels while reconciling the pending rollback record: ${messageOf(error)}`,
+    )
+  }
+  if (labels[BUILD_ATTEMPT_LABEL] !== pending.attempt) {
+    await clearPendingRollback(ctx)
+    return
+  }
+  await writeRollbackTarget(ctx, pending.previous)
+  await clearPendingRollback(ctx)
+}
+
 /**
  * Retire the builds this one makes unnecessary.
  *
@@ -4573,6 +4696,28 @@ async function imageId(ctx: OpContext, ref: string, timeoutMs: number): Promise<
     timeoutMs,
   }).catch(() => '')
   return describedId.trim()
+}
+
+async function optionalImageId(
+  ctx: OpContext,
+  ref: string,
+  timeoutMs: number,
+): Promise<string | null> {
+  try {
+    const describedId = await docker(
+      ctx,
+      ['image', 'inspect', '--format', '{{.Id}}', ref],
+      'head',
+      { stdoutOnly: true, timeoutMs },
+    )
+    const id = describedId.trim()
+    return id === '' ? null : id
+  } catch (error) {
+    if (/no such (?:image|object)/iu.test(messageOf(error))) {
+      return null
+    }
+    throw error
+  }
 }
 
 /** What the answer says about a sweep that could not finish. */
@@ -4735,6 +4880,7 @@ async function buildImage(
   logId: string | undefined,
   target: 'dev' | 'base' = 'dev',
   sourceBase?: string,
+  attempt?: string,
 ): Promise<readonly string[]> {
   // One file per build: a job follows exactly the log its own call writes.
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
@@ -4847,6 +4993,7 @@ async function buildImage(
         // Retention: the previous :dev image becomes untagged, and a prune keeps this one.
         '--label',
         KEEP_LABEL,
+        ...(attempt === undefined ? [] : ['--label', `${BUILD_ATTEMPT_LABEL}=${attempt}`]),
         ...(sourceBase === undefined ? [] : ['--build-arg', `BASE=${sourceBase}`]),
         '--file',
         path.join(dir, 'Dockerfile.dev'),
