@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert'
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import type { PathLike } from 'node:fs'
+import fs, { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -17,15 +18,22 @@ const withDirectory = async (run: (directory: string) => Promise<void>): Promise
   }
 }
 
-void test('atomicReplace replaces a regular file with one rename', async () => {
+void test('atomicReplace replaces a regular file with one rename', async t => {
   await withDirectory(async directory => {
     const target = path.join(directory, 'package.json')
+    const operations: [string, string][] = []
+    const originalRename = fs.rename
+    t.mock.method(fs, 'rename', async (from: PathLike, to: PathLike) => {
+      operations.push([String(from), String(to)])
+      return originalRename(from, to)
+    })
     await writeFile(target, 'old\n')
     await atomicReplace(target, async staging => {
       await writeFile(staging, 'new\n')
     })
     assert.equal(await readFile(target, 'utf8'), 'new\n')
     assert.deepEqual(await readdir(directory), ['package.json'])
+    assert.deepEqual(operations, [[`${target}.sync`, target]])
   })
 })
 
