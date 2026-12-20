@@ -3681,7 +3681,13 @@ const mainSource = (sha: string): BuildSource => ({
 /** How long a preview's resolution remains the commitment its build uses. */
 const SOURCE_PIN_TTL_MS = 600_000
 
-const SOURCE_PINS = new Map<string, BuildSource & { at: number; previewId: string }>()
+interface LegacySourcePin {
+  readonly at: number
+  readonly previewId: string
+  readonly source?: BuildSource
+}
+
+const SOURCE_PINS = new Map<string, LegacySourcePin>()
 const PREVIEW_PINS = new Map<
   string,
   {
@@ -3691,6 +3697,17 @@ const PREVIEW_PINS = new Map<
     readonly at: number
   }
 >()
+
+/** @internal The tests assert expired legacy previews release their root inventory. */
+export function legacySourcePinStateForTest(): readonly {
+  readonly previewId: string
+  readonly hasSource: boolean
+}[] {
+  return [...SOURCE_PINS.values()].map(pin => ({
+    previewId: pin.previewId,
+    hasSource: pin.source !== undefined,
+  }))
+}
 
 function pinKey(op: 'deploy.build' | 'deploy.main', args: Record<string, unknown>): string {
   return JSON.stringify([
@@ -3715,7 +3732,12 @@ function rememberPin(
       PREVIEW_PINS.delete(id)
     }
   }
-  SOURCE_PINS.set(requestKey, { ...source, at, previewId })
+  for (const [key, pin] of SOURCE_PINS) {
+    if (at - pin.at > SOURCE_PIN_TTL_MS && pin.source !== undefined) {
+      SOURCE_PINS.set(key, { at: pin.at, previewId: pin.previewId })
+    }
+  }
+  SOURCE_PINS.set(requestKey, { at, previewId, source })
   if (includePreview) {
     PREVIEW_PINS.set(previewId, { op, requestKey, source, at })
   }
@@ -3744,6 +3766,10 @@ function takePin(
       return { kind: 'mismatched-preview' }
     }
     if (Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
+      const legacy = SOURCE_PINS.get(hit.requestKey)
+      if (legacy?.previewId === previewId && legacy.source !== undefined) {
+        SOURCE_PINS.set(hit.requestKey, { at: legacy.at, previewId: legacy.previewId })
+      }
       return { kind: 'expired' }
     }
     const legacy = SOURCE_PINS.get(hit.requestKey)
@@ -3760,12 +3786,18 @@ function takePin(
   if (Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
     // Keep the marker: otherwise the next build would silently resolve a new source. Only a new
     // preview replaces it.
+    if (hit.source !== undefined) {
+      SOURCE_PINS.set(key, { at: hit.at, previewId: hit.previewId })
+    }
+    return { kind: 'expired' }
+  }
+  if (hit.source === undefined) {
     return { kind: 'expired' }
   }
   SOURCE_PINS.delete(key)
   // The compatibility path consumes the same preview, so its identity cannot be redeemed again.
   PREVIEW_PINS.delete(hit.previewId)
-  return { kind: 'ok', source: hit }
+  return { kind: 'ok', source: hit.source }
 }
 
 function findMain(heads: Array<{ sha: string; ref: string }>): string {
