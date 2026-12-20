@@ -3723,6 +3723,24 @@ function pinKey(op: 'deploy.build' | 'deploy.main', args: Record<string, unknown
   ])
 }
 
+function trimLegacySourcePreview(requestKey: string, previewId: string): void {
+  const legacy = SOURCE_PINS.get(requestKey)
+  if (legacy?.previewId === previewId && legacy.source !== undefined) {
+    SOURCE_PINS.set(requestKey, { at: legacy.at, previewId: legacy.previewId })
+  }
+}
+
+function trimPreviewPin(previewId: string, requestKey: string): void {
+  const preview = PREVIEW_PINS.get(previewId)
+  if (preview?.requestKey === requestKey && preview.source !== undefined) {
+    PREVIEW_PINS.set(previewId, {
+      op: preview.op,
+      requestKey: preview.requestKey,
+      at: preview.at,
+    })
+  }
+}
+
 function rememberPin(
   op: 'deploy.build' | 'deploy.main',
   args: Record<string, unknown>,
@@ -3735,11 +3753,7 @@ function rememberPin(
   for (const [id, pin] of PREVIEW_PINS) {
     if (at - pin.at > SOURCE_PIN_TTL_MS) {
       PREVIEW_PINS.delete(id)
-    }
-  }
-  for (const [key, pin] of SOURCE_PINS) {
-    if (at - pin.at > SOURCE_PIN_TTL_MS && pin.source !== undefined) {
-      SOURCE_PINS.set(key, { at: pin.at, previewId: pin.previewId })
+      trimLegacySourcePreview(pin.requestKey, id)
     }
   }
   SOURCE_PINS.set(requestKey, { at, previewId, source })
@@ -3768,13 +3782,11 @@ function takePin(
     }
     PREVIEW_PINS.delete(previewId)
     if (hit.op !== op || hit.requestKey !== pinKey(op, args)) {
+      trimLegacySourcePreview(hit.requestKey, previewId)
       return { kind: 'mismatched-preview' }
     }
     if (hit.source === undefined || Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
-      const legacy = SOURCE_PINS.get(hit.requestKey)
-      if (legacy?.previewId === previewId && legacy.source !== undefined) {
-        SOURCE_PINS.set(hit.requestKey, { at: legacy.at, previewId: legacy.previewId })
-      }
+      trimLegacySourcePreview(hit.requestKey, previewId)
       return { kind: 'expired' }
     }
     const legacy = SOURCE_PINS.get(hit.requestKey)
@@ -3792,15 +3804,8 @@ function takePin(
     // Keep the marker: otherwise the next build would silently resolve a new source. Only a new
     // preview replaces it.
     if (hit.source !== undefined) {
-      SOURCE_PINS.set(key, { at: hit.at, previewId: hit.previewId })
-      const preview = PREVIEW_PINS.get(hit.previewId)
-      if (preview !== undefined && preview.requestKey === key && preview.source !== undefined) {
-        PREVIEW_PINS.set(hit.previewId, {
-          op: preview.op,
-          requestKey: preview.requestKey,
-          at: preview.at,
-        })
-      }
+      trimLegacySourcePreview(key, hit.previewId)
+      trimPreviewPin(hit.previewId, key)
     }
     return { kind: 'expired' }
   }
