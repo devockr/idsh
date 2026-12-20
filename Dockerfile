@@ -80,6 +80,7 @@ COPY --chmod=755 entrypoint.sh /entrypoint.sh
 # install above and the browser libraries the dev image adds on top of it. Everything else under
 # tools/ belongs to the dev image, which copies the directory itself.
 COPY --chmod=755 tools/sync-companions.mts /opt/dsh/tools/sync-companions.mts
+COPY --chmod=755 tools/atomic-replace.mts /opt/dsh/tools/atomic-replace.mts
 COPY --chmod=755 tools/yaml-default.mts /opt/dsh/tools/yaml-default.mts
 
 # Deliberately no USER here: the container starts as root so entrypoint.sh can
