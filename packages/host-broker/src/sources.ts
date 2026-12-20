@@ -3681,16 +3681,38 @@ const mainSource = (sha: string): BuildSource => ({
 /** How long a preview's resolution remains the commitment its build uses. */
 const SOURCE_PIN_TTL_MS = 600_000
 
-const SOURCE_PINS = new Map<string, BuildSource & { at: number; previewId: string }>()
-const PREVIEW_PINS = new Map<
-  string,
-  {
-    readonly op: 'deploy.build' | 'deploy.main'
-    readonly requestKey: string
-    readonly source: BuildSource
-    readonly at: number
-  }
->()
+interface LegacySourcePin {
+  readonly at: number
+  readonly previewId: string
+  readonly source?: BuildSource
+}
+
+const SOURCE_PINS = new Map<string, LegacySourcePin>()
+interface PreviewPin {
+  readonly op: 'deploy.build' | 'deploy.main'
+  readonly requestKey: string
+  readonly source?: BuildSource
+  readonly at: number
+}
+
+const PREVIEW_PINS = new Map<string, PreviewPin>()
+
+/** @internal The tests assert expired legacy previews release their root inventory. */
+export function legacySourcePinStateForTest(): readonly {
+  readonly previewId: string
+  readonly hasSource: boolean
+}[] {
+  return [...SOURCE_PINS.values()].map(pin => ({
+    previewId: pin.previewId,
+    hasSource: pin.source !== undefined,
+  }))
+}
+
+/** @internal The tests assert an expired matching preview releases its root inventory too. */
+export function previewPinHasSourceForTest(previewId: string): boolean | undefined {
+  const pin = PREVIEW_PINS.get(previewId)
+  return pin === undefined ? undefined : pin.source !== undefined
+}
 
 function pinKey(op: 'deploy.build' | 'deploy.main', args: Record<string, unknown>): string {
   return JSON.stringify([
@@ -3699,6 +3721,24 @@ function pinKey(op: 'deploy.build' | 'deploy.main', args: Record<string, unknown
     args['sha'] ?? null,
     op === 'deploy.main' ? 'dev' : (args['target'] ?? 'dev'),
   ])
+}
+
+function trimLegacySourcePreview(requestKey: string, previewId: string): void {
+  const legacy = SOURCE_PINS.get(requestKey)
+  if (legacy?.previewId === previewId && legacy.source !== undefined) {
+    SOURCE_PINS.set(requestKey, { at: legacy.at, previewId: legacy.previewId })
+  }
+}
+
+function trimPreviewPin(previewId: string, requestKey: string): void {
+  const preview = PREVIEW_PINS.get(previewId)
+  if (preview?.requestKey === requestKey && preview.source !== undefined) {
+    PREVIEW_PINS.set(previewId, {
+      op: preview.op,
+      requestKey: preview.requestKey,
+      at: preview.at,
+    })
+  }
 }
 
 function rememberPin(
@@ -3713,9 +3753,10 @@ function rememberPin(
   for (const [id, pin] of PREVIEW_PINS) {
     if (at - pin.at > SOURCE_PIN_TTL_MS) {
       PREVIEW_PINS.delete(id)
+      trimLegacySourcePreview(pin.requestKey, id)
     }
   }
-  SOURCE_PINS.set(requestKey, { ...source, at, previewId })
+  SOURCE_PINS.set(requestKey, { at, previewId, source })
   if (includePreview) {
     PREVIEW_PINS.set(previewId, { op, requestKey, source, at })
   }
@@ -3741,9 +3782,11 @@ function takePin(
     }
     PREVIEW_PINS.delete(previewId)
     if (hit.op !== op || hit.requestKey !== pinKey(op, args)) {
+      trimLegacySourcePreview(hit.requestKey, previewId)
       return { kind: 'mismatched-preview' }
     }
-    if (Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
+    if (hit.source === undefined || Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
+      trimLegacySourcePreview(hit.requestKey, previewId)
       return { kind: 'expired' }
     }
     const legacy = SOURCE_PINS.get(hit.requestKey)
@@ -3760,12 +3803,19 @@ function takePin(
   if (Date.now() - hit.at > SOURCE_PIN_TTL_MS) {
     // Keep the marker: otherwise the next build would silently resolve a new source. Only a new
     // preview replaces it.
+    if (hit.source !== undefined) {
+      trimLegacySourcePreview(key, hit.previewId)
+      trimPreviewPin(hit.previewId, key)
+    }
+    return { kind: 'expired' }
+  }
+  if (hit.source === undefined) {
     return { kind: 'expired' }
   }
   SOURCE_PINS.delete(key)
   // The compatibility path consumes the same preview, so its identity cannot be redeemed again.
   PREVIEW_PINS.delete(hit.previewId)
-  return { kind: 'ok', source: hit }
+  return { kind: 'ok', source: hit.source }
 }
 
 function findMain(heads: Array<{ sha: string; ref: string }>): string {

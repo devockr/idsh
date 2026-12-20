@@ -25,12 +25,14 @@ import {
   BUILD_MARGIN_MS,
   BUILD_TIMEOUT_MS,
   DEFAULT_PROC_LINES,
+  legacySourcePinStateForTest,
   MAX_ERROR_CHARS,
   MAX_LINE_BYTES,
   MAX_PATTERN_CHARS,
   MAX_PROC_LINES,
   MAX_OUTPUT_BYTES,
   parseRequest,
+  previewPinHasSourceForTest,
   RateLimiter,
   startBroker,
   TAIL_WINDOW_BYTES,
@@ -41,6 +43,7 @@ import {
 // The bounds these tests assert against; named here because the broker keeps them internal.
 const ALIGN = 32
 const COMMIT_CHARS = 40
+const PREVIEW_TTL_MS = 600_000
 /** Long enough for the deferred work of one operation to land. */
 const FLUSH_MS = 700
 /** The probe's bound, and the bound of each local query, as `gcb.update` declares them. */
@@ -7542,6 +7545,84 @@ void test('service.status projects one systemd unit', async () => {
     })
     assert.equal(bad.error?.code, 'bad-argument')
   } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('an expired legacy preview releases its source inventory but stays expired', async t => {
+  const host = await fakeHost()
+  const gitPath = path.join(host.root, 'git')
+  const diffFile = path.join(host.root, 'diff')
+  const many = `${Array.from(
+    { length: 3000 },
+    // oxlint-disable-next-line no-magic-numbers -- a long path makes the preview exceed its budget
+    (_, index) => `tools/dev/${String(index)}-${'x'.repeat(120)}`,
+  ).join('\0')}\0`
+  await writeFile(diffFile, many)
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+case "$*" in
+  *"ls-remote origin refs/heads/*"*)
+    printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+    ;;
+  *"ls-remote origin refs/pull/82/head"*)
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
+    ;;
+  *"diff --name-only --no-renames"*) cat '${diffFile}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    gitPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  try {
+    const preview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof previewId, 'string')
+    if (typeof previewId !== 'string' || previewId === '') {
+      throw new Error('the preview did not return an identity')
+    }
+    assert.equal(
+      legacySourcePinStateForTest().find(
+        (pin: { previewId: string; hasSource: boolean }) => pin.previewId === previewId,
+      )?.hasSource,
+      true,
+    )
+    assert.equal(previewPinHasSourceForTest(previewId), true)
+    now += PREVIEW_TTL_MS + 1
+    const expired = await connection.request({ op: 'deploy.build', args: { pr: 82 } })
+    assert.equal(expired.ok, false)
+    assert.match(JSON.stringify(expired.error), /preview expired/u)
+    assert.equal(
+      legacySourcePinStateForTest().find(
+        (pin: { previewId: string; hasSource: boolean }) => pin.previewId === previewId,
+      )?.hasSource,
+      false,
+    )
+    assert.equal(previewPinHasSourceForTest(previewId), false)
+    const explicit = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, previewId },
+    })
+    assert.equal(explicit.ok, false)
+    assert.match(JSON.stringify(explicit.error), /preview expired/u)
+  } finally {
+    t.mock.restoreAll()
     connection.close()
     await broker.close()
   }
