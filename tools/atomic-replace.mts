@@ -5,9 +5,10 @@ import fs from 'node:fs/promises'
  * keeps working until its replacement is complete and a failure leaves it exactly as it was.
  * Renaming is what makes the swap atomic — writing in place truncates first, sync or async alike.
  *
- * A regular file is replaced by one rename (Node's rename replaces an existing file on POSIX and
- * Windows), so a process stop cannot leave the target absent. Directories and symlinks cannot be
- * renamed onto and keep the parked-then-restored path.
+ * A regular file replaced by a regular file uses one rename (Node's rename replaces an existing
+ * file on POSIX and Windows), so a process stop cannot leave the target absent. Directories and
+ * symlinks cannot be renamed onto — and a directory cannot replace a regular file directly — so
+ * those keep the parked-then-restored path.
  */
 export const atomicReplace = async (
   target: string,
@@ -24,7 +25,8 @@ export const atomicReplace = async (
   }
 
   const existing = await fs.lstat(target).catch(() => null)
-  if (existing === null || existing.isFile()) {
+  const staged = await fs.lstat(staging).catch(() => null)
+  if (existing === null || (existing.isFile() && staged?.isFile() === true)) {
     try {
       await fs.rename(staging, target)
     } catch (error) {

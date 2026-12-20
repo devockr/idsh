@@ -45,6 +45,19 @@ void test('atomicReplace keeps a regular file intact when writing fails', async 
   })
 })
 
+void test('atomicReplace parks a regular file when the replacement is a directory', async () => {
+  await withDirectory(async directory => {
+    const target = path.join(directory, 'package')
+    await writeFile(target, 'old\n')
+    await atomicReplace(target, async staging => {
+      await mkdir(staging)
+      await writeFile(path.join(staging, 'new'), 'new\n')
+    })
+    assert.equal(await readFile(path.join(target, 'new'), 'utf8'), 'new\n')
+    assert.deepEqual(await readdir(directory), ['package'])
+  })
+})
+
 void test('atomicReplace still parks and replaces a directory', async () => {
   await withDirectory(async directory => {
     const target = path.join(directory, 'package')
