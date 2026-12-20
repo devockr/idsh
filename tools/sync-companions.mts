@@ -13,6 +13,8 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
+import { atomicReplace } from './atomic-replace.mts'
+
 interface Manifest {
   dependencies: Record<string, string>
   dsh: { profile: { bundles: string[] } }
@@ -144,43 +146,6 @@ const compare = (a: string | undefined, b: string | undefined) => {
     }
   }
   return 0
-}
-
-/**
- * Puts whatever `write` leaves at the staging path in place of `target`, so the installed thing
- * keeps working until its replacement is complete and a failure leaves it exactly as it was.
- * Renaming is what makes the swap atomic — writing in place truncates first, sync or async alike.
- */
-const atomicReplace = async (target: string, write: (staging: string) => Promise<void>) => {
-  const staging = `${target}.sync`
-  const parked = `${target}.old`
-  await fs.rm(staging, { recursive: true, force: true })
-  try {
-    await write(staging)
-  } catch (error) {
-    await fs.rm(staging, { recursive: true, force: true })
-    throw error
-  }
-
-  // A directory cannot be renamed onto, so the old one is parked next to the target first and only
-  // dropped once the swap succeeded — and put back if it did not, so the installed thing is never
-  // left absent for the next boot to trip over. `lstat`, because a dangling link is an entry that
-  // has to be moved out of the way: renaming a directory onto it fails instead.
-  const had = (await fs.lstat(target).catch(() => null)) !== null
-  await fs.rm(parked, { recursive: true, force: true })
-  if (had) {
-    await fs.rename(target, parked)
-  }
-  try {
-    await fs.rename(staging, target)
-  } catch (error) {
-    if (had) {
-      await fs.rename(parked, target).catch(() => null)
-    }
-    await fs.rm(staging, { recursive: true, force: true })
-    throw error
-  }
-  await fs.rm(parked, { recursive: true, force: true })
 }
 
 const baked = '/opt/dsh/home/.dsh/profiles/web'
