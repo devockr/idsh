@@ -753,27 +753,13 @@ async function appendAudit(file: string, record: Record<string, unknown>): Promi
   // A FIFO or socket where the audit file belongs must not hang the request that writes it: the
   // shared open is nonblocking and bounded, and only a regular file is accepted.
   const handle = await openAppendLog(file)
-  let appendError: unknown
   try {
     // `appendFile` writes the whole record, looping over partial writes. A failed write leaves the
     // bytes the OS accepted: the file is append-only, and truncating them is how one failed append
     // would erase a record another broker appended in the meantime.
     await handle.appendFile(`${JSON.stringify(record)}\n`)
-  } catch (error) {
-    appendError = error
   } finally {
-    try {
-      await handle.close()
-    } catch (error) {
-      // Once the append resolved, the record is in the log; a close failure must not turn that
-      // recorded outcome into an audit failure.
-      process.stderr.write(
-        `idsh-host: closing the audit log failed: ${error instanceof Error ? error.message : String(error)}\n`,
-      )
-    }
-  }
-  if (appendError !== undefined) {
-    throw appendError
+    await handle.close()
   }
 }
 
