@@ -610,7 +610,15 @@ function git(
   options: RunOptions = {},
   cwd: string | undefined = ctx.checkout,
 ): Promise<string> {
-  return runFixed(ctx, ctx.gitPath, ['-C', cwd ?? '.', ...args], options)
+  return runFixed(ctx, ctx.gitPath, ['-C', cwd ?? '.', ...args], {
+    ...options,
+    env: {
+      ...options.env,
+      GIT_DIR: undefined,
+      GIT_WORK_TREE: undefined,
+      GIT_INDEX_FILE: undefined,
+    },
+  })
 }
 
 /**
@@ -4172,26 +4180,6 @@ const isDevRootFile = (file: string, ignoreFallback: boolean): boolean =>
   file.startsWith('tools/dev/') ||
   (ignoreFallback && file === '.dockerignore')
 
-async function sourceHasBlob(
-  ctx: OpContext,
-  sourceSha: string,
-  file: string,
-  deadline: number,
-  repo?: string,
-): Promise<boolean> {
-  const checkout = repo ?? requireCheckout(ctx)
-  const listed = await git(
-    ctx,
-    ['ls-tree', '--format=%(objectmode) %(objecttype)', sourceSha, '--', file],
-    { timeoutMs: remaining(deadline), stdoutOnly: true },
-    checkout,
-  )
-  // Control files must be regular blobs in the source tree. A symlink is a blob to Git but can
-  // dangle in the build context, so it is not a usable Dockerfile or ignore file here.
-  const entry = listed.trim()
-  return entry === '100644 blob' || entry === '100755 blob'
-}
-
 /**
  * Root-surface paths the requested source changes, split into what the dev image can build from
  * source and what it inherits from base or only uses for published images.
@@ -4229,12 +4217,12 @@ async function changedRootSurface(
         checkout,
       )
     ).trim()
-    await git(
-      ctx,
-      ['remote', 'set-url', 'origin', origin],
-      { timeoutMs: remaining(deadline) },
-      preview,
-    )
+    const gitDir = path.join(preview, '.git')
+    const previewGit = (args: readonly string[], options: RunOptions = {}): Promise<string> =>
+      git(ctx, ['--git-dir', gitDir, ...args], options, checkout)
+    await previewGit(['remote', 'set-url', 'origin', origin], {
+      timeoutMs: remaining(deadline),
+    })
     const sshCommand = (
       await git(
         ctx,
@@ -4244,17 +4232,23 @@ async function changedRootSurface(
       ).catch(() => '')
     ).trim()
     if (sshCommand !== '') {
-      await git(
-        ctx,
-        ['config', 'core.sshCommand', sshCommand],
-        { timeoutMs: remaining(deadline) },
-        preview,
-      )
+      await previewGit(['config', 'core.sshCommand', sshCommand], {
+        timeoutMs: remaining(deadline),
+      })
     }
-    await git(ctx, ['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) }, preview)
+    await previewGit(['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) })
+    const sourceHasBlob = async (file: string): Promise<boolean> => {
+      const listed = await previewGit(
+        ['ls-tree', '--format=%(objectmode) %(objecttype)', sourceSha, '--', file],
+        { timeoutMs: remaining(deadline), stdoutOnly: true },
+      )
+      // Control files must be regular blobs in the source tree. A symlink is a blob to Git but can
+      // dangle in the build context, so it is not a usable Dockerfile or ignore file here.
+      const entry = listed.trim()
+      return entry === '100644 blob' || entry === '100755 blob'
+    }
     let truncated = false
-    const changed = await git(
-      ctx,
+    const changed = await previewGit(
       ['diff', '--name-only', '--no-renames', '-z', mainSha, sourceSha, '--', ...ROOT_SURFACE],
       {
         timeoutMs: remaining(deadline),
@@ -4263,7 +4257,6 @@ async function changedRootSurface(
           truncated = true
         },
       },
-      preview,
     )
     if (truncated) {
       return unavailableRootChanges(
@@ -4275,17 +4268,14 @@ async function changedRootSurface(
       ROOT_SURFACE.some(entry => file === entry || file.startsWith(`${entry}/`)),
     )
     const ignoreFallback =
-      rootChanges.includes('.dockerignore') &&
-      !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile.dev.dockerignore', deadline, preview))
+      rootChanges.includes('.dockerignore') && !(await sourceHasBlob('Dockerfile.dev.dockerignore'))
     const devRootChanges = rootChanges.filter(file => isDevRootFile(file, ignoreFallback))
     const nonDevRootChanges = rootChanges.filter(file => !isDevRootFile(file, ignoreFallback))
     const bounded = boundRootChanges(rootChanges, devRootChanges, nonDevRootChanges)
     const dockerfileBlocked =
-      rootChanges.includes('Dockerfile') &&
-      !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile', deadline, preview))
+      rootChanges.includes('Dockerfile') && !(await sourceHasBlob('Dockerfile'))
     const dockerfileDevBlocked =
-      rootChanges.includes('Dockerfile.dev') &&
-      !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile.dev', deadline, preview))
+      rootChanges.includes('Dockerfile.dev') && !(await sourceHasBlob('Dockerfile.dev'))
     return {
       ...bounded,
       sourceRootAvailable:

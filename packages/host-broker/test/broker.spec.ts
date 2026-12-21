@@ -3032,7 +3032,7 @@ void test('deploy.source fetches in an isolated preview clone, not the deploymen
   await writeFile(
     gitPath,
     `#!/bin/sh
-echo "$*" >> '${gitLog}'
+echo "GIT_DIR=\${GIT_DIR:-unset} $*" >> '${gitLog}'
 case "$*" in
   *"ls-remote origin refs/heads/*"*)
     printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
@@ -3064,19 +3064,35 @@ esac
     checkout,
   })
   const connection = client(host.socketPath)
+  const previousGitDir = process.env.GIT_DIR
+  process.env.GIT_DIR = path.join(checkout, '.git')
   try {
     const preview = await connection.request({ op: 'deploy.source', args: { pr: 7 } })
     assert.equal(preview.ok, true, JSON.stringify(preview.error))
-    const lines = (await readFile(gitLog, 'utf8')).split('\n')
+    const lines = (await readFile(gitLog, 'utf8')).split('\n').filter(line => line !== '')
+    assert.ok(lines.every(line => line.startsWith('GIT_DIR=unset ')))
     assert.ok(lines.some(line => line.includes(`-C ${checkout} ls-remote origin refs/heads/*`)))
     assert.ok(!lines.some(line => line.includes(`-C ${checkout} fetch`)))
-    assert.ok(lines.some(line => /-C \S*preview-\S* fetch --quiet origin/u.test(line)))
+    assert.ok(
+      lines.some(
+        line =>
+          line.includes(`-C ${checkout}`) &&
+          /--git-dir \S*preview-\S*\/\.git fetch --quiet origin/u.test(line),
+      ),
+    )
     assert.ok(
       lines.some(line =>
-        /-C \S*preview-\S* config core\.sshCommand ssh -i \/tmp\/preview-key/u.test(line),
+        /--git-dir \S*preview-\S*\/\.git config core\.sshCommand ssh -i \/tmp\/preview-key/u.test(
+          line,
+        ),
       ),
     )
   } finally {
+    if (previousGitDir === undefined) {
+      delete process.env.GIT_DIR
+    } else {
+      process.env.GIT_DIR = previousGitDir
+    }
     connection.close()
     await broker.close()
   }
