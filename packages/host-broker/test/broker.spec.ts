@@ -1721,10 +1721,22 @@ void test('a confirmed recreate pins the approved image id for compose', async (
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
   const dockerLog = path.join(host.root, 'docker.log')
+  const capturedOverride = path.join(host.root, 'override.txt')
   await writeFile(
     dockerPath,
     `#!/bin/sh
 echo "$*" >> '${dockerLog}'
+if [ "$1" = compose ]; then
+  prev=
+  for arg in "$@"; do
+    if [ "$prev" = -f ]; then
+      case "$arg" in
+        *compose-image-*.yml) cp "$arg" '${capturedOverride}' ;;
+      esac
+    fi
+    prev="$arg"
+  done
+fi
 case "$*" in
   *"{{.Id}}"*) echo '${RUNNING_IMAGE}' ;;
   *"{{json .Config.Labels}}"*) echo '{}' ;;
@@ -1758,6 +1770,10 @@ exit 0
       args: { previewId },
     })
     assert.equal(answer.ok, true, JSON.stringify(answer.error))
+    await waitFor(async () => {
+      const override = await readFile(capturedOverride, 'utf8').catch(() => '')
+      return override === `services:\n  dsh:\n    image: "${RUNNING_IMAGE}"\n`
+    })
     await waitFor(async () => {
       const log = await readFile(dockerLog, 'utf8')
       return /compose -f docker-compose\.yml -f docker-compose\.dev\.yml -f \S*compose-image-[^ ]+\.yml up -d --no-build/u.test(

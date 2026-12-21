@@ -620,15 +620,22 @@ function git(
  * is this called. The child is detached and unref'd, so neither the broker's exit nor a timeout
  * stops it, and compose's own log records the outcome.
  */
+async function prepareImageOverride(ctx: OpContext, approvedImageId: string): Promise<string> {
+  const file = path.resolve(ctx.stateDir, `compose-image-${randomUUID()}.yml`)
+  await writeFile(file, `services:\n  dsh:\n    image: ${JSON.stringify(approvedImageId)}\n`, {
+    mode: FILE_MODE,
+  })
+  return file
+}
+
 async function composeDetached(
   ctx: OpContext,
   checkout: string,
   args: readonly string[],
-  pinnedImageId?: string,
+  overrideFile?: string,
 ): Promise<number | undefined> {
   const logPath = path.join(ctx.stateDir, 'compose.log')
   const log = await openAppendLog(logPath)
-  let override: string | undefined
   try {
     await log.chmod(FILE_MODE)
     // The real compose interpolates UID/GID, which the broker's own environment does not
@@ -642,14 +649,8 @@ async function composeDetached(
       composeArgs.push('-f', 'docker-compose.broker.yml')
     }
     composeArgs.push('-f', 'docker-compose.dev.yml')
-    if (pinnedImageId !== undefined) {
-      override = path.join(ctx.stateDir, `compose-image-${randomUUID()}.yml`)
-      await writeFile(
-        override,
-        `services:\n  dsh:\n    image: ${JSON.stringify(pinnedImageId)}\n`,
-        { mode: FILE_MODE },
-      )
-      composeArgs.push('-f', override)
+    if (overrideFile !== undefined) {
+      composeArgs.push('-f', overrideFile)
     }
     composeArgs.push(...args)
     const child = spawn(ctx.dockerPath, composeArgs, {
@@ -698,9 +699,6 @@ async function composeDetached(
     return exited
   } finally {
     await log.close()
-    if (override !== undefined) {
-      await rm(override, { force: true }).catch(() => null)
-    }
   }
 }
 
@@ -3162,29 +3160,45 @@ export const OPS: readonly OpDefinition[] = [
       return {
         text: `rollback queued to ${target}; the session drops when the container is replaced`,
         after: async () => {
+          let override: string | undefined
           try {
-            await docker(ctx, ['tag', target, BUILD_IMAGE])
+            if (composeImage !== undefined) {
+              override = await prepareImageOverride(ctx, composeImage)
+            }
+            try {
+              await docker(ctx, ['tag', target, BUILD_IMAGE])
+            } catch (error) {
+              const message = messageOf(error)
+              await appendFile(
+                path.join(ctx.stateDir, 'compose.log'),
+                `rollback tag failed: ${message}\n`,
+                { mode: FILE_MODE },
+              ).catch(() => null)
+              throw error
+            }
+            const composeExit = await composeDetached(
+              ctx,
+              checkout,
+              ['up', '-d', '--no-build'],
+              override,
+            )
+            await verifyRecreate(
+              ctx,
+              checkout,
+              { before, composeExit },
+              { rollback: false, expectImage: targetId === '' ? undefined : targetId },
+            )
           } catch (error) {
-            const message = messageOf(error)
             await appendFile(
               path.join(ctx.stateDir, 'compose.log'),
-              `rollback tag failed: ${message}\n`,
+              `rollback failed before verification: ${messageOf(error)}\n`,
               { mode: FILE_MODE },
             ).catch(() => null)
-            throw error
+          } finally {
+            if (override !== undefined) {
+              await rm(override, { force: true }).catch(() => null)
+            }
           }
-          const composeExit = await composeDetached(
-            ctx,
-            checkout,
-            ['up', '-d', '--no-build'],
-            composeImage,
-          )
-          await verifyRecreate(
-            ctx,
-            checkout,
-            { before, composeExit },
-            { rollback: false, expectImage: targetId === '' ? undefined : targetId },
-          )
         },
       }
     },
@@ -3233,18 +3247,34 @@ export const OPS: readonly OpDefinition[] = [
       return {
         text: `recreate queued; the session drops when the container is replaced. compose log: ${path.join(ctx.stateDir, 'compose.log')}`,
         after: async () => {
-          const composeExit = await composeDetached(
-            ctx,
-            checkout,
-            ['up', '-d', '--no-build'],
-            composeImage,
-          )
-          await verifyRecreate(
-            ctx,
-            checkout,
-            { before, restoreTo, composeExit },
-            { skipNoopRestore: true, expectImage },
-          )
+          let override: string | undefined
+          try {
+            if (composeImage !== undefined) {
+              override = await prepareImageOverride(ctx, composeImage)
+            }
+            const composeExit = await composeDetached(
+              ctx,
+              checkout,
+              ['up', '-d', '--no-build'],
+              override,
+            )
+            await verifyRecreate(
+              ctx,
+              checkout,
+              { before, restoreTo, composeExit },
+              { skipNoopRestore: true, expectImage },
+            )
+          } catch (error) {
+            await appendFile(
+              path.join(ctx.stateDir, 'compose.log'),
+              `recreate failed before verification: ${messageOf(error)}\n`,
+              { mode: FILE_MODE },
+            ).catch(() => null)
+          } finally {
+            if (override !== undefined) {
+              await rm(override, { force: true }).catch(() => null)
+            }
+          }
         },
       }
     },
