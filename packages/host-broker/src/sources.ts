@@ -2840,6 +2840,7 @@ export const OPS: readonly OpDefinition[] = [
     name: 'deploy.image',
     summary:
       'Resolve the image deploy.recreate or deploy.rollback would use, with its build provenance, without changing anything.',
+    timeoutMs: 2 * VERSIONS_TIMEOUT_MS,
     input: {
       type: 'object',
       properties: {
