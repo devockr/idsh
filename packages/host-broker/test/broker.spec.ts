@@ -1731,7 +1731,7 @@ if [ "$1" = compose ]; then
   for arg in "$@"; do
     if [ "$prev" = -f ]; then
       case "$arg" in
-        *compose-image-*.yml) cp "$arg" '${capturedOverride}' ;;
+        */image.yml) cp "$arg" '${capturedOverride}' ;;
       esac
     fi
     prev="$arg"
@@ -1776,7 +1776,7 @@ exit 0
     })
     await waitFor(async () => {
       const log = await readFile(dockerLog, 'utf8')
-      return /compose -f docker-compose\.yml -f docker-compose\.dev\.yml -f \S*compose-image-[^ ]+\.yml up -d --no-build/u.test(
+      return /compose -f docker-compose\.yml -f docker-compose\.dev\.yml -f \S*\/image\.yml up -d --no-build/u.test(
         log,
       )
     })

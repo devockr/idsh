@@ -29,7 +29,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { connect } from 'node:net'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { openAppendLog } from './append-log.ts'
@@ -620,12 +620,18 @@ function git(
  * is this called. The child is detached and unref'd, so neither the broker's exit nor a timeout
  * stops it, and compose's own log records the outcome.
  */
-async function prepareImageOverride(ctx: OpContext, approvedImageId: string): Promise<string> {
-  const file = path.resolve(ctx.stateDir, `compose-image-${randomUUID()}.yml`)
-  await writeFile(file, `services:\n  dsh:\n    image: ${JSON.stringify(approvedImageId)}\n`, {
-    mode: FILE_MODE,
-  })
-  return file
+async function prepareImageOverride(approvedImageId: string): Promise<string> {
+  const dir = await mkdtemp(path.join(tmpdir(), 'idsh-compose-'))
+  const file = path.join(dir, 'image.yml')
+  try {
+    await writeFile(file, `services:\n  dsh:\n    image: ${JSON.stringify(approvedImageId)}\n`, {
+      mode: FILE_MODE,
+    })
+    return file
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true }).catch(() => null)
+    throw error
+  }
 }
 
 async function composeDetached(
@@ -3163,7 +3169,7 @@ export const OPS: readonly OpDefinition[] = [
           let override: string | undefined
           try {
             if (composeImage !== undefined) {
-              override = await prepareImageOverride(ctx, composeImage)
+              override = await prepareImageOverride(composeImage)
             }
             try {
               await docker(ctx, ['tag', target, BUILD_IMAGE])
@@ -3196,7 +3202,7 @@ export const OPS: readonly OpDefinition[] = [
             ).catch(() => null)
           } finally {
             if (override !== undefined) {
-              await rm(override, { force: true }).catch(() => null)
+              await rm(path.dirname(override), { recursive: true, force: true }).catch(() => null)
             }
           }
         },
@@ -3250,7 +3256,7 @@ export const OPS: readonly OpDefinition[] = [
           let override: string | undefined
           try {
             if (composeImage !== undefined) {
-              override = await prepareImageOverride(ctx, composeImage)
+              override = await prepareImageOverride(composeImage)
             }
             const composeExit = await composeDetached(
               ctx,
@@ -3272,7 +3278,7 @@ export const OPS: readonly OpDefinition[] = [
             ).catch(() => null)
           } finally {
             if (override !== undefined) {
-              await rm(override, { force: true }).catch(() => null)
+              await rm(path.dirname(override), { recursive: true, force: true }).catch(() => null)
             }
           }
         },
