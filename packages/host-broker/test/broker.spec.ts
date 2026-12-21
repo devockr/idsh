@@ -1615,6 +1615,52 @@ esac
   }
 })
 
+void test('deploy.image previews a recoverable pending rollback target', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const previous = `sha256:${'a'.repeat(DIGEST_LENGTH)}`
+  const devBefore = `sha256:${'b'.repeat(DIGEST_LENGTH)}`
+  const pending = path.join(host.root, 'rollback-pending')
+  const record = `${JSON.stringify({ previous, devBefore, attempt: 'attempt-1' })}\n`
+  await writeFile(pending, record)
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{.Id}} devockr/idsh:dev"*) echo 'sha256:current-dev' ;;
+  *"{{.Id}}"*) echo 'sha256:previous-target' ;;
+  *"{{json .Config.Labels}}"*) echo '{"idsh.build-attempt":"attempt-1"}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.rollback' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    assert.match(
+      preview.result ?? '',
+      new RegExp(`rollback target ${previous} is sha256:previous-target`, 'u'),
+    )
+    // The preview resolves the recovery target without reconciling or clearing the journal.
+    assert.equal(await readFile(pending, 'utf8'), record)
+    assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8').catch(() => null), null)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('a recreate refuses a previewed :dev image that moved', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
@@ -1665,6 +1711,59 @@ esac
       await readFile(path.join(host.root, 'compose.log'), 'utf8').catch(() => null),
       null,
     )
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('a confirmed recreate pins the approved image id for compose', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const dockerLog = path.join(host.root, 'docker.log')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+echo "$*" >> '${dockerLog}'
+case "$*" in
+  *"{{.Id}}"*) echo '${RUNNING_IMAGE}' ;;
+  *"{{json .Config.Labels}}"*) echo '{}' ;;
+  *"{{.Image}}"*) echo '${RUNNING_IMAGE}' ;;
+  *"status="*) echo 'status=running health=healthy image=${RUNNING_IMAGE}' ;;
+esac
+exit 0
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    const answer = await connection.request({
+      op: 'deploy.recreate',
+      args: { previewId },
+    })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+    await waitFor(async () => {
+      const log = await readFile(dockerLog, 'utf8')
+      return /compose -f docker-compose\.yml -f docker-compose\.dev\.yml -f \S*compose-image-[^ ]+\.yml up -d --no-build/u.test(
+        log,
+      )
+    })
   } finally {
     connection.close()
     await broker.close()

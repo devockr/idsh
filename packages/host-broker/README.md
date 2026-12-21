@@ -350,8 +350,10 @@ acknowledged first and launched detached, so the answer arrives before the conta
 Before `deploy.recreate` or `deploy.rollback` is confirmed, `deploy.image` resolves the image id
 and dev build provenance that action would start; the confirmation carries its preview identity,
 and the broker refuses the action if `:dev` or the recorded rollback target moved before it
-executes. Direct protocol callers that omit that identity remain part of the unauthenticated
-confirmation boundary tracked in #175.
+executes. The rollback preview reads a recoverable pending journal without writing it, and a
+confirmed recreate or rollback passes the pinned image id to Compose through a temporary override
+file so a concurrent host build cannot change the image it starts. Direct protocol callers that
+omit that identity remain part of the unauthenticated confirmation boundary tracked in #175.
 
 ## Not in the image
 

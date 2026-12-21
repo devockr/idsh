@@ -624,9 +624,11 @@ async function composeDetached(
   ctx: OpContext,
   checkout: string,
   args: readonly string[],
+  pinnedImageId?: string,
 ): Promise<number | undefined> {
   const logPath = path.join(ctx.stateDir, 'compose.log')
   const log = await openAppendLog(logPath)
+  let override: string | undefined
   try {
     await log.chmod(FILE_MODE)
     // The real compose interpolates UID/GID, which the broker's own environment does not
@@ -639,7 +641,17 @@ async function composeDetached(
     if (existsSync(path.join(checkout, 'docker-compose.broker.yml'))) {
       composeArgs.push('-f', 'docker-compose.broker.yml')
     }
-    composeArgs.push('-f', 'docker-compose.dev.yml', ...args)
+    composeArgs.push('-f', 'docker-compose.dev.yml')
+    if (pinnedImageId !== undefined) {
+      override = path.join(ctx.stateDir, `compose-image-${randomUUID()}.yml`)
+      await writeFile(
+        override,
+        `services:\n  dsh:\n    image: ${JSON.stringify(pinnedImageId)}\n`,
+        { mode: FILE_MODE },
+      )
+      composeArgs.push('-f', override)
+    }
+    composeArgs.push(...args)
     const child = spawn(ctx.dockerPath, composeArgs, {
       detached: true,
       cwd: checkout,
@@ -686,6 +698,9 @@ async function composeDetached(
     return exited
   } finally {
     await log.close()
+    if (override !== undefined) {
+      await rm(override, { force: true }).catch(() => null)
+    }
   }
 }
 
@@ -2856,7 +2871,7 @@ export const OPS: readonly OpDefinition[] = [
       rejectUnknown(args, ['for'])
       const action = choice(args, 'for', ['deploy.recreate', 'deploy.rollback'] as const)
       if (action === 'deploy.rollback') {
-        const target = await rollbackTarget(ctx)
+        const target = await rollbackTargetForPreview(ctx, ctx.execTimeoutMs)
         const id = await imageId(ctx, target, ctx.execTimeoutMs)
         if (id === '') {
           throw new BrokerFault(
@@ -3142,6 +3157,7 @@ export const OPS: readonly OpDefinition[] = [
           `the rollback target moved since the preview; preview again before rolling back`,
         )
       }
+      const composeImage = pin.kind === 'ok' ? pin.imageId : undefined
       const before = await existingContainerId(ctx)
       return {
         text: `rollback queued to ${target}; the session drops when the container is replaced`,
@@ -3157,7 +3173,12 @@ export const OPS: readonly OpDefinition[] = [
             ).catch(() => null)
             throw error
           }
-          const composeExit = await composeDetached(ctx, checkout, ['up', '-d', '--no-build'])
+          const composeExit = await composeDetached(
+            ctx,
+            checkout,
+            ['up', '-d', '--no-build'],
+            composeImage,
+          )
           await verifyRecreate(
             ctx,
             checkout,
@@ -3203,6 +3224,7 @@ export const OPS: readonly OpDefinition[] = [
           `the :dev image changed from ${pin.imageId} to ${currentImage === '' ? 'missing' : currentImage} since the preview; preview again before recreating`,
         )
       }
+      const composeImage = pin.kind === 'ok' ? pin.imageId : undefined
       const before = await existingContainerId(ctx)
       // The recorded rollback file belongs to the last build, not to what runs now: a recreate
       // restores the image it found, and only falls back to the file on a first deploy.
@@ -3211,7 +3233,12 @@ export const OPS: readonly OpDefinition[] = [
       return {
         text: `recreate queued; the session drops when the container is replaced. compose log: ${path.join(ctx.stateDir, 'compose.log')}`,
         after: async () => {
-          const composeExit = await composeDetached(ctx, checkout, ['up', '-d', '--no-build'])
+          const composeExit = await composeDetached(
+            ctx,
+            checkout,
+            ['up', '-d', '--no-build'],
+            composeImage,
+          )
           await verifyRecreate(
             ctx,
             checkout,
@@ -4733,14 +4760,22 @@ async function clearPendingRollback(ctx: OpContext): Promise<void> {
   await rm(pendingRollbackPath(ctx), { force: true })
 }
 
-/** Close the crash window between tagging `:dev` and writing the final rollback record. */
-async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Promise<void> {
+interface PendingRollbackState {
+  readonly pending: PendingRollback
+  readonly recover: boolean
+}
+
+/** Read the pending journal's decision without writing; null when there is no journal. */
+async function pendingRollbackState(
+  ctx: OpContext,
+  timeoutMs: number,
+): Promise<PendingRollbackState | null> {
   let raw: string
   try {
     raw = await readFile(pendingRollbackPath(ctx), 'utf8')
   } catch (error) {
     if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return
+      return null
     }
     throw error
   }
@@ -4783,12 +4818,10 @@ async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Prom
         'the :dev image is missing while reconciling the pending rollback record',
       )
     }
-    await clearPendingRollback(ctx)
-    return
+    return { pending, recover: false }
   }
   if (current === pending.devBefore) {
-    await clearPendingRollback(ctx)
-    return
+    return { pending, recover: false }
   }
   const labelsText = await docker(
     ctx,
@@ -4809,11 +4842,27 @@ async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Prom
     )
   }
   if (labels[BUILD_ATTEMPT_LABEL] !== pending.attempt) {
-    await clearPendingRollback(ctx)
+    return { pending, recover: false }
+  }
+  return { pending, recover: true }
+}
+
+/** Close the crash window between tagging `:dev` and writing the final rollback record. */
+async function reconcilePendingRollback(ctx: OpContext, timeoutMs: number): Promise<void> {
+  const state = await pendingRollbackState(ctx, timeoutMs)
+  if (state === null) {
     return
   }
-  await writeRollbackTarget(ctx, pending.previous)
+  if (state.recover) {
+    await writeRollbackTarget(ctx, state.pending.previous)
+  }
   await clearPendingRollback(ctx)
+}
+
+/** The target a rollback recovery would use, without reconciling or writing anything. */
+async function rollbackTargetForPreview(ctx: OpContext, timeoutMs: number): Promise<string> {
+  const state = await pendingRollbackState(ctx, timeoutMs)
+  return state !== null && state.recover ? state.pending.previous : rollbackTarget(ctx)
 }
 
 /**
