@@ -3108,15 +3108,6 @@ export const OPS: readonly OpDefinition[] = [
     async run(args, ctx) {
       rejectUnknown(args, ['previewId'])
       const previewId = optionalPreviewId(args)
-      const checkout = requireCheckout(ctx)
-      await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
-      const target = await rollbackTarget(ctx)
-      // Read-only: a target docker no longer has must fail before anything is acknowledged.
-      const targetId = (
-        await docker(ctx, ['image', 'inspect', '--format', '{{.Id}}', target], 'head', {
-          stdoutOnly: true,
-        })
-      ).trim()
       const pin = takeImagePin('deploy.rollback', previewId)
       if (pin.kind === 'expired') {
         throw new BrokerFault(
@@ -3136,6 +3127,15 @@ export const OPS: readonly OpDefinition[] = [
           'the preview does not match this rollback request; preview again before rolling back',
         )
       }
+      const checkout = requireCheckout(ctx)
+      await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
+      const target = await rollbackTarget(ctx)
+      // Read-only: a target docker no longer has must fail before anything is acknowledged.
+      const targetId = (
+        await docker(ctx, ['image', 'inspect', '--format', '{{.Id}}', target], 'head', {
+          stdoutOnly: true,
+        })
+      ).trim()
       if (pin.kind === 'ok' && pin.imageId !== targetId) {
         throw new BrokerFault(
           'unavailable',
@@ -3178,9 +3178,6 @@ export const OPS: readonly OpDefinition[] = [
     async run(args, ctx) {
       rejectUnknown(args, ['previewId'])
       const previewId = optionalPreviewId(args)
-      const checkout = requireCheckout(ctx)
-      await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
-      const currentImage = await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
       const pin = takeImagePin('deploy.recreate', previewId)
       if (pin.kind === 'expired') {
         throw new BrokerFault('unavailable', 'the preview expired; preview again before recreating')
@@ -3197,6 +3194,9 @@ export const OPS: readonly OpDefinition[] = [
           'the preview does not match this recreate request; preview again before recreating',
         )
       }
+      const checkout = requireCheckout(ctx)
+      await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
+      const currentImage = await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
       if (pin.kind === 'ok' && pin.imageId !== currentImage) {
         throw new BrokerFault(
           'unavailable',
