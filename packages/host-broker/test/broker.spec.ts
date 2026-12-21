@@ -799,6 +799,74 @@ void test('a request whose audit cannot be written answers internal', async () =
   }
 })
 
+void test('a build whose audit cannot be written reports the tag state', async () => {
+  const host = await fakeHost()
+  const locked = path.join(host.root, 'locked')
+  await mkdir(locked)
+  const gitLog = path.join(host.root, 'git.log')
+  const dockerLog = path.join(host.root, 'docker.log')
+  const gitPath = path.join(host.root, 'git')
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+echo "$*" >> '${gitLog}'
+case "$*" in
+  *"ls-remote origin refs/heads/*"*)
+    printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+    ;;
+  *"ls-remote origin refs/pull/7/head"*)
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/7/head\\n'
+    ;;
+  *" clone "*)
+    for last; do :; done
+    mkdir -p "$last"
+    ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+echo "$*" >> '${dockerLog}'
+case "$*" in
+  *"--type image"*) printf '["devockr/idsh:dev@sha256:abc"]\\n' ;;
+  *inspect*) echo 'sha256:built-dev' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: locked,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    gitPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const answer = await connection.request({ op: 'deploy.build', args: { pr: 7 } })
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, 'internal')
+    const message = answer.error?.message ?? ''
+    assert.match(message, /the audit log could not be written/u)
+    assert.match(message, /devockr\/idsh:dev now names sha256:built-dev/u)
+    assert.match(message, /the build tag was left in place/u)
+    const docker = await readFile(dockerLog, 'utf8')
+    assert.match(docker, /build --tag devockr\/idsh:dev/u)
+    assert.doesNotMatch(docker, /^tag /mu)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('an over-long line is answered before the connection closes', async () => {
   const host = await fakeHost()
   const broker = await startBroker({

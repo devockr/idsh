@@ -118,6 +118,8 @@ export interface Execution {
   readonly text: string
   /** Structured preview data, carried beside the human-readable answer. */
   readonly data?: unknown
+  /** Reports the tag state when the audit line for this execution cannot be written. */
+  readonly auditFailureNote?: () => Promise<string> | string
   /** Runs on the host once the response is flushed; a recreate replaces the caller's container. */
   readonly after?: () => Promise<void> | void
 }
@@ -2962,12 +2964,18 @@ export const OPS: readonly OpDefinition[] = [
       const { previous, failed, notes } = await withinBound(bound, deadline, () =>
         buildInto(ctx, source, deadline, log, target, root),
       )
-      return target === 'base'
-        ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
-        : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
+      const tag = target === 'base' ? BUILD_BASE_IMAGE : BUILD_IMAGE
+      const resultText =
+        target === 'base'
+          ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
+          : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
             buildRootNote(source, root) +
             reapNote(failed) +
             buildNotesNote(notes)
+      return {
+        text: resultText,
+        auditFailureNote: () => buildTagAuditFailureNote(ctx, tag),
+      }
     },
   },
   {
@@ -3032,6 +3040,7 @@ export const OPS: readonly OpDefinition[] = [
           `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; recreating from it; previous image ${previous}` +
           reapNote(failed) +
           buildNotesNote(notes),
+        auditFailureNote: () => buildTagAuditFailureNote(ctx, BUILD_IMAGE),
         after: async () => {
           const composeExit = await composeDetached(ctx, checkout, ['up', '-d', '--no-build'])
           await verifyRecreate(
@@ -4746,6 +4755,13 @@ async function imageId(ctx: OpContext, ref: string, timeoutMs: number): Promise<
     timeoutMs,
   }).catch(() => '')
   return describedId.trim()
+}
+
+async function buildTagAuditFailureNote(ctx: OpContext, tag: string): Promise<string> {
+  const current = await imageId(ctx, tag, GCB_QUERY_TIMEOUT_MS)
+  return current === ''
+    ? `${tag} could not be inspected after the audit failure; the build tag was left in place`
+    : `${tag} now names ${current}; the build tag was left in place`
 }
 
 async function optionalImageId(

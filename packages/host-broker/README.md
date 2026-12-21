@@ -319,7 +319,8 @@ to escape, nothing that can backtrack.
   cap keeps the newest lines for a log and the first ones otherwise, always saying `truncated`.
 - **Audit**: one JSON line per request — operation, outcome, duration, bytes, truncation, the
   arguments capped at 200 characters — written before the response. If the audit cannot be written,
-  the response is an error, not a success. The file is append-only and unbounded; rotating it is the
+  the response is an error, not a success. A build whose audit fails reports the current `:dev` or
+  `:base` tag state and that the tag was left in place. The file is append-only and unbounded; rotating it is the
   host's job, with the same log rotation everything else on that machine gets. The state directory
   also holds `compose.log` and `build.log` (detached launches), `rollback` (the last build's target),
   and `build/<socket-hash>/` (build clones, keyed by the socket path and swept when this broker takes
