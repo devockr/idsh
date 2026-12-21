@@ -2888,6 +2888,96 @@ esac
   }
 })
 
+void test('a build restores the approved root surface after the worker runs', async () => {
+  const host = await fakeHost()
+  const gitLog = path.join(host.root, 'git.log')
+  const dockerLog = path.join(host.root, 'docker.log')
+  const buildLog = path.join(host.root, 'build.log')
+  const gitPath = path.join(host.root, 'git')
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+echo "$*" >> '${gitLog}'
+dir=
+prev=
+for arg in "$@"; do
+  if [ "$prev" = "-C" ]; then dir="$arg"; fi
+  prev="$arg"
+done
+case "$*" in
+  *"ls-remote origin refs/heads/*"*)
+    printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+    ;;
+  *"ls-remote origin refs/pull/7/head"*)
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/7/head\\n'
+    ;;
+  *" clone "*)
+    for last; do :; done
+    mkdir -p "$last"
+    ;;
+  *"checkout --no-overlay"*)
+    mkdir -p "$dir"
+    printf 'APPROVED\\n' > "$dir/Dockerfile.dev"
+    ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+echo "$*" >> '${dockerLog}'
+case "$1" in
+  image)
+    case "$*" in
+      *"--format {{.Id}}"*) echo 'sha256:prev' ;;
+    esac
+    ;;
+  inspect)
+    echo 'sha256:prev'
+    ;;
+  run)
+    dir=
+    for arg in "$@"; do
+      case "$arg" in
+        *:/src) dir=\${arg%:/src} ;;
+      esac
+    done
+    [ -n "$dir" ] && printf 'MUTATED\\n' > "$dir/Dockerfile.dev"
+    ;;
+  build)
+    context=
+    for arg in "$@"; do context="$arg"; done
+    printf 'dockerfile=%s\\n' "$(cat "$context/Dockerfile.dev" 2>/dev/null)" >> '${buildLog}'
+    ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    gitPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const answer = await connection.request({ op: 'deploy.build', args: { pr: 7 } })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+    assert.equal(await readFile(buildLog, 'utf8'), 'dockerfile=APPROVED\n')
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('deploy.build rejects a target outside dev and base', async () => {
   const host = await fakeHost()
   const gitPath = path.join(host.root, 'git')
@@ -2927,6 +3017,59 @@ esac
     assert.equal(answer.ok, false)
     assert.equal(answer.error?.code, 'bad-argument')
     assert.match(answer.error?.message ?? '', /target must be one of "dev", "base"/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('deploy.source fetches in an isolated preview clone, not the deployment checkout', async () => {
+  const host = await fakeHost()
+  const gitLog = path.join(host.root, 'git.log')
+  const diffFile = path.join(host.root, 'root-diff')
+  const gitPath = path.join(host.root, 'git')
+  await writeFile(diffFile, 'Dockerfile.dev\0')
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+echo "$*" >> '${gitLog}'
+case "$*" in
+  *"ls-remote origin refs/heads/*"*)
+    printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+    ;;
+  *"ls-remote origin refs/pull/7/head"*)
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/7/head\\n'
+    ;;
+  *" clone "*)
+    for last; do :; done
+    mkdir -p "$last"
+    ;;
+  *"remote get-url origin"*) echo 'https://github.com/devockr/idsh.git' ;;
+  *"diff --name-only"*) cat '${diffFile}' ;;
+  *"ls-tree"*) echo '100644 blob' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    gitPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({ op: 'deploy.source', args: { pr: 7 } })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const lines = (await readFile(gitLog, 'utf8')).split('\n')
+    assert.ok(lines.some(line => line.includes(`-C ${checkout} ls-remote origin refs/heads/*`)))
+    assert.ok(!lines.some(line => line.includes(`-C ${checkout} fetch`)))
+    assert.ok(lines.some(line => /-C \S*preview-\S* fetch --quiet origin/u.test(line)))
   } finally {
     connection.close()
     await broker.close()

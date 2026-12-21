@@ -227,6 +227,12 @@ the preview has changed root entries, and when the source removes `Dockerfile.de
 changed root `.dockerignore` (or a directory/symlink at that path, which does not supply a usable
 ignore file) counts as a dev input because Docker falls back to it. Control files must be regular
 blobs in the source; a symlink at `Dockerfile.dev` is not a usable recipe and blocks source root.
+The build snapshots that approved root surface outside the worker's writable clone immediately
+after checkout, then removes any root paths the source-controlled package scripts created or
+changed and restores the snapshot before Docker reads `Dockerfile`, `Dockerfile.dev`,
+`entrypoint.sh`, `tools/` or the ignore files. `deploy.source` resolves root changes in a
+temporary preview clone, so its `git fetch` does not write into the deployment checkout used for
+builds and recovery.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a
 `target: base` build, where it answers `main (base build)` — and names what
