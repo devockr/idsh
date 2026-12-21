@@ -4235,6 +4235,22 @@ async function changedRootSurface(
       { timeoutMs: remaining(deadline) },
       preview,
     )
+    const sshCommand = (
+      await git(
+        ctx,
+        ['config', '--get', 'core.sshCommand'],
+        { timeoutMs: remaining(deadline), stdoutOnly: true },
+        checkout,
+      ).catch(() => '')
+    ).trim()
+    if (sshCommand !== '') {
+      await git(
+        ctx,
+        ['config', 'core.sshCommand', sshCommand],
+        { timeoutMs: remaining(deadline) },
+        preview,
+      )
+    }
     await git(ctx, ['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) }, preview)
     let truncated = false
     const changed = await git(

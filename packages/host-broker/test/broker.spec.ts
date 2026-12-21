@@ -3046,6 +3046,7 @@ case "$*" in
     mkdir -p "$last"
     ;;
   *"remote get-url origin"*) echo 'https://github.com/devockr/idsh.git' ;;
+  *"config --get core.sshCommand"*) echo 'ssh -i /tmp/preview-key' ;;
   *"diff --name-only"*) cat '${diffFile}' ;;
   *"ls-tree"*) echo '100644 blob' ;;
 esac
@@ -3070,6 +3071,11 @@ esac
     assert.ok(lines.some(line => line.includes(`-C ${checkout} ls-remote origin refs/heads/*`)))
     assert.ok(!lines.some(line => line.includes(`-C ${checkout} fetch`)))
     assert.ok(lines.some(line => /-C \S*preview-\S* fetch --quiet origin/u.test(line)))
+    assert.ok(
+      lines.some(line =>
+        /-C \S*preview-\S* config core\.sshCommand ssh -i \/tmp\/preview-key/u.test(line),
+      ),
+    )
   } finally {
     connection.close()
     await broker.close()

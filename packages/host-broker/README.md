@@ -232,7 +232,8 @@ after checkout, then removes any root paths the source-controlled package script
 changed and restores the snapshot before Docker reads `Dockerfile`, `Dockerfile.dev`,
 `entrypoint.sh`, `tools/` or the ignore files. `deploy.source` resolves root changes in a
 temporary preview clone, so its `git fetch` does not write into the deployment checkout used for
-builds and recovery.
+builds and recovery; the preview clone keeps the checkout's origin URL and effective
+`core.sshCommand`.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a
 `target: base` build, where it answers `main (base build)` — and names what
