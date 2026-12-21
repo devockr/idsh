@@ -233,10 +233,11 @@ changed and restores the snapshot before Docker reads `Dockerfile`, `Dockerfile.
 `entrypoint.sh`, `tools/` or the ignore files. `deploy.source` resolves root changes in a
 temporary preview clone, so its `git fetch` does not write into the deployment checkout used for
 builds and recovery; the preview clone keeps the checkout's origin URL and effective
-`core.sshCommand`. Preview Git calls clear inherited repository-location variables
-(`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`) and run from the checkout with an explicit
-`--git-dir` into the temporary clone, so a relative `core.sshCommand` wrapper keeps its working
-directory. Preview-fetched objects are temporary: if a pinned commit disappears from origin before
+`core.sshCommand`. Preview Git calls clear inherited repository and object-location variables
+(`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
+`GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE`) and run from the checkout
+with an explicit `--git-dir` into the temporary clone, so a relative `core.sshCommand` wrapper
+keeps its working directory. Preview-fetched objects are temporary: if a pinned commit disappears from origin before
 the confirmed build, the build fails to resolve it rather than drifting to another revision.
 
 `deploy.source` runs the same resolution as the build — the log id and the source, or main alone for a

@@ -3032,7 +3032,7 @@ void test('deploy.source fetches in an isolated preview clone, not the deploymen
   await writeFile(
     gitPath,
     `#!/bin/sh
-echo "GIT_DIR=\${GIT_DIR:-unset} $*" >> '${gitLog}'
+echo "GIT_DIR=\${GIT_DIR:-unset} GIT_OBJECT_DIRECTORY=\${GIT_OBJECT_DIRECTORY:-unset} $*" >> '${gitLog}'
 case "$*" in
   *"ls-remote origin refs/heads/*"*)
     printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
@@ -3065,12 +3065,14 @@ esac
   })
   const connection = client(host.socketPath)
   const previousGitDir = process.env.GIT_DIR
+  const previousObjectDirectory = process.env.GIT_OBJECT_DIRECTORY
   process.env.GIT_DIR = path.join(checkout, '.git')
+  process.env.GIT_OBJECT_DIRECTORY = path.join(checkout, '.git', 'objects')
   try {
     const preview = await connection.request({ op: 'deploy.source', args: { pr: 7 } })
     assert.equal(preview.ok, true, JSON.stringify(preview.error))
     const lines = (await readFile(gitLog, 'utf8')).split('\n').filter(line => line !== '')
-    assert.ok(lines.every(line => line.startsWith('GIT_DIR=unset ')))
+    assert.ok(lines.every(line => line.startsWith('GIT_DIR=unset GIT_OBJECT_DIRECTORY=unset ')))
     assert.ok(lines.some(line => line.includes(`-C ${checkout} ls-remote origin refs/heads/*`)))
     assert.ok(!lines.some(line => line.includes(`-C ${checkout} fetch`)))
     assert.ok(
@@ -3092,6 +3094,11 @@ esac
       delete process.env.GIT_DIR
     } else {
       process.env.GIT_DIR = previousGitDir
+    }
+    if (previousObjectDirectory === undefined) {
+      delete process.env.GIT_OBJECT_DIRECTORY
+    } else {
+      process.env.GIT_OBJECT_DIRECTORY = previousObjectDirectory
     }
     connection.close()
     await broker.close()
