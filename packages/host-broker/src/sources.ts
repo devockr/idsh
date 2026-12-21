@@ -118,6 +118,8 @@ export interface Execution {
   readonly text: string
   /** Structured preview data, carried beside the human-readable answer. */
   readonly data?: unknown
+  /** Reports the tag state when the audit line for this execution cannot be written. */
+  readonly auditFailureNote?: () => Promise<string> | string
   /** Runs on the host once the response is flushed; a recreate replaces the caller's container. */
   readonly after?: () => Promise<void> | void
 }
@@ -2959,15 +2961,21 @@ export const OPS: readonly OpDefinition[] = [
         await withinBound(bound, deadline, () => requireHumanApproval(ctx, args, source, deadline))
       }
       const mainSha = source.mainSha
-      const { previous, failed, notes } = await withinBound(bound, deadline, () =>
-        buildInto(ctx, source, deadline, log, target, root),
+      const tag = target === 'base' ? BUILD_BASE_IMAGE : BUILD_IMAGE
+      const { previous, failed, notes } = await reportBuildFailureTag(ctx, tag, () =>
+        withinBound(bound, deadline, () => buildInto(ctx, source, deadline, log, target, root)),
       )
-      return target === 'base'
-        ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
-        : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
+      const resultText =
+        target === 'base'
+          ? `built ${BUILD_BASE_IMAGE} from main ${source.sha}${reapNote(failed)}`
+          : `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; main ${mainSha}; previous image ${previous ?? 'unknown'}` +
             buildRootNote(source, root) +
             reapNote(failed) +
             buildNotesNote(notes)
+      return {
+        text: resultText,
+        auditFailureNote: () => buildTagAuditFailureNote(ctx, tag),
+      }
     },
   },
   {
@@ -3022,8 +3030,8 @@ export const OPS: readonly OpDefinition[] = [
           'main moved since the preview; preview again before building',
         )
       }
-      const { previous, failed, notes } = await withinBound(bound, deadline, () =>
-        buildInto(ctx, source, deadline, log),
+      const { previous, failed, notes } = await reportBuildFailureTag(ctx, BUILD_IMAGE, () =>
+        withinBound(bound, deadline, () => buildInto(ctx, source, deadline, log)),
       )
       const before = await existingContainerId(ctx)
       const expectImage = (await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)) || undefined
@@ -3032,6 +3040,7 @@ export const OPS: readonly OpDefinition[] = [
           `built ${source.label} (${source.sha}) as ${BUILD_IMAGE}; recreating from it; previous image ${previous}` +
           reapNote(failed) +
           buildNotesNote(notes),
+        auditFailureNote: () => buildTagAuditFailureNote(ctx, BUILD_IMAGE),
         after: async () => {
           const composeExit = await composeDetached(ctx, checkout, ['up', '-d', '--no-build'])
           await verifyRecreate(
@@ -4746,6 +4755,33 @@ async function imageId(ctx: OpContext, ref: string, timeoutMs: number): Promise<
     timeoutMs,
   }).catch(() => '')
   return describedId.trim()
+}
+
+async function buildTagStateNote(ctx: OpContext, tag: string): Promise<string> {
+  const current = await imageId(ctx, tag, GCB_QUERY_TIMEOUT_MS)
+  return current === '' ? `${tag} could not be inspected` : `${tag} now names ${current}`
+}
+
+async function buildTagAuditFailureNote(ctx: OpContext, tag: string): Promise<string> {
+  return `${await buildTagStateNote(ctx, tag)}; the build tag was left in place`
+}
+
+async function reportBuildFailureTag<T>(
+  ctx: OpContext,
+  tag: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    const fault =
+      error instanceof BrokerFault ? error : new BrokerFault('internal', messageOf(error))
+    throw new BrokerFault(
+      fault.code,
+      `${fault.message}; ${await buildTagStateNote(ctx, tag)}`,
+      fault.exitCode,
+    )
+  }
 }
 
 async function optionalImageId(

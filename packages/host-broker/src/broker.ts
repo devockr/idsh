@@ -511,6 +511,7 @@ async function answer(
     response: BrokerResponse,
     outcome: { bytes: number; truncated: boolean; error?: string },
     after?: () => Promise<void> | void,
+    auditFailureNote?: () => Promise<string> | string,
   ): Promise<boolean> => {
     try {
       await appendAudit(auditPath, {
@@ -525,12 +526,22 @@ async function answer(
       })
     } catch {
       // An unaudited action is not allowed to look like a successful one.
+      let message = response.ok
+        ? 'the audit log could not be written'
+        : `${response.error?.message ?? 'the operation failed'}; the audit log could not be written`
+      if (auditFailureNote !== undefined) {
+        try {
+          message += `; ${await auditFailureNote()}`
+        } catch (error) {
+          message += `; reporting the build tag state failed: ${error instanceof Error ? error.message : String(error)}`
+        }
+      }
       await deliver({
         ...(requestId === undefined ? {} : { id: requestId }),
         ok: false,
         error: {
           code: 'internal',
-          message: 'the audit log could not be written',
+          message,
         },
       })
       return false
@@ -597,6 +608,7 @@ async function answer(
           truncated: execution.truncated,
         },
         execution.after,
+        execution.auditFailureNote,
       )
     } finally {
       // When the answer carries deferred work, that work's chain releases the lock; a timed-out
@@ -633,7 +645,7 @@ async function execute(
   deadline: number,
   controller?: AbortController,
   onPending?: (work: Promise<unknown>) => void,
-): Promise<Capped & Pick<Execution, 'after' | 'data'>> {
+): Promise<Capped & Pick<Execution, 'after' | 'data' | 'auditFailureNote'>> {
   // Resolve before limiting: a caller-chosen name must not get a bucket of its own, or the limit
   // would only bound repeats of one spelling and the map would grow without limit.
   const definition = request.op === DESCRIBE_OP ? undefined : findOp(request.op, context)
@@ -660,6 +672,7 @@ async function execute(
     ...capped,
     ...(value.data === undefined ? {} : { data: value.data }),
     ...(value.after === undefined ? {} : { after: value.after }),
+    ...(value.auditFailureNote === undefined ? {} : { auditFailureNote: value.auditFailureNote }),
   }
 }
 
