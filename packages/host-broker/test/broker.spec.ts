@@ -527,6 +527,7 @@ void test('the broker answers, audits, and keeps its socket private', async () =
         'deploy.log',
         'deploy.versions',
         'deploy.source',
+        'deploy.image',
         'deploy.build',
         'deploy.main',
         'deploy.rollback',
@@ -566,6 +567,9 @@ void test('the broker answers, audits, and keeps its socket private', async () =
     // the source rather than the request.
     for (const name of ['deploy.build', 'deploy.main']) {
       assert.equal(ops.find(op => op.name === name)?.preview, 'deploy.source')
+    }
+    for (const name of ['deploy.recreate', 'deploy.rollback']) {
+      assert.equal(ops.find(op => op.name === name)?.preview, 'deploy.image')
     }
 
     const unknown = await connection.request({
@@ -1551,6 +1555,352 @@ void test('deploy.recreate runs compose in the checkout and is marked confirm', 
   }
 })
 
+void test('deploy.image previews the current :dev and rollback images with provenance', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{.Id}}"*)
+    case "$*" in
+      *"${ROLLBACK_TARGET}"*) echo 'sha256:rollback-image' ;;
+      *) echo 'sha256:current-dev' ;;
+    esac
+    ;;
+  *"{{json .Config.Labels}}"*)
+    echo '{"idsh.source-sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","idsh.main-sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","idsh.root":"source"}'
+    ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  await writeFile(path.join(host.root, 'rollback'), `${ROLLBACK_TARGET}\n`)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const recreate = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(recreate.ok, true, JSON.stringify(recreate.error))
+    assert.match(
+      recreate.result ?? '',
+      /devockr\/idsh:dev is sha256:current-dev; source b{40}; main a{40}; root source/u,
+    )
+    assert.equal(typeof (recreate.data as { previewId?: unknown }).previewId, 'string')
+
+    const rollback = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.rollback' },
+    })
+    assert.equal(rollback.ok, true, JSON.stringify(rollback.error))
+    assert.match(
+      rollback.result ?? '',
+      new RegExp(
+        `rollback target ${ROLLBACK_TARGET} is sha256:rollback-image; source b{40}; main a{40}; root source`,
+        'u',
+      ),
+    )
+    assert.equal(typeof (rollback.data as { previewId?: unknown }).previewId, 'string')
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('deploy.image previews a recoverable pending rollback target', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const previous = `sha256:${'a'.repeat(DIGEST_LENGTH)}`
+  const devBefore = `sha256:${'b'.repeat(DIGEST_LENGTH)}`
+  const pending = path.join(host.root, 'rollback-pending')
+  const record = `${JSON.stringify({ previous, devBefore, attempt: 'attempt-1' })}\n`
+  await writeFile(pending, record)
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{.Id}} devockr/idsh:dev"*) echo 'sha256:current-dev' ;;
+  *"{{.Id}}"*) echo 'sha256:previous-target' ;;
+  *"{{json .Config.Labels}}"*) echo '{"idsh.build-attempt":"attempt-1"}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.rollback' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    assert.match(
+      preview.result ?? '',
+      new RegExp(`rollback target ${previous} is sha256:previous-target`, 'u'),
+    )
+    // The preview resolves the recovery target without reconciling or clearing the journal.
+    assert.equal(await readFile(pending, 'utf8'), record)
+    assert.equal(await readFile(path.join(host.root, 'rollback'), 'utf8').catch(() => null), null)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('deploy.image previews a missing :dev image for recovery', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(dockerPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    assert.match(preview.result ?? '', /devockr\/idsh:dev is missing/u)
+    assert.equal(typeof (preview.data as { previewId?: unknown }).previewId, 'string')
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('deploy.image and recreate distinguish inspection failure from a missing :dev', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const inspectFails = path.join(host.root, 'inspect-fails')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{.Id}}"*)
+    if [ -f '${inspectFails}' ]; then
+      echo 'Cannot connect to the Docker daemon' >&2
+      exit 1
+    fi
+    echo 'sha256:present-dev'
+    ;;
+  *"{{json .Config.Labels}}"*) echo '{}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await writeFile(inspectFails, '1')
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const failedPreview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(failedPreview.ok, false)
+    assert.equal(failedPreview.error?.code, 'unavailable')
+    assert.match(failedPreview.error?.message ?? '', /could not inspect devockr\/idsh:dev/u)
+    assert.doesNotMatch(failedPreview.error?.message ?? '', /is missing/u)
+
+    await unlink(inspectFails)
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    await writeFile(inspectFails, '1')
+    const answer = await connection.request({
+      op: 'deploy.recreate',
+      args: { previewId },
+    })
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, 'unavailable')
+    assert.match(answer.error?.message ?? '', /could not inspect devockr\/idsh:dev/u)
+    assert.equal(
+      await readFile(path.join(host.root, 'compose.log'), 'utf8').catch(() => null),
+      null,
+    )
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('deploy.image reports a provenance label inspection failure', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{json .Config.Labels}}"*)
+    echo 'daemon unavailable' >&2
+    exit 1
+    ;;
+  *"{{.Id}}"*) echo '${RUNNING_IMAGE}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(preview.ok, false)
+    assert.equal(preview.error?.code, 'unavailable')
+    assert.match(preview.error?.message ?? '', /could not inspect provenance labels/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('a recreate refuses a previewed :dev image that moved', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const moved = path.join(host.root, 'moved')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{.Id}}"*)
+    if [ -f '${moved}' ]; then echo 'sha256:new-dev'; else echo 'sha256:old-dev'; fi
+    ;;
+  *"{{json .Config.Labels}}"*) echo '{}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof previewId, 'string')
+    await writeFile(moved, '1')
+    const answer = await connection.request({
+      op: 'deploy.recreate',
+      args: { previewId },
+    })
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, 'unavailable')
+    assert.match(
+      answer.error?.message ?? '',
+      /the :dev image changed from sha256:old-dev to sha256:new-dev since the preview; preview again before recreating/u,
+    )
+    assert.equal(
+      await readFile(path.join(host.root, 'compose.log'), 'utf8').catch(() => null),
+      null,
+    )
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('a rollback refuses a previewed target that moved', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const second = path.join(host.root, 'second')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{.Id}}"*)
+    if [ -f '${second}' ]; then echo 'sha256:second-target'; else echo 'sha256:first-target'; fi
+    ;;
+  *"{{json .Config.Labels}}"*) echo '{}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const firstTarget = `sha256:${'a'.repeat(DIGEST_LENGTH)}`
+  const secondTarget = `sha256:${'b'.repeat(DIGEST_LENGTH)}`
+  await writeFile(path.join(host.root, 'rollback'), `${firstTarget}\n`)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.rollback' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof previewId, 'string')
+    await writeFile(path.join(host.root, 'rollback'), `${secondTarget}\n`)
+    await writeFile(second, '1')
+    const answer = await connection.request({
+      op: 'deploy.rollback',
+      args: { previewId },
+    })
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, 'unavailable')
+    assert.match(answer.error?.message ?? '', /the rollback target moved since the preview/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('a recreate that comes up dead is rolled back and logged', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
@@ -2520,6 +2870,9 @@ esac
     const docker = await readFile(dockerLog, 'utf8')
     assert.match(docker, /build --tag devockr\/idsh:dev/u)
     assert.match(docker, /--label idsh\.keep=1/u)
+    assert.match(docker, /--label idsh\.source-sha=bbbbbbbb2222/u)
+    assert.match(docker, /--label idsh\.main-sha=aaaaaaaa1111/u)
+    assert.match(docker, /--label idsh\.root=main/u)
     assert.match(docker, /--entrypoint sh/u)
     assert.match(
       docker,

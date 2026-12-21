@@ -649,7 +649,14 @@ async function execute(
   // Resolve before limiting: a caller-chosen name must not get a bucket of its own, or the limit
   // would only bound repeats of one spelling and the map would grow without limit.
   const definition = request.op === DESCRIBE_OP ? undefined : findOp(request.op, context)
-  const bucket = request.op === DESCRIBE_OP ? DESCRIBE_OP : (definition?.name ?? UNKNOWN_BUCKET)
+  const bucket =
+    request.op === DESCRIBE_OP
+      ? DESCRIBE_OP
+      : definition?.name === 'deploy.image'
+        ? request.args['for'] === 'deploy.recreate' || request.args['for'] === 'deploy.rollback'
+          ? `deploy.image:${request.args['for']}`
+          : 'deploy.image:invalid'
+        : (definition?.name ?? UNKNOWN_BUCKET)
   if (!limiter.take(bucket, started)) {
     throw new BrokerFault(
       'too-many-requests',
