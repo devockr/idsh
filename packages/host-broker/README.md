@@ -348,14 +348,17 @@ uses the recreate path with that image; one deployment lock serializes the four.
 acknowledged first and launched detached, so the answer arrives before the container is replaced;
 `<stateDir>/compose.log` records the outcome.
 Before `deploy.recreate` or `deploy.rollback` is confirmed, `deploy.image` resolves the image id
-and dev build provenance that action would start; the confirmation carries its preview identity,
+and dev build provenance that action would use; the confirmation carries that preview identity,
 and the broker refuses the action if `:dev` or the recorded rollback target moved before it
-executes. The rollback preview reads a recoverable pending journal without writing it. The broker
-lock covers its own deployment writers; a host-side build that moves `:dev` after this check is
-outside that lock. A missing `:dev` is shown by the recreate preview and still allows the
-existing recovery path when Compose fails, with no image approved to start. Direct protocol
-callers that omit the preview identity remain part of the
-unauthenticated confirmation boundary tracked in #175.
+executes. The rollback preview reads a recoverable pending journal without writing it.
+
+That check binds the confirmation to the image state validated at execution under the deployment
+lock; it does not pin Compose to an immutable image id. A host-side build (such as `pnpm dev`)
+that moves `:dev` after the check but before Compose resolves the tag is outside the broker lock,
+and Compose starts whatever `:dev` names then. A missing `:dev` is shown by the recreate preview
+and still allows the existing recovery path when Compose fails, with no image approved to start;
+that path also follows `:dev` if a host-side build creates it. Direct protocol callers that omit
+the preview identity remain part of the unauthenticated confirmation boundary tracked in #175.
 
 ## Not in the image
 
