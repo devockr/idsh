@@ -1661,6 +1661,32 @@ esac
   }
 })
 
+void test('deploy.image previews a missing :dev image for recovery', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(dockerPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    assert.match(preview.result ?? '', /devockr\/idsh:dev is missing/u)
+    assert.equal(typeof (preview.data as { previewId?: unknown }).previewId, 'string')
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('a recreate refuses a previewed :dev image that moved', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
@@ -1711,75 +1737,6 @@ esac
       await readFile(path.join(host.root, 'compose.log'), 'utf8').catch(() => null),
       null,
     )
-  } finally {
-    connection.close()
-    await broker.close()
-  }
-})
-
-void test('a confirmed recreate pins the approved image id for compose', async () => {
-  const host = await fakeHost()
-  const dockerPath = path.join(host.root, 'docker')
-  const dockerLog = path.join(host.root, 'docker.log')
-  const capturedOverride = path.join(host.root, 'override.txt')
-  await writeFile(
-    dockerPath,
-    `#!/bin/sh
-echo "$*" >> '${dockerLog}'
-if [ "$1" = compose ]; then
-  prev=
-  for arg in "$@"; do
-    if [ "$prev" = -f ]; then
-      case "$arg" in
-        */image.yml) cp "$arg" '${capturedOverride}' ;;
-      esac
-    fi
-    prev="$arg"
-  done
-fi
-case "$*" in
-  *"{{.Id}}"*) echo '${RUNNING_IMAGE}' ;;
-  *"{{json .Config.Labels}}"*) echo '{}' ;;
-  *"{{.Image}}"*) echo '${RUNNING_IMAGE}' ;;
-  *"status="*) echo 'status=running health=healthy image=${RUNNING_IMAGE}' ;;
-esac
-exit 0
-`,
-    { mode: 0o755 },
-  )
-  const checkout = path.join(host.root, 'checkout')
-  await mkdir(checkout)
-  const broker = await startBroker({
-    socketPath: host.socketPath,
-    auditPath: host.auditPath,
-    logDir: host.logDir,
-    procDir: host.procDir,
-    dockerPath,
-    checkout,
-  })
-  const connection = client(host.socketPath)
-  try {
-    const preview = await connection.request({
-      op: 'deploy.image',
-      args: { for: 'deploy.recreate' },
-    })
-    assert.equal(preview.ok, true, JSON.stringify(preview.error))
-    const previewId = (preview.data as { previewId?: unknown }).previewId
-    const answer = await connection.request({
-      op: 'deploy.recreate',
-      args: { previewId },
-    })
-    assert.equal(answer.ok, true, JSON.stringify(answer.error))
-    await waitFor(async () => {
-      const override = await readFile(capturedOverride, 'utf8').catch(() => '')
-      return override === `services:\n  dsh:\n    image: "${RUNNING_IMAGE}"\n`
-    })
-    await waitFor(async () => {
-      const log = await readFile(dockerLog, 'utf8')
-      return /compose -f docker-compose\.yml -f docker-compose\.dev\.yml -f \S*\/image\.yml up -d --no-build/u.test(
-        log,
-      )
-    })
   } finally {
     connection.close()
     await broker.close()

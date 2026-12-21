@@ -29,7 +29,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { connect } from 'node:net'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import path from 'node:path'
 
 import { openAppendLog } from './append-log.ts'
@@ -620,25 +620,10 @@ function git(
  * is this called. The child is detached and unref'd, so neither the broker's exit nor a timeout
  * stops it, and compose's own log records the outcome.
  */
-async function prepareImageOverride(approvedImageId: string): Promise<string> {
-  const dir = await mkdtemp(path.join(tmpdir(), 'idsh-compose-'))
-  const file = path.join(dir, 'image.yml')
-  try {
-    await writeFile(file, `services:\n  dsh:\n    image: ${JSON.stringify(approvedImageId)}\n`, {
-      mode: FILE_MODE,
-    })
-    return file
-  } catch (error) {
-    await rm(dir, { recursive: true, force: true }).catch(() => null)
-    throw error
-  }
-}
-
 async function composeDetached(
   ctx: OpContext,
   checkout: string,
   args: readonly string[],
-  overrideFile?: string,
 ): Promise<number | undefined> {
   const logPath = path.join(ctx.stateDir, 'compose.log')
   const log = await openAppendLog(logPath)
@@ -654,11 +639,7 @@ async function composeDetached(
     if (existsSync(path.join(checkout, 'docker-compose.broker.yml'))) {
       composeArgs.push('-f', 'docker-compose.broker.yml')
     }
-    composeArgs.push('-f', 'docker-compose.dev.yml')
-    if (overrideFile !== undefined) {
-      composeArgs.push('-f', overrideFile)
-    }
-    composeArgs.push(...args)
+    composeArgs.push('-f', 'docker-compose.dev.yml', ...args)
     const child = spawn(ctx.dockerPath, composeArgs, {
       detached: true,
       cwd: checkout,
@@ -2890,12 +2871,12 @@ export const OPS: readonly OpDefinition[] = [
         }
       }
       const id = await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
-      if (id === '') {
-        throw new BrokerFault('unavailable', 'the :dev image is missing; run deploy.build first')
-      }
       const previewId = rememberImagePin('deploy.recreate', id)
       return {
-        text: `${BUILD_IMAGE} is ${id}; ${buildProvenanceNote(await imageLabels(ctx, id))}`,
+        text:
+          id === ''
+            ? `${BUILD_IMAGE} is missing; recreate can only recover the running image if Compose fails, with no image approved to start`
+            : `${BUILD_IMAGE} is ${id}; ${buildProvenanceNote(await imageLabels(ctx, id))}`,
         data: { previewId, imageId: id },
       }
     },
@@ -3161,50 +3142,28 @@ export const OPS: readonly OpDefinition[] = [
           `the rollback target moved since the preview; preview again before rolling back`,
         )
       }
-      const composeImage = pin.kind === 'ok' ? pin.imageId : undefined
       const before = await existingContainerId(ctx)
       return {
         text: `rollback queued to ${target}; the session drops when the container is replaced`,
         after: async () => {
-          let override: string | undefined
           try {
-            if (composeImage !== undefined) {
-              override = await prepareImageOverride(composeImage)
-            }
-            try {
-              await docker(ctx, ['tag', target, BUILD_IMAGE])
-            } catch (error) {
-              const message = messageOf(error)
-              await appendFile(
-                path.join(ctx.stateDir, 'compose.log'),
-                `rollback tag failed: ${message}\n`,
-                { mode: FILE_MODE },
-              ).catch(() => null)
-              throw error
-            }
-            const composeExit = await composeDetached(
-              ctx,
-              checkout,
-              ['up', '-d', '--no-build'],
-              override,
-            )
-            await verifyRecreate(
-              ctx,
-              checkout,
-              { before, composeExit },
-              { rollback: false, expectImage: targetId === '' ? undefined : targetId },
-            )
+            await docker(ctx, ['tag', target, BUILD_IMAGE])
           } catch (error) {
+            const message = messageOf(error)
             await appendFile(
               path.join(ctx.stateDir, 'compose.log'),
-              `rollback failed before verification: ${messageOf(error)}\n`,
+              `rollback tag failed: ${message}\n`,
               { mode: FILE_MODE },
             ).catch(() => null)
-          } finally {
-            if (override !== undefined) {
-              await rm(path.dirname(override), { recursive: true, force: true }).catch(() => null)
-            }
+            throw error
           }
+          const composeExit = await composeDetached(ctx, checkout, ['up', '-d', '--no-build'])
+          await verifyRecreate(
+            ctx,
+            checkout,
+            { before, composeExit },
+            { rollback: false, expectImage: targetId === '' ? undefined : targetId },
+          )
         },
       }
     },
@@ -3244,7 +3203,6 @@ export const OPS: readonly OpDefinition[] = [
           `the :dev image changed from ${pin.imageId} to ${currentImage === '' ? 'missing' : currentImage} since the preview; preview again before recreating`,
         )
       }
-      const composeImage = pin.kind === 'ok' ? pin.imageId : undefined
       const before = await existingContainerId(ctx)
       // The recorded rollback file belongs to the last build, not to what runs now: a recreate
       // restores the image it found, and only falls back to the file on a first deploy.
@@ -3253,34 +3211,13 @@ export const OPS: readonly OpDefinition[] = [
       return {
         text: `recreate queued; the session drops when the container is replaced. compose log: ${path.join(ctx.stateDir, 'compose.log')}`,
         after: async () => {
-          let override: string | undefined
-          try {
-            if (composeImage !== undefined) {
-              override = await prepareImageOverride(composeImage)
-            }
-            const composeExit = await composeDetached(
-              ctx,
-              checkout,
-              ['up', '-d', '--no-build'],
-              override,
-            )
-            await verifyRecreate(
-              ctx,
-              checkout,
-              { before, restoreTo, composeExit },
-              { skipNoopRestore: true, expectImage },
-            )
-          } catch (error) {
-            await appendFile(
-              path.join(ctx.stateDir, 'compose.log'),
-              `recreate failed before verification: ${messageOf(error)}\n`,
-              { mode: FILE_MODE },
-            ).catch(() => null)
-          } finally {
-            if (override !== undefined) {
-              await rm(path.dirname(override), { recursive: true, force: true }).catch(() => null)
-            }
-          }
+          const composeExit = await composeDetached(ctx, checkout, ['up', '-d', '--no-build'])
+          await verifyRecreate(
+            ctx,
+            checkout,
+            { before, restoreTo, composeExit },
+            { skipNoopRestore: true, expectImage },
+          )
         },
       }
     },
