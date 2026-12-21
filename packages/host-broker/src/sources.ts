@@ -4976,8 +4976,11 @@ async function imageLabels(ctx: OpContext, id: string): Promise<Record<string, u
     )
     const parsed: unknown = JSON.parse(labelsText.trim().split('\n')[0] ?? 'null')
     return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {}
-  } catch {
-    return {}
+  } catch (error) {
+    throw new BrokerFault(
+      'unavailable',
+      `could not inspect provenance labels for ${id}: ${messageOf(error)}`,
+    )
   }
 }
 

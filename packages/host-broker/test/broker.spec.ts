@@ -1754,6 +1754,44 @@ esac
   }
 })
 
+void test('deploy.image reports a provenance label inspection failure', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{json .Config.Labels}}"*)
+    echo 'daemon unavailable' >&2
+    exit 1
+    ;;
+  *"{{.Id}}"*) echo '${RUNNING_IMAGE}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(preview.ok, false)
+    assert.equal(preview.error?.code, 'unavailable')
+    assert.match(preview.error?.message ?? '', /could not inspect provenance labels/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('a recreate refuses a previewed :dev image that moved', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
