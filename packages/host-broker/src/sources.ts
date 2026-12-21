@@ -1003,6 +1003,9 @@ const BUILD_WORKER_LABEL = 'idsh.build-worker'
 const BUILD_WORKER_OWNER_LABEL = 'idsh.build-owner'
 const BUILD_WORKER_NAME_PREFIX = 'idsh-build-worker'
 const BUILD_ATTEMPT_LABEL = 'idsh.build-attempt'
+const BUILD_SOURCE_SHA_LABEL = 'idsh.source-sha'
+const BUILD_MAIN_SHA_LABEL = 'idsh.main-sha'
+const BUILD_ROOT_LABEL = 'idsh.root'
 const BUILD_WORKER_CLEANUP_TIMEOUT_MS = 10_000
 /** The values `target` accepts, shared by the schema and the parser. */
 const BUILD_TARGETS = ['dev', 'base'] as const
@@ -2834,6 +2837,51 @@ export const OPS: readonly OpDefinition[] = [
     },
   },
   {
+    name: 'deploy.image',
+    summary:
+      'Resolve the image deploy.recreate or deploy.rollback would use, with its build provenance, without changing anything.',
+    input: {
+      type: 'object',
+      properties: {
+        for: {
+          type: 'string',
+          enum: ['deploy.recreate', 'deploy.rollback'],
+          description: 'The operation this resolves.',
+        },
+      },
+      required: ['for'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      rejectUnknown(args, ['for'])
+      const action = choice(args, 'for', ['deploy.recreate', 'deploy.rollback'] as const)
+      if (action === 'deploy.rollback') {
+        const target = await rollbackTarget(ctx)
+        const id = await imageId(ctx, target, ctx.execTimeoutMs)
+        if (id === '') {
+          throw new BrokerFault(
+            'unavailable',
+            `the rollback target ${target} is not in this daemon`,
+          )
+        }
+        const previewId = rememberImagePin('deploy.rollback', id)
+        return {
+          text: `rollback target ${target} is ${id}; ${buildProvenanceNote(await imageLabels(ctx, id))}`,
+          data: { previewId, imageId: id, target },
+        }
+      }
+      const id = await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
+      if (id === '') {
+        throw new BrokerFault('unavailable', 'the :dev image is missing; run deploy.build first')
+      }
+      const previewId = rememberImagePin('deploy.recreate', id)
+      return {
+        text: `${BUILD_IMAGE} is ${id}; ${buildProvenanceNote(await imageLabels(ctx, id))}`,
+        data: { previewId, imageId: id },
+      }
+    },
+  },
+  {
     name: 'deploy.build',
     summary:
       "Build the :dev image from a PR head or origin branch tip, or rebuild main's base image; root files come from main unless the person chooses the source root in the confirmation.",
@@ -2891,10 +2939,7 @@ export const OPS: readonly OpDefinition[] = [
       if (rootIncludesBase !== undefined && rootIncludesBase !== true) {
         throw new BrokerFault('bad-argument', 'rootIncludesBase must be true when present')
       }
-      const previewId = args['previewId']
-      if (previewId !== undefined && (typeof previewId !== 'string' || previewId === '')) {
-        throw new BrokerFault('bad-argument', 'previewId must be a non-empty string')
-      }
+      const previewId = optionalPreviewId(args)
       if (args['root'] !== undefined && previewId === undefined) {
         throw new BrokerFault(
           'unavailable',
@@ -3057,10 +3102,12 @@ export const OPS: readonly OpDefinition[] = [
     name: 'deploy.rollback',
     summary: 'Retag :dev to the image recorded before the last build, then recreate from it.',
     confirm: true,
+    preview: 'deploy.image',
     serial: true,
     input: { type: 'object', properties: {}, additionalProperties: false },
     async run(args, ctx) {
-      rejectUnknown(args, [])
+      rejectUnknown(args, ['previewId'])
+      const previewId = optionalPreviewId(args)
       const checkout = requireCheckout(ctx)
       await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
       const target = await rollbackTarget(ctx)
@@ -3070,6 +3117,31 @@ export const OPS: readonly OpDefinition[] = [
           stdoutOnly: true,
         })
       ).trim()
+      const pin = takeImagePin('deploy.rollback', previewId)
+      if (pin.kind === 'expired') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview expired; preview again before rolling back',
+        )
+      }
+      if (pin.kind === 'missing-preview') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview is no longer available; preview again before rolling back',
+        )
+      }
+      if (pin.kind === 'mismatched-preview') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview does not match this rollback request; preview again before rolling back',
+        )
+      }
+      if (pin.kind === 'ok' && pin.imageId !== targetId) {
+        throw new BrokerFault(
+          'unavailable',
+          `the rollback target moved since the preview; preview again before rolling back`,
+        )
+      }
       const before = await existingContainerId(ctx)
       return {
         text: `rollback queued to ${target}; the session drops when the container is replaced`,
@@ -3100,17 +3172,42 @@ export const OPS: readonly OpDefinition[] = [
     name: 'deploy.recreate',
     summary: 'Recreate the deployment container from the current :dev image, without building.',
     confirm: true,
+    preview: 'deploy.image',
     serial: true,
     input: { type: 'object', properties: {}, additionalProperties: false },
     async run(args, ctx) {
-      rejectUnknown(args, [])
+      rejectUnknown(args, ['previewId'])
+      const previewId = optionalPreviewId(args)
       const checkout = requireCheckout(ctx)
       await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
+      const currentImage = await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
+      const pin = takeImagePin('deploy.recreate', previewId)
+      if (pin.kind === 'expired') {
+        throw new BrokerFault('unavailable', 'the preview expired; preview again before recreating')
+      }
+      if (pin.kind === 'missing-preview') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview is no longer available; preview again before recreating',
+        )
+      }
+      if (pin.kind === 'mismatched-preview') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview does not match this recreate request; preview again before recreating',
+        )
+      }
+      if (pin.kind === 'ok' && pin.imageId !== currentImage) {
+        throw new BrokerFault(
+          'unavailable',
+          `the :dev image changed from ${pin.imageId} to ${currentImage === '' ? 'missing' : currentImage} since the preview; preview again before recreating`,
+        )
+      }
       const before = await existingContainerId(ctx)
       // The recorded rollback file belongs to the last build, not to what runs now: a recreate
       // restores the image it found, and only falls back to the file on a first deploy.
       const restoreTo = await existingContainerImage(ctx)
-      const expectImage = (await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)) || undefined
+      const expectImage = currentImage === '' ? undefined : currentImage
       return {
         text: `recreate queued; the session drops when the container is replaced. compose log: ${path.join(ctx.stateDir, 'compose.log')}`,
         after: async () => {
@@ -3706,6 +3803,54 @@ interface PreviewPin {
 
 const PREVIEW_PINS = new Map<string, PreviewPin>()
 
+const IMAGE_PIN_TTL_MS = 600_000
+type ImagePreviewAction = 'deploy.recreate' | 'deploy.rollback'
+
+interface ImagePreviewPin {
+  readonly op: ImagePreviewAction
+  readonly imageId: string
+  readonly at: number
+}
+
+const IMAGE_PREVIEW_PINS = new Map<string, ImagePreviewPin>()
+
+function rememberImagePin(op: ImagePreviewAction, expectedImageId: string): string {
+  const previewId = randomUUID()
+  const at = Date.now()
+  for (const [id, pin] of IMAGE_PREVIEW_PINS) {
+    if (at - pin.at > IMAGE_PIN_TTL_MS) {
+      IMAGE_PREVIEW_PINS.delete(id)
+    }
+  }
+  IMAGE_PREVIEW_PINS.set(previewId, { op, imageId: expectedImageId, at })
+  return previewId
+}
+
+type ImagePinResult =
+  | { kind: 'none' }
+  | { kind: 'ok'; imageId: string }
+  | { kind: 'expired' }
+  | { kind: 'missing-preview' }
+  | { kind: 'mismatched-preview' }
+
+function takeImagePin(op: ImagePreviewAction, previewId?: string): ImagePinResult {
+  if (previewId === undefined) {
+    return { kind: 'none' }
+  }
+  const hit = IMAGE_PREVIEW_PINS.get(previewId)
+  if (hit === undefined) {
+    return { kind: 'missing-preview' }
+  }
+  IMAGE_PREVIEW_PINS.delete(previewId)
+  if (hit.op !== op) {
+    return { kind: 'mismatched-preview' }
+  }
+  if (Date.now() - hit.at > IMAGE_PIN_TTL_MS) {
+    return { kind: 'expired' }
+  }
+  return { kind: 'ok', imageId: hit.imageId }
+}
+
 /** @internal The tests assert expired legacy previews release their root inventory. */
 export function legacySourcePinStateForTest(): readonly {
   readonly previewId: string
@@ -4156,7 +4301,17 @@ async function buildInto(
     const devBefore = await optionalImageId(ctx, BUILD_IMAGE, remaining(deadline))
     const attempt = randomUUID()
     await writePendingRollback(ctx, { previous, devBefore, attempt })
-    const buildNotes = await buildImage(ctx, dir, deadline, logId, target, sourceBase, attempt)
+    const buildNotes = await buildImage(
+      ctx,
+      dir,
+      deadline,
+      logId,
+      target,
+      sourceBase,
+      attempt,
+      source,
+      root,
+    )
     const rollbackNotes = await writeRollbackTarget(ctx, previous).then(
       async () => {
         try {
@@ -4757,6 +4912,38 @@ async function imageId(ctx: OpContext, ref: string, timeoutMs: number): Promise<
   return describedId.trim()
 }
 
+async function imageLabels(ctx: OpContext, id: string): Promise<Record<string, unknown>> {
+  try {
+    const labelsText = await docker(
+      ctx,
+      ['image', 'inspect', '--format', '{{json .Config.Labels}}', id],
+      'head',
+      { stdoutOnly: true, timeoutMs: GCB_QUERY_TIMEOUT_MS },
+    )
+    const parsed: unknown = JSON.parse(labelsText.trim().split('\n')[0] ?? 'null')
+    return typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+function buildProvenanceNote(labels: Record<string, unknown>): string {
+  const parts: string[] = []
+  const source = labels[BUILD_SOURCE_SHA_LABEL]
+  const main = labels[BUILD_MAIN_SHA_LABEL]
+  const root = labels[BUILD_ROOT_LABEL]
+  if (typeof source === 'string' && source !== '') {
+    parts.push(`source ${source}`)
+  }
+  if (typeof main === 'string' && main !== '') {
+    parts.push(`main ${main}`)
+  }
+  if (typeof root === 'string' && root !== '') {
+    parts.push(`root ${root}`)
+  }
+  return parts.length === 0 ? 'provenance not recorded' : parts.join('; ')
+}
+
 async function buildTagStateNote(ctx: OpContext, tag: string): Promise<string> {
   const current = await imageId(ctx, tag, GCB_QUERY_TIMEOUT_MS)
   return current === '' ? `${tag} could not be inspected` : `${tag} now names ${current}`
@@ -4879,6 +5066,17 @@ function optionalLog(args: Record<string, unknown>): string | undefined {
   return log
 }
 
+function optionalPreviewId(args: Record<string, unknown>): string | undefined {
+  const value = args['previewId']
+  if (value === undefined) {
+    return undefined
+  }
+  if (typeof value !== 'string' || value === '') {
+    throw new BrokerFault('bad-argument', 'previewId must be a non-empty string')
+  }
+  return value
+}
+
 /** Retire package-build workers left behind by an interrupted build for this broker state dir. */
 async function removeOrphanedBuildWorkers(
   ctx: OpContext,
@@ -4967,6 +5165,8 @@ async function buildImage(
   target: 'dev' | 'base' = 'dev',
   sourceBase?: string,
   attempt?: string,
+  source?: BuildSource,
+  root?: RootSource,
 ): Promise<readonly string[]> {
   // One file per build: a job follows exactly the log its own call writes.
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
@@ -5081,6 +5281,16 @@ async function buildImage(
         KEEP_LABEL,
         ...(attempt === undefined ? [] : ['--label', `${BUILD_ATTEMPT_LABEL}=${attempt}`]),
         ...(sourceBase === undefined ? [] : ['--build-arg', `BASE=${sourceBase}`]),
+        ...(source === undefined
+          ? []
+          : [
+              '--label',
+              `${BUILD_SOURCE_SHA_LABEL}=${source.sha}`,
+              '--label',
+              `${BUILD_MAIN_SHA_LABEL}=${source.mainSha}`,
+              '--label',
+              `${BUILD_ROOT_LABEL}=${root ?? 'main'}`,
+            ]),
         '--file',
         path.join(dir, 'Dockerfile.dev'),
         dir,

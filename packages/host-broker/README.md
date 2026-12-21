@@ -114,8 +114,9 @@ request.
 | `deploy.build`    | builds `:dev` from a PR head or an origin branch tip, keeping the previous image for rollback and reaping the `idsh.keep=1` images it made unnecessary; `target: base` rebuilds `devockr/idsh:base` from `main` instead (no rollback, no sweep)             |
 | `deploy.main`     | builds the tip of `main` as `:dev` and recreates the container from it in the same call; pass the previewed `sha` to refuse a main that moved                                                                                                               |
 | `deploy.source`   | resolves a build request — branch tip and `main` sha, or `main` alone — without building; the `preview` of `deploy.build` and `deploy.main`                                                                                                                 |
-| `deploy.rollback` | retags `:dev` to the image recorded before the last build and recreates from it                                                                                                                                                                             |
-| `deploy.recreate` | runs fixed `docker compose up -d --no-build` in `--checkout`; confirmation required                                                                                                                                                                         |
+| `deploy.image`    | resolves the image `deploy.recreate` or `deploy.rollback` would use, with its image id and build provenance labels, without changing anything; their confirmation preview                                                                                   |
+| `deploy.rollback` | retags `:dev` to the image recorded before the last build and recreates from it; refuses a previewed target that moved                                                                                                                                      |
+| `deploy.recreate` | runs fixed `docker compose up -d --no-build` in `--checkout`; refuses a previewed `:dev` image that moved                                                                                                                                                   |
 | `gcb.allow`       | adds or removes one allowlist entry through the staged gcb host CLI (host defaults to github.com); confirmation required                                                                                                                                    |
 | `gcb.update`      | updates both credential-broker halves from one commit (`--gcb-host`, `--gcb-client-image`, `target`) and stages the built client under the deployment state; confirmation required                                                                          |
 | `gcb.authorize`   | runs `gcb authorize --broker-container` on the host and streams the device-flow code into a followable job log; confirmation required. gcb-host 0.9.0+ serializes the replacement with the daemon through `user.refresh.lock`, so the sidecar needs no stop |
@@ -346,6 +347,11 @@ not by this operation), and the plugin asks the person before calling it. `deplo
 uses the recreate path with that image; one deployment lock serializes the four. A recreate is
 acknowledged first and launched detached, so the answer arrives before the container is replaced;
 `<stateDir>/compose.log` records the outcome.
+Before `deploy.recreate` or `deploy.rollback` is confirmed, `deploy.image` resolves the image id
+and dev build provenance that action would start; the confirmation carries its preview identity,
+and the broker refuses the action if `:dev` or the recorded rollback target moved before it
+executes. Direct protocol callers that omit that identity remain part of the unauthenticated
+confirmation boundary tracked in #175.
 
 ## Not in the image
 
