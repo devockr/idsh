@@ -2857,8 +2857,16 @@ export const OPS: readonly OpDefinition[] = [
       const action = choice(args, 'for', ['deploy.recreate', 'deploy.rollback'] as const)
       if (action === 'deploy.rollback') {
         const target = await rollbackTargetForPreview(ctx, ctx.execTimeoutMs)
-        const id = await imageId(ctx, target, ctx.execTimeoutMs)
-        if (id === '') {
+        let id: string | null
+        try {
+          id = await optionalImageId(ctx, target, ctx.execTimeoutMs)
+        } catch (error) {
+          throw new BrokerFault(
+            'unavailable',
+            `could not inspect the rollback target ${target}: ${messageOf(error)}`,
+          )
+        }
+        if (id === null) {
           throw new BrokerFault(
             'unavailable',
             `the rollback target ${target} is not in this daemon`,
@@ -2870,11 +2878,20 @@ export const OPS: readonly OpDefinition[] = [
           data: { previewId, imageId: id, target },
         }
       }
-      const id = await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
+      let image: string | null
+      try {
+        image = await optionalImageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
+      } catch (error) {
+        throw new BrokerFault(
+          'unavailable',
+          `could not inspect ${BUILD_IMAGE}: ${messageOf(error)}`,
+        )
+      }
+      const id = image ?? ''
       const previewId = rememberImagePin('deploy.recreate', id)
       return {
         text:
-          id === ''
+          image === null
             ? `${BUILD_IMAGE} is missing; recreate can only recover the running image if Compose fails, with no image approved to start`
             : `${BUILD_IMAGE} is ${id}; ${buildProvenanceNote(await imageLabels(ctx, id))}`,
         data: { previewId, imageId: id },
@@ -3196,18 +3213,32 @@ export const OPS: readonly OpDefinition[] = [
       }
       const checkout = requireCheckout(ctx)
       await reconcilePendingRollback(ctx, ctx.execTimeoutMs)
-      const currentImage = await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
-      if (pin.kind === 'ok' && pin.imageId !== currentImage) {
-        throw new BrokerFault(
-          'unavailable',
-          `the :dev image changed from ${pin.imageId} to ${currentImage === '' ? 'missing' : currentImage} since the preview; preview again before recreating`,
-        )
+      let expectImage: string | undefined
+      if (pin.kind === 'ok') {
+        let currentImage: string | null
+        try {
+          currentImage = await optionalImageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
+        } catch (error) {
+          throw new BrokerFault(
+            'unavailable',
+            `could not inspect ${BUILD_IMAGE}: ${messageOf(error)}`,
+          )
+        }
+        if (pin.imageId !== (currentImage ?? '')) {
+          throw new BrokerFault(
+            'unavailable',
+            `the :dev image changed from ${pin.imageId} to ${currentImage === null ? 'missing' : currentImage} since the preview; preview again before recreating`,
+          )
+        }
+        expectImage = currentImage ?? undefined
+      } else {
+        const current = await imageId(ctx, BUILD_IMAGE, ctx.execTimeoutMs)
+        expectImage = current === '' ? undefined : current
       }
       const before = await existingContainerId(ctx)
       // The recorded rollback file belongs to the last build, not to what runs now: a recreate
       // restores the image it found, and only falls back to the file on a first deploy.
       const restoreTo = await existingContainerImage(ctx)
-      const expectImage = currentImage === '' ? undefined : currentImage
       return {
         text: `recreate queued; the session drops when the container is replaced. compose log: ${path.join(ctx.stateDir, 'compose.log')}`,
         after: async () => {

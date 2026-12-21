@@ -1687,6 +1687,73 @@ void test('deploy.image previews a missing :dev image for recovery', async () =>
   }
 })
 
+void test('deploy.image and recreate distinguish inspection failure from a missing :dev', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const inspectFails = path.join(host.root, 'inspect-fails')
+  await writeFile(
+    dockerPath,
+    `#!/bin/sh
+case "$*" in
+  *"{{.Id}}"*)
+    if [ -f '${inspectFails}' ]; then
+      echo 'Cannot connect to the Docker daemon' >&2
+      exit 1
+    fi
+    echo 'sha256:present-dev'
+    ;;
+  *"{{json .Config.Labels}}"*) echo '{}' ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await writeFile(inspectFails, '1')
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const failedPreview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(failedPreview.ok, false)
+    assert.equal(failedPreview.error?.code, 'unavailable')
+    assert.match(failedPreview.error?.message ?? '', /could not inspect devockr\/idsh:dev/u)
+    assert.doesNotMatch(failedPreview.error?.message ?? '', /is missing/u)
+
+    await unlink(inspectFails)
+    const preview = await connection.request({
+      op: 'deploy.image',
+      args: { for: 'deploy.recreate' },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    await writeFile(inspectFails, '1')
+    const answer = await connection.request({
+      op: 'deploy.recreate',
+      args: { previewId },
+    })
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, 'unavailable')
+    assert.match(answer.error?.message ?? '', /could not inspect devockr\/idsh:dev/u)
+    assert.equal(
+      await readFile(path.join(host.root, 'compose.log'), 'utf8').catch(() => null),
+      null,
+    )
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('a recreate refuses a previewed :dev image that moved', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
