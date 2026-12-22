@@ -147,6 +147,10 @@ Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` ta
 is configured refuses a resolved path inside the deployment checkout. The startup check also
 refuses a socket directory with another entry, or a non-socket entry with that name, but it cannot
 inspect bind mounts, so the socket must sit outside every dsh-writable mount.
+The deployment's gcb configuration must deny `pr:review` approve for the repository
+(`actions.pr:review.denyApprove`) on both the socket daemon and `gcb host`; otherwise an agent inside
+dsh can use a gcb person route to submit the approval this check trusts. Both processes must run a
+gcb build that supports the field; an older process accepts the config but ignores it.
 
 A cached layer once left a browser-dependency set inside `:latest` that the Dockerfile no longer
 declared. After an apt change, check the image instead of trusting the build; `--no-cache` when in

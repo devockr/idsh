@@ -239,6 +239,10 @@ repository only from a validated GitHub `origin` host.
 Approval replies are capped at 1 MiB and the query has a 30-second bound; the gcb action's exit
 code, timeout and truncation are checked before its JSON is trusted, and a query that exceeds the
 bound is reported as a timeout.
+The deployment's gcb configuration must deny `pr:review` approve for the repository
+(`actions.pr:review.denyApprove`) on both the socket daemon and `gcb host`; a person route reachable
+from dsh could otherwise submit the approving review this check trusts. Both processes must run a
+gcb build that supports the field; an older process accepts the config but ignores it.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
 `Dockerfile` or `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main

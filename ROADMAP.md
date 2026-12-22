@@ -247,7 +247,11 @@ permissions), using each reviewer's latest review and the checkout's origin. The
 labelled for the next image sweep, and the build result reports
 cleanup failures. Selecting the source root
 always rebuilds the temporary base, replacing the previous dev-root-only path without a base
-rebuild. Base, published and
+rebuild. The deployment's gcb configuration must deny `pr:review` approve for the repository
+(`actions.pr:review.denyApprove`) on both the socket daemon and `gcb host`; otherwise an agent inside
+dsh can submit the approving review through a gcb person route. Both processes must run a gcb build
+that supports the field.
+Base, published and
 `deploy.main` builds always use main's root. The preview reports `sourceRootIncludesBase`; the
 plugin must acknowledge it with the internal `rootIncludesBase` argument, so an older plugin's
 confirmation cannot silently trigger a base rebuild. Without that choice, the preview and build

@@ -271,6 +271,14 @@ refuse a socket inside the checkout, and the startup check cannot inspect bind m
 overlay supplies this mount and `GIT_BROKER_SOCKET` for the containerized broker; add them to your
 own compose file only when the broker is supervised on the host.
 
+Source-root dev builds require an approving review from a repository owner, member or collaborator
+on the PR's current head, read through the host-side gcb socket (`--gcb-socket`); main-root builds
+do not require gcb. The deployment's gcb configuration must also deny `pr:review` approve for the
+deployment repository, so a route inside dsh cannot submit that approval itself:
+`actions.pr:review.denyApprove: [owner/repo]` (under `hosts.<host>` or top-level). Both the socket
+daemon and `gcb host` must run a gcb build that supports the field; an older process accepts the
+config but ignores it. See the credential broker's README for the policy and its tests.
+
 The socket is owned by the broker's user and is not world-writable, so `PUID`/`PGID` must be the
 uid/gid the broker runs as — a directory ACL does not help, since access is checked on the socket
 itself.
