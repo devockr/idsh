@@ -1013,7 +1013,7 @@ const BUILD_BASE_IMAGE = 'devockr/idsh:base'
 /** A failed or aborted build still gets its own bounded, signal-free chance to drop the temp base. */
 const TEMP_BASE_CLEANUP_TIMEOUT_MS = 30_000
 const BUILD_WORKER_LABEL = 'idsh.build-worker'
-const BUILD_WORKER_OWNER_LABEL = 'idsh.build-owner'
+const BUILD_OWNER_LABEL = 'idsh.build-owner'
 const BUILD_WORKER_NAME_PREFIX = 'idsh-build-worker'
 const BUILD_ATTEMPT_LABEL = 'idsh.build-attempt'
 const BUILD_SOURCE_SHA_LABEL = 'idsh.source-sha'
@@ -4953,15 +4953,24 @@ async function rollbackTargetForPreview(ctx: OpContext, timeoutMs: number): Prom
   return state !== null && state.recover ? state.pending.previous : rollbackTarget(ctx)
 }
 
+/** Stable owner key for one broker's state directory and socket. */
+function buildOwner(ctx: OpContext): string {
+  return createHash('sha256')
+    .update(`${path.resolve(ctx.stateDir)}\0${path.resolve(ctx.socketPath)}`)
+    .digest('hex')
+}
+
 /**
  * Retire the builds this one makes unnecessary.
  *
- * The build labels every image it produces `idsh.keep=1`, which is how the host's prune keeps them
- * and how this finds them again. A label means "built here, kept until superseded", not "this is
- * the rollback target", so the label alone is unbounded: after a build, every labelled image that
- * is neither the one the build produced, nor the base it starts from, nor the recorded target is
- * retired. A successful removal is what makes "at most three" true; anything it could not remove is
- * reported, and the next dev build tries again.
+ * The build labels every image it produces `idsh.keep=1` and `idsh.build-owner=<owner>`, which is
+ * how the host's prune keeps them and how this finds them again. A label means "built here, kept
+ * until superseded", not "this is the rollback target", so the label alone is unbounded: after a
+ * build, every image with this broker's owner label that is neither the one the build produced, nor
+ * the base it starts from, nor the recorded target is retired. Other brokers' images, including an
+ * active temporary source base on a shared daemon, are not listed and stay untouched. A successful
+ * removal is what makes "at most three" true; anything it could not remove is reported, and the
+ * next dev build tries again.
  *
  * @returns What could not be removed, empty when the sweep finished.
  */
@@ -4971,11 +4980,21 @@ async function reapImages(
   deadline: number,
 ): Promise<readonly string[]> {
   const timeoutMs = (): number => remaining(deadline)
+  const owner = buildOwner(ctx)
   let cut = false
   const ids = linesOf(
     await docker(
       ctx,
-      ['image', 'ls', '--quiet', '--no-trunc', '--filter', `label=${KEEP_LABEL}`],
+      [
+        'image',
+        'ls',
+        '--quiet',
+        '--no-trunc',
+        '--filter',
+        `label=${KEEP_LABEL}`,
+        '--filter',
+        `label=${BUILD_OWNER_LABEL}=${owner}`,
+      ],
       'head',
       {
         stdoutOnly: true,
@@ -5245,7 +5264,7 @@ async function removeOrphanedBuildWorkers(
       '--filter',
       `label=${BUILD_WORKER_LABEL}=1`,
       '--filter',
-      `label=${BUILD_WORKER_OWNER_LABEL}=${owner}`,
+      `label=${BUILD_OWNER_LABEL}=${owner}`,
     ],
     'head',
     { stdoutOnly: true, timeoutMs: remaining(verificationDeadline) },
@@ -5325,6 +5344,7 @@ async function buildImage(
   // The clone is mounted read-write into the PR-controlled build worker; keep its container ID file
   // on the host side so the worker cannot redirect cleanup at an unrelated container.
   const cidFile = path.join(ctx.stateDir, `build-container-${randomUUID()}.cid`)
+  const owner = buildOwner(ctx)
   const buildBase = async (tag: string, keep: boolean): Promise<void> => {
     await docker(
       ctx,
@@ -5335,6 +5355,8 @@ async function buildImage(
         '--tag',
         tag,
         ...(keep ? ['--label', KEEP_LABEL] : []),
+        '--label',
+        `${BUILD_OWNER_LABEL}=${owner}`,
         '--build-arg',
         `NPM_REGISTRY=${registry}`,
         '--file',
@@ -5353,10 +5375,7 @@ async function buildImage(
     return []
   }
   const notes: string[] = []
-  const workerOwner = createHash('sha256')
-    .update(`${path.resolve(ctx.stateDir)}\0${path.resolve(ctx.socketPath)}`)
-    .digest('hex')
-  await removeOrphanedBuildWorkers(ctx, deadline, workerOwner, notes)
+  await removeOrphanedBuildWorkers(ctx, deadline, owner, notes)
   const devBase = sourceBase ?? BUILD_BASE_IMAGE
   // The image's entrypoint is dsh itself; without --entrypoint the command would be handed to it
   // as dsh arguments and boot a second server. --user keeps the mounted tree owned by the broker's
@@ -5379,7 +5398,7 @@ async function buildImage(
             '--label',
             `${BUILD_WORKER_LABEL}=1`,
             '--label',
-            `${BUILD_WORKER_OWNER_LABEL}=${workerOwner}`,
+            `${BUILD_OWNER_LABEL}=${owner}`,
             '--name',
             `${BUILD_WORKER_NAME_PREFIX}-${randomUUID()}`,
             '--entrypoint',
@@ -5423,6 +5442,8 @@ async function buildImage(
         // Retention: the previous :dev image becomes untagged, and a prune keeps this one.
         '--label',
         KEEP_LABEL,
+        '--label',
+        `${BUILD_OWNER_LABEL}=${owner}`,
         ...(attempt === undefined ? [] : ['--label', `${BUILD_ATTEMPT_LABEL}=${attempt}`]),
         ...(sourceBase === undefined ? [] : ['--build-arg', `BASE=${sourceBase}`]),
         ...(source === undefined

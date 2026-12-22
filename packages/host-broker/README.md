@@ -157,8 +157,11 @@ it names the running broker, not the staged tree.
 
 `deploy.build` takes the six root-surface files from `main` by default and the rest from the requested commit,
 records the previous image id for `deploy.rollback` only after the dev image is tagged, and then
-removes every `idsh.keep=1` image that is neither the image it produced, nor the base the dev build
-starts from, nor that recorded target. If the record cannot be written, the build reports that
+removes every image carrying `idsh.keep=1` and this broker's `idsh.build-owner` label that is
+neither the image it produced, nor the base the dev build starts from, nor that recorded target.
+Images built by another broker on the same daemon, including its active temporary source base,
+are not listed and stay untouched. Images built before the owner label existed are not swept
+either and need manual removal. If the record cannot be written, the build reports that
 failure and skips the sweep so the surviving target stays available. A broker stop between tagging
 `:dev` and writing the record is covered by a pending rollback journal, which the next dev build,
 recreate or rollback reconciles after restart; the journal is bound to a build-attempt label on
@@ -210,8 +213,9 @@ preview identity is refused, and a source-root build is refused when the source 
 revision before choosing. `target: base` and `deploy.main` accept only main's root. The default
 replacement is exact: `git checkout --no-overlay` removes source-only additions under those
 paths and restores main's files, and the root diff disables rename detection so both sides of a
-renamed root entry are named. The temporary base carries the `idsh.keep=1` label, so a cleanup
-failure or interrupted build is retired by the next image sweep, and the build result reports a
+renamed root entry are named. The temporary base carries the `idsh.keep=1` and broker-owner
+labels, so a cleanup failure or interrupted build is retired by the next sweep of this broker,
+while another broker's sweep leaves the active temporary base alone; the build result reports a
 cleanup failure. Choosing the source root always rebuilds the temporary base from the source
 `Dockerfile`, even when only dev-root inputs changed; the earlier dev-root-only path without a
 base rebuild is intentionally replaced. Known limits: the broker does not verify that the final

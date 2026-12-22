@@ -3377,12 +3377,12 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     const sourceDocker = await readFile(dockerLog, 'utf8')
     assert.match(
       sourceDocker,
-      /build --target base --tag devockr\/idsh:base-source-bbbbbbbb2222 --label idsh\.keep=1 --build-arg NPM_REGISTRY=\S+ /u,
+      /build --target base --tag devockr\/idsh:base-source-bbbbbbbb2222 --label idsh\.keep=1 --label idsh\.build-owner=[0-9a-f]{64} --build-arg NPM_REGISTRY=\S+ /u,
     )
     assert.doesNotMatch(sourceDocker, /--tag devockr\/idsh:base /u)
     assert.match(
       sourceDocker,
-      /build --tag devockr\/idsh:dev --label idsh\.keep=1 --label idsh\.build-attempt=[0-9a-f-]+ --build-arg BASE=devockr\/idsh:base-source-bbbbbbbb2222 /u,
+      /build --tag devockr\/idsh:dev --label idsh\.keep=1 --label idsh\.build-owner=[0-9a-f]{64} --label idsh\.build-attempt=[0-9a-f-]+ --build-arg BASE=devockr\/idsh:base-source-bbbbbbbb2222 /u,
     )
     assert.match(sourceDocker, /image rm devockr\/idsh:base-source-bbbbbbbb2222/u)
     assert.doesNotMatch(await readFile(gitLog, 'utf8'), /checkout --no-overlay/u)
@@ -3878,7 +3878,7 @@ esac
     `#!/bin/sh
 echo "$*" >> '${dockerLog}'
 case "$*" in
-  *"image ls --quiet --no-trunc --filter label=idsh.keep=1"*)
+  *"image ls --quiet --no-trunc"*)
     printf 'sha256:1111\\nsha256:2222\\nsha256:3333\\n'
     ;;
   *"image inspect --format {{.Id}} devockr/idsh:dev"*)
@@ -3998,7 +3998,7 @@ echo "$*" >> '${dockerLog}'
     const docker = await readFile(dockerLog, 'utf8')
     assert.match(
       docker,
-      /build --target base --tag devockr\/idsh:base --label idsh\.keep=1 --build-arg NPM_REGISTRY=\S+ --file .*Dockerfile/u,
+      /build --target base --tag devockr\/idsh:base --label idsh\.keep=1 --label idsh\.build-owner=[0-9a-f]{64} --build-arg NPM_REGISTRY=\S+ --file .*Dockerfile/u,
     )
     // A base build neither compiles nor sweeps, and there is no rollback tag to write.
     assert.doesNotMatch(docker, / run |image ls/u)
@@ -5175,10 +5175,16 @@ esac
       /compose -f docker-compose\.yml -f docker-compose\.dev\.yml up -d --no-build/u,
     )
     const docker = await readFile(dockerLog, 'utf8')
-    assert.match(docker, /build --tag devockr\/idsh:dev --label idsh\.keep=1/u)
+    assert.match(
+      docker,
+      /build --tag devockr\/idsh:dev --label idsh\.keep=1 --label idsh\.build-owner=[0-9a-f]{64}/u,
+    )
     // The build retires the labelled images it made unnecessary: neither the new image nor the
     // recorded target is removed.
-    assert.match(docker, /image ls --quiet --no-trunc --filter label=idsh\.keep=1/u)
+    assert.match(
+      docker,
+      /image ls --quiet --no-trunc --filter label=idsh\.keep=1 --filter label=idsh\.build-owner=[0-9a-f]{64}/u,
+    )
     assert.match(docker, /image rm sha256:old1/u)
     assert.match(docker, /image rm sha256:old2/u)
     // The recorded target is kept even though it carries the label, and so is the new image.
