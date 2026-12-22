@@ -162,7 +162,8 @@ neither the image it produced, nor the base the dev build starts from, nor that 
 Images built by another broker on the same daemon, including its active temporary source base,
 are not listed and stay untouched. The image this build produced is kept by its
 `idsh.build-attempt` label rather than by resolving the shared `:dev` tag, so another broker
-moving that tag before the sweep cannot make this build remove its own image. Images built before
+moving that tag before the sweep cannot make this build remove its own image; the image currently
+at `:dev` is kept as well, so another broker's selected rollback image survives. Images built before
 the owner label existed, or under a previous owner after the state directory or socket path
 changed, are not swept and need manual removal. If the record cannot be written, the build reports that
 failure and skips the sweep so the surviving target stays available. A broker stop between tagging

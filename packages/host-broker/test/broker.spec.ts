@@ -3882,10 +3882,10 @@ case "$*" in
     printf 'sha256:1111\\n'
     ;;
   *"image ls --quiet --no-trunc"*)
-    printf 'sha256:1111\\nsha256:2222\\nsha256:3333\\n'
+    printf 'sha256:1111\\nsha256:2222\\nsha256:3333\\nsha256:4444\\n'
     ;;
   *"image inspect --format {{.Id}} devockr/idsh:dev"*)
-    printf 'sha256:1111\\n'
+    printf 'sha256:4444\\n'
     ;;
   *"image inspect --format {{.Id}} devockr/idsh:base"*)
     ${baseArm}
@@ -3943,6 +3943,7 @@ void test('deploy.build keeps the base and removes only superseded images', asyn
     assert.match(docker, /image rm sha256:3333/u)
     assert.doesNotMatch(docker, /image rm sha256:2222/u)
     assert.doesNotMatch(docker, /image rm sha256:1111/u)
+    assert.doesNotMatch(docker, /image rm sha256:4444/u)
   } finally {
     await rig.close()
   }

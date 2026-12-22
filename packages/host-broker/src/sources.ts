@@ -5048,6 +5048,12 @@ async function reapImages(
     return ['the image this build produced could not be resolved, so nothing was removed']
   }
   keep.add(built)
+  // Another broker may have moved :dev to a locally built image it selected for rollback; keep
+  // that image too while it is the current tag.
+  const currentDev = await imageId(ctx, BUILD_IMAGE, timeoutMs())
+  if (currentDev !== '') {
+    keep.add(currentDev)
+  }
   // The base is a parent of what the next dev build starts from, and it carries the keep label too.
   // A dev build cannot run its container without it, so a lookup that fails is a failed check, not
   // an absent image: removing the labelled base on a daemon hiccup would untag :base, and the next
