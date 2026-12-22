@@ -141,18 +141,21 @@ starts the host broker (its environment is passed to Compose and overrides `.env
 the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
 production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
-overlay). Keep the host socket path within the Unix-socket pathname limit (about 107 bytes). Never
-use a GCB-only `gcb.update` or a service-filtered recreate for a migration; if interrupted, rerun it
-or restore the old topology, since image rollback does not move the socket directory.
+overlay); in dev keep `GCB_IMAGE` set in the broker environment or `.env`
+(`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
+socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only
+`gcb.update` or a service-filtered recreate for a migration; if interrupted, rerun it or restore the
+old topology, since image rollback does not move the socket directory.
 Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
 `--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
 is configured refuses a resolved path inside the deployment checkout. The startup check also
 refuses a socket directory with another entry, or a non-socket entry with that name, but it cannot
 inspect bind mounts, so the socket must sit outside every dsh-writable mount.
 The deployment's gcb configuration must deny `pr:review` approve for the repository
-(`actions.pr:review.denyApprove`) on both the socket daemon and `gcb host`; otherwise an agent inside
-dsh can use a gcb person route to submit the approval this check trusts. Both processes must run a
-gcb build that supports the field; an older process accepts the config but ignores it.
+(nested YAML `actions` → `pr:review` → `denyApprove`, top-level or under `hosts.<host>`) on both
+the socket daemon and `gcb host`; otherwise an agent inside dsh can use a gcb person route to submit
+the approval this check trusts. Both processes must run a gcb build that supports the field; an
+older process accepts the config but ignores it.
 
 A cached layer once left a browser-dependency set inside `:latest` that the Dockerfile no longer
 declared. After an apt change, check the image instead of trusting the build; `--no-cache` when in

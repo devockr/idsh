@@ -7221,7 +7221,6 @@ void test('--gcb-socket directory must contain only the socket', async () => {
   })
   const linkedDir = path.join(host.root, 'socket-linked')
   await mkdir(linkedDir)
-  await writeFile(path.join(linkedDir, 'notice'), 'readable inside dsh')
   await symlink(targetSocket, path.join(linkedDir, 'broker.sock'))
   let started: RunningBroker | undefined
   try {
@@ -7233,7 +7232,7 @@ void test('--gcb-socket directory must contain only the socket', async () => {
         procDir: host.procDir,
         gcbSocket: path.join(linkedDir, 'broker.sock'),
       })
-    }, /--gcb-socket directory .* must contain only broker\.sock; dsh mounts the directory read-only/u)
+    }, /--gcb-socket .* must be a socket; dsh mounts the directory read-only/u)
   } finally {
     await started?.close()
     await new Promise<void>(resolve => targetServer.close(() => resolve()))

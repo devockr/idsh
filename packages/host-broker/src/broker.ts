@@ -315,12 +315,9 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
         )
       }
     }
-    // dsh mounts the directory named by the flag, not necessarily the canonical target a symlinked
-    // socket leaf resolves to; validate both.
+    // dsh mounts the directory named by the flag. A symlinked socket leaf is rejected by lstat
+    // above, and a symlinked directory exposes the same entries through readdir.
     await assertSocketDirectory(requestedSocket)
-    if (gcbSocket !== requestedSocket) {
-      await assertSocketDirectory(gcbSocket)
-    }
   }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,

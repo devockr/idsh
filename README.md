@@ -274,10 +274,19 @@ own compose file only when the broker is supervised on the host.
 Source-root dev builds require an approving review from a repository owner, member or collaborator
 on the PR's current head, read through the host-side gcb socket (`--gcb-socket`); main-root builds
 do not require gcb. The deployment's gcb configuration must also deny `pr:review` approve for the
-deployment repository, so a route inside dsh cannot submit that approval itself:
-`actions.pr:review.denyApprove: [owner/repo]` (under `hosts.<host>` or top-level). Both the socket
-daemon and `gcb host` must run a gcb build that supports the field; an older process accepts the
-config but ignores it. See the credential broker's README for the policy and its tests.
+deployment repository, so a route inside dsh cannot submit that approval itself. Use nested YAML in
+the credential broker's configuration (top-level `actions`, or under `hosts.<host>`):
+
+```yaml
+actions:
+  pr:review:
+    denyApprove:
+      - owner/repo
+```
+
+Both the socket daemon and `gcb host` must run a gcb build that supports the field; an older
+process accepts the config but ignores it. See the credential broker's README for the policy and
+its tests.
 
 The socket is owned by the broker's user and is not world-writable, so `PUID`/`PGID` must be the
 uid/gid the broker runs as — a directory ACL does not help, since access is checked on the socket
@@ -326,7 +335,9 @@ update or unset `GCB_SOCKET_DIR` in the environment or unit that starts the host
 environment is passed to Compose and overrides `.env`), restart it with the new `--gcb-socket`, and
 recreate `dsh` and `gcb` together. Keep the host socket path within the Unix-socket pathname limit
 (about 107 bytes). In the dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and
-recreates the whole project). In production recreate the full project with `docker-compose.prod.yml`
+recreates the whole project); keep `GCB_IMAGE` set in the broker's environment or `.env`
+(`code-vaults/gcb-host:dev` from that checkout), or Compose cannot resolve the gcb image. In
+production recreate the full project with `docker-compose.prod.yml`
 — `pnpm deploy:prod` recreates only `dsh`, and `deploy.recreate` always merges the dev overlay and
 runs `:dev`:
 

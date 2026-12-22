@@ -54,12 +54,13 @@ the same value in `.env`, update or unset `GCB_SOCKET_DIR` in the environment or
 `idsh-host` (broker-driven Compose inherits that environment, which overrides `.env`), restart
 `idsh-host` with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's
 Compose files. Keep the host socket path within the Unix-socket pathname limit (about 107 bytes). In
-dev, `deploy.recreate` does that; in production, recreate the full project with
-`docker-compose.prod.yml` (the deployment README gives the command), because `pnpm deploy:prod`
-recreates only `dsh` and `deploy.recreate` merges the dev overlay and runs `:dev`. Never use
-`gcb.update` or a service-filtered recreate for a migration. If the recreate fails or is interrupted
-after `gcb` moved, rerun it (or restore the old directory and topology); an image rollback does not
-move the socket directory back.
+dev, `deploy.recreate` does that, with `GCB_IMAGE` set in the broker's environment or `.env`
+(`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image; in production,
+recreate the full project with `docker-compose.prod.yml` (the deployment README gives the command),
+because `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev overlay and
+runs `:dev`. Never use `gcb.update` or a service-filtered recreate for a migration. If the recreate
+fails or is interrupted after `gcb` moved, rerun it (or restore the old directory and topology); an
+image rollback does not move the socket directory back.
 
 A user unit, so the broker runs as the same uid the socket is for:
 
@@ -243,9 +244,10 @@ Approval replies are capped at 1 MiB and the query has a 30-second bound; the gc
 code, timeout and truncation are checked before its JSON is trusted, and a query that exceeds the
 bound is reported as a timeout.
 The deployment's gcb configuration must deny `pr:review` approve for the repository
-(`actions.pr:review.denyApprove`) on both the socket daemon and `gcb host`; a person route reachable
-from dsh could otherwise submit the approving review this check trusts. Both processes must run a
-gcb build that supports the field; an older process accepts the config but ignores it.
+(nested YAML `actions` → `pr:review` → `denyApprove`, top-level or under `hosts.<host>`) on both
+the socket daemon and `gcb host`; a person route reachable from dsh could otherwise submit the
+approving review this check trusts. Both processes must run a gcb build that supports the field; an
+older process accepts the config but ignores it.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
 `Dockerfile` or `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
