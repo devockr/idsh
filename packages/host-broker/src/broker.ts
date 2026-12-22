@@ -315,7 +315,12 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
         )
       }
     }
-    await assertSocketDirectory(gcbSocket)
+    // dsh mounts the directory named by the flag, not necessarily the canonical target a symlinked
+    // socket leaf resolves to; validate both.
+    await assertSocketDirectory(requestedSocket)
+    if (gcbSocket !== requestedSocket) {
+      await assertSocketDirectory(gcbSocket)
+    }
   }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,

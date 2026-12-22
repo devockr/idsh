@@ -7211,6 +7211,33 @@ void test('--gcb-socket directory must contain only the socket', async () => {
     gcbSocket: path.join(socketDir, 'broker.sock'),
   })
   await broker.close()
+  const targetDir = path.join(host.root, 'socket-target')
+  await mkdir(targetDir)
+  const targetSocket = path.join(targetDir, 'broker.sock')
+  const targetServer = net.createServer()
+  await new Promise<void>((resolve, reject) => {
+    targetServer.once('error', reject)
+    targetServer.listen(targetSocket, resolve)
+  })
+  const linkedDir = path.join(host.root, 'socket-linked')
+  await mkdir(linkedDir)
+  await writeFile(path.join(linkedDir, 'notice'), 'readable inside dsh')
+  await symlink(targetSocket, path.join(linkedDir, 'broker.sock'))
+  let started: RunningBroker | undefined
+  try {
+    await assert.rejects(async () => {
+      started = await startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: path.join(linkedDir, 'broker.sock'),
+      })
+    }, /--gcb-socket directory .* must contain only broker\.sock; dsh mounts the directory read-only/u)
+  } finally {
+    await started?.close()
+    await new Promise<void>(resolve => targetServer.close(() => resolve()))
+  }
 })
 
 void test('--gcb-socket resolution fails closed', async () => {
