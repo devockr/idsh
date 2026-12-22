@@ -14,6 +14,7 @@ import { existsSync } from 'node:fs'
 import {
   appendFile,
   chmod,
+  cp,
   lstat,
   readdir,
   mkdir,
@@ -609,7 +610,19 @@ function git(
   options: RunOptions = {},
   cwd: string | undefined = ctx.checkout,
 ): Promise<string> {
-  return runFixed(ctx, ctx.gitPath, ['-C', cwd ?? '.', ...args], options)
+  return runFixed(ctx, ctx.gitPath, ['-C', cwd ?? '.', ...args], {
+    ...options,
+    env: {
+      ...options.env,
+      GIT_DIR: undefined,
+      GIT_WORK_TREE: undefined,
+      GIT_INDEX_FILE: undefined,
+      GIT_OBJECT_DIRECTORY: undefined,
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+      GIT_COMMON_DIR: undefined,
+      GIT_NAMESPACE: undefined,
+    },
+  })
 }
 
 /**
@@ -4171,23 +4184,15 @@ const isDevRootFile = (file: string, ignoreFallback: boolean): boolean =>
   file.startsWith('tools/dev/') ||
   (ignoreFallback && file === '.dockerignore')
 
-async function sourceHasBlob(
-  ctx: OpContext,
-  sourceSha: string,
-  file: string,
-  deadline: number,
-): Promise<boolean> {
-  const checkout = requireCheckout(ctx)
-  const listed = await git(
-    ctx,
-    ['ls-tree', '--format=%(objectmode) %(objecttype)', sourceSha, '--', file],
-    { timeoutMs: remaining(deadline), stdoutOnly: true },
-    checkout,
-  )
-  // Control files must be regular blobs in the source tree. A symlink is a blob to Git but can
-  // dangle in the build context, so it is not a usable Dockerfile or ignore file here.
-  const entry = listed.trim()
-  return entry === '100644 blob' || entry === '100755 blob'
+function resolvePreviewOrigin(origin: string, checkout: string): string {
+  const value = origin.trim()
+  if (value === '' || path.isAbsolute(value)) {
+    return value
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(value)) {
+    return value
+  }
+  return path.resolve(checkout, value)
 }
 
 /**
@@ -4208,11 +4213,45 @@ async function changedRootSurface(
     }
   }
   const checkout = requireCheckout(ctx)
+  const physicalCheckout = await realpath(checkout).catch(() => checkout)
+  const root = path.resolve(ctx.buildRoot)
+  let preview: string | undefined
   try {
-    await git(ctx, ['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) }, checkout)
-    let truncated = false
-    const changed = await git(
+    await mkdir(root, { recursive: true, mode: DIRECTORY_MODE })
+    preview = await mkdtemp(path.join(root, 'preview-'))
+    await git(
       ctx,
+      ['clone', '--quiet', '--no-hardlinks', '--no-checkout', checkout, preview],
+      { timeoutMs: remaining(deadline) },
+      root,
+    )
+    const previewGit = (args: readonly string[], options: RunOptions = {}): Promise<string> =>
+      git(ctx, args, options, preview)
+    const origin = resolvePreviewOrigin(
+      await git(
+        ctx,
+        ['remote', 'get-url', 'origin'],
+        { timeoutMs: remaining(deadline), stdoutOnly: true },
+        checkout,
+      ),
+      physicalCheckout,
+    )
+    await previewGit(['remote', 'set-url', 'origin', origin], {
+      timeoutMs: remaining(deadline),
+    })
+    await previewGit(['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) })
+    const sourceHasBlob = async (file: string): Promise<boolean> => {
+      const listed = await previewGit(
+        ['ls-tree', '--format=%(objectmode) %(objecttype)', sourceSha, '--', file],
+        { timeoutMs: remaining(deadline), stdoutOnly: true },
+      )
+      // Control files must be regular blobs in the source tree. A symlink is a blob to Git but can
+      // dangle in the build context, so it is not a usable Dockerfile or ignore file here.
+      const entry = listed.trim()
+      return entry === '100644 blob' || entry === '100755 blob'
+    }
+    let truncated = false
+    const changed = await previewGit(
       ['diff', '--name-only', '--no-renames', '-z', mainSha, sourceSha, '--', ...ROOT_SURFACE],
       {
         timeoutMs: remaining(deadline),
@@ -4221,7 +4260,6 @@ async function changedRootSurface(
           truncated = true
         },
       },
-      checkout,
     )
     if (truncated) {
       return unavailableRootChanges(
@@ -4233,17 +4271,14 @@ async function changedRootSurface(
       ROOT_SURFACE.some(entry => file === entry || file.startsWith(`${entry}/`)),
     )
     const ignoreFallback =
-      rootChanges.includes('.dockerignore') &&
-      !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile.dev.dockerignore', deadline))
+      rootChanges.includes('.dockerignore') && !(await sourceHasBlob('Dockerfile.dev.dockerignore'))
     const devRootChanges = rootChanges.filter(file => isDevRootFile(file, ignoreFallback))
     const nonDevRootChanges = rootChanges.filter(file => !isDevRootFile(file, ignoreFallback))
     const bounded = boundRootChanges(rootChanges, devRootChanges, nonDevRootChanges)
     const dockerfileBlocked =
-      rootChanges.includes('Dockerfile') &&
-      !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile', deadline))
+      rootChanges.includes('Dockerfile') && !(await sourceHasBlob('Dockerfile'))
     const dockerfileDevBlocked =
-      rootChanges.includes('Dockerfile.dev') &&
-      !(await sourceHasBlob(ctx, sourceSha, 'Dockerfile.dev', deadline))
+      rootChanges.includes('Dockerfile.dev') && !(await sourceHasBlob('Dockerfile.dev'))
     return {
       ...bounded,
       sourceRootAvailable:
@@ -4263,6 +4298,10 @@ async function changedRootSurface(
     return unavailableRootChanges(
       `root-change inventory unavailable: ${error instanceof Error ? error.message : String(error)}`,
     )
+  } finally {
+    if (preview !== undefined) {
+      await rm(preview, { recursive: true, force: true }).catch(() => null)
+    }
   }
 }
 
@@ -4317,11 +4356,13 @@ async function buildInto(
   root: RootSource = 'main',
 ): Promise<{ previous?: string; failed: readonly string[]; notes: readonly string[] }> {
   const dir = await prepareBuildSource(ctx, source, deadline, root)
+  let rootSnapshot: string | undefined
   try {
     if (target === 'base') {
       await buildImage(ctx, dir, deadline, logId, 'base')
       return { failed: [], notes: [] }
     }
+    rootSnapshot = await snapshotRootSurface(dir, ctx.buildRoot)
     // A source-root dev build needs the PR's own base stage; build it into a temporary tag so the
     // shared :base tag keeps naming main's base for every other build and for rollback.
     const sourceBase =
@@ -4343,6 +4384,7 @@ async function buildInto(
       attempt,
       source,
       root,
+      rootSnapshot,
     )
     const rollbackNotes = await writeRollbackTarget(ctx, previous).then(
       async () => {
@@ -4366,6 +4408,9 @@ async function buildInto(
         : await reapImages(ctx, previous, deadline).catch((error: unknown) => [messageOf(error)])
     return { previous, failed, notes }
   } finally {
+    if (rootSnapshot !== undefined) {
+      await rm(rootSnapshot, { recursive: true, force: true }).catch(() => null)
+    }
     // Best effort: a cleanup failure must not turn a tagged image into an error.
     await rm(dir, { recursive: true, force: true }).catch(() => null)
   }
@@ -4682,6 +4727,44 @@ async function prepareBuildSource(
   } catch (error) {
     await rm(dir, { recursive: true, force: true }).catch(() => null)
     throw error
+  }
+}
+
+/** Keep the approved root surface outside the worker's writable build context. */
+async function snapshotRootSurface(dir: string, buildRoot: string): Promise<string> {
+  const snapshot = await mkdtemp(path.join(buildRoot, 'approved-root-'))
+  try {
+    for (const entry of ROOT_SURFACE) {
+      const source = path.join(dir, entry)
+      if ((await lstat(source).catch(() => null)) === null) {
+        continue
+      }
+      await cp(source, path.join(snapshot, entry), {
+        recursive: true,
+        verbatimSymlinks: true,
+      })
+    }
+    return snapshot
+  } catch (error) {
+    await rm(snapshot, { recursive: true, force: true }).catch(() => null)
+    throw error
+  }
+}
+
+/** Put the approved root surface back after source-controlled build scripts have run. */
+async function restoreRootSurface(dir: string, snapshot: string): Promise<void> {
+  for (const entry of ROOT_SURFACE) {
+    await rm(path.join(dir, entry), { recursive: true, force: true })
+  }
+  for (const entry of ROOT_SURFACE) {
+    const source = path.join(snapshot, entry)
+    if ((await lstat(source).catch(() => null)) === null) {
+      continue
+    }
+    await cp(source, path.join(dir, entry), {
+      recursive: true,
+      verbatimSymlinks: true,
+    })
   }
 }
 
@@ -5224,6 +5307,7 @@ async function buildImage(
   attempt?: string,
   source?: BuildSource,
   root?: RootSource,
+  rootSnapshot?: string,
 ): Promise<readonly string[]> {
   // One file per build: a job follows exactly the log its own call writes.
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
@@ -5326,6 +5410,9 @@ async function buildImage(
       }
     } finally {
       await rm(cidFile, { force: true }).catch(() => null)
+    }
+    if (rootSnapshot !== undefined) {
+      await restoreRootSurface(dir, rootSnapshot)
     }
     await docker(
       ctx,
