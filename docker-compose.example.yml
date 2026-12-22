@@ -82,7 +82,8 @@ services:
       # credential helper.
       # With `docker-compose.broker.yml`, that file supplies the socket mount and
       # `GIT_BROKER_SOCKET`. For a host-supervised broker, mount its host-only socket directory
-      # read-only at `/run/git-broker` (see volumes) and set the path inside this container:
+      # read-only at `/run/git-broker` (see volumes) and set the path inside this container to the
+      # mounted socket's name (without the sidecar a custom basename is allowed):
       #       - GIT_BROKER_SOCKET=/run/git-broker/broker.sock
       # - GIT_BROKER_REQUIRE=1
     # Required by the broker's recreate: after `up -d` it watches the container it created and
@@ -117,7 +118,8 @@ services:
     volumes:
       # With a host-supervised broker: its host-only socket directory, mounted read-only. The
       # broker overlay mounts this itself for the containerized broker; do not repeat it there.
-      # Keep it outside the checkout and every dsh-writable mount.
+      # Keep the directory dedicated to the socket (startup refuses another entry), outside the
+      # checkout and every dsh-writable mount, and writable by the gcb UID/GID.
       # - ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro
       # Only dsh's own state: what else to mount is yours to decide.
       - ./.dsh:/home/app/.dsh

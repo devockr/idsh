@@ -9,14 +9,16 @@
 # key live elsewhere. The socket directory defaults to `~/.local/state/idsh-host/gcb-socket`;
 # override `GCB_SOCKET_DIR` when it lives elsewhere. It must stay outside the checkout and every
 # dsh-writable mount: dsh mounts it read-only, the broker read-write, and source-root approval checks
-# refuse a socket the dev container can replace. Broker-driven Compose calls pass the directory of
-# the host broker's `--gcb-socket` as `GCB_SOCKET_DIR`, so keep that flag and `GCB_SOCKET_DIR` on one
-# directory. The socket file name is fixed to `broker.sock` because the gcb sidecar configuration
-# binds `/run/git-broker/broker.sock`; startup refuses a `--gcb-socket` with another basename when
-# this overlay is used. Moving it requires creating the new directory and recreating both dsh and
-# gcb from the channel's Compose files (`deploy.recreate` in dev; the full production project with
-# `docker-compose.prod.yml` in production), never a GCB-only update or a service-filtered recreate,
-# which leave dsh on the old mount. Put
+# refuse a socket the dev container can replace. Keep it dedicated to the socket: dsh sees every
+# entry, so startup refuses a directory that holds anything else. Broker-driven Compose calls pass
+# the directory of the host broker's `--gcb-socket` as `GCB_SOCKET_DIR`, so keep that flag and
+# `GCB_SOCKET_DIR` on one directory. The socket file name is fixed to `broker.sock` because the gcb
+# sidecar configuration binds `/run/git-broker/broker.sock`; startup refuses a `--gcb-socket` with
+# another basename when the checkout carries this overlay. Moving it requires creating the new
+# directory (with `GCB_SOCKET_DIR` exported in the shell; `.env` only feeds Compose) and recreating
+# both dsh and gcb from the channel's Compose files (`deploy.recreate` in dev; the full production
+# project with `docker-compose.prod.yml` in production), never a GCB-only update or a
+# service-filtered recreate, which leave dsh on the old mount. Put
 # `broker.config.yml` in its `config/` subdirectory: that directory is what
 # the sidecar mounts read-only, so the config can be replaced atomically without exposing the key or
 # the person token. A deployment that supervises the broker on the host drops this file — and

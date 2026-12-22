@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
-import { access, chmod, lstat, mkdir, rm, stat, unlink } from 'node:fs/promises'
+import { access, chmod, lstat, mkdir, readdir, rm, stat, unlink } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 
@@ -170,6 +170,29 @@ async function resolvePath(
   return resolved
 }
 
+/** The socket directory is mounted read-only into dsh; anything else in it would be readable there. */
+async function assertSocketDirectory(socket: string): Promise<void> {
+  const directory = path.dirname(socket)
+  let entries: string[]
+  try {
+    entries = await readdir(directory)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return
+    }
+    throw new Error(
+      `--gcb-socket directory could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    )
+  }
+  const name = path.basename(socket)
+  if (entries.some(entry => entry !== name)) {
+    throw new Error(
+      `--gcb-socket directory ${directory} must contain only ${name}; dsh mounts the directory read-only`,
+    )
+  }
+}
+
 /** The same check, for a flag that may be absent: absent resolves to undefined, not a fault. */
 async function optionalPath(
   value: string | undefined,
@@ -274,12 +297,14 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
         )
       }
     }
+    await assertSocketDirectory(gcbSocket)
+    // Only the overlay the broker auto-selects from the checkout is known to add the sidecar's
+    // fixed socket path; explicit --gcb-compose files are the operator's, and a mismatch fails
+    // closed when the approval is checked.
     const brokerOverlay =
-      (checkout !== undefined &&
-        (
-          await stat(path.join(checkout, 'docker-compose.broker.yml')).catch(() => null)
-        )?.isFile() === true) ||
-      gcbComposeFiles?.some(file => path.basename(file) === 'docker-compose.broker.yml') === true
+      checkout !== undefined &&
+      (await stat(path.join(checkout, 'docker-compose.broker.yml')).catch(() => null))?.isFile() ===
+        true
     if (brokerOverlay && path.basename(gcbSocket) !== 'broker.sock') {
       throw new Error(
         '--gcb-socket must be named broker.sock when docker-compose.broker.yml is used; the gcb sidecar binds /run/git-broker/broker.sock',

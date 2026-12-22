@@ -7190,7 +7190,7 @@ void test('--gcb-socket must stay outside the deployment checkout', async () => 
   )
 })
 
-void test('--gcb-socket must use broker.sock when the broker Compose overlay is used', async () => {
+void test('--gcb-socket must use broker.sock with the broker Compose overlay', async () => {
   const host = await fakeHost()
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
@@ -7217,22 +7217,32 @@ void test('--gcb-socket must use broker.sock when the broker Compose overlay is 
     gcbSocket: path.join(socketDir, 'broker.sock'),
   })
   await broker.close()
-  const otherSocketDir = path.join(host.root, 'other-socket')
-  await mkdir(otherSocketDir)
-  const overlay = path.join(host.root, 'shared', 'docker-compose.broker.yml')
-  await mkdir(path.dirname(overlay))
-  await writeFile(overlay, 'services: {}\n')
+})
+
+void test('--gcb-socket directory must contain only the socket', async () => {
+  const host = await fakeHost()
+  const socketDir = path.join(host.root, 'gcb-socket')
+  await mkdir(socketDir)
+  await writeFile(path.join(socketDir, 'app.pem'), 'secret')
   await assert.rejects(
     startBroker({
       socketPath: host.socketPath,
       auditPath: host.auditPath,
       logDir: host.logDir,
       procDir: host.procDir,
-      gcbCompose: overlay,
-      gcbSocket: path.join(otherSocketDir, 'approval.sock'),
+      gcbSocket: path.join(socketDir, 'broker.sock'),
     }),
-    /--gcb-socket must be named broker\.sock when docker-compose\.broker\.yml is used/u,
+    /--gcb-socket directory .* must contain only broker\.sock; dsh mounts the directory read-only/u,
   )
+  await rm(path.join(socketDir, 'app.pem'))
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    gcbSocket: path.join(socketDir, 'broker.sock'),
+  })
+  await broker.close()
 })
 
 void test('--gcb-socket resolution fails closed and refuses excessive link hops', async () => {

@@ -22,13 +22,15 @@ Both paths belong **outside every bind mount**, and the host's scheduler is what
 alive:
 
 A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
-approvals. Keep that socket outside every dsh-writable mount, for example in the
-host-broker's own state directory; run gcb with its socket in a host-only directory (mount it
-read-only into dsh if the container needs it for git or forge access) and pass the host path here.
-When `--checkout` is configured, a path inside the deployment checkout is refused at startup; the
-check compares resolved paths against `--checkout` and cannot inspect bind mounts, so the operator
-must keep the socket outside every dsh-writable mount. Source-root builds fail closed when the
-option is absent. Main-root builds do not require gcb.
+approvals. Keep that socket outside every dsh-writable mount, for example in a dedicated
+subdirectory of the host-broker's state directory; run gcb with its socket in a host-only directory
+(mount it read-only into dsh if the container needs it for git or forge access) and pass the host
+path here. dsh mounts the whole socket directory read-only, so keep it dedicated to the socket:
+startup refuses a directory holding anything else. When `--checkout` is configured, a path inside
+the deployment checkout is refused at startup; the check compares resolved paths against `--checkout`
+and cannot inspect bind mounts, so the operator must keep the socket outside every dsh-writable
+mount. Source-root builds fail closed when the option is absent. Main-root builds do not require
+gcb.
 
 For example, give gcb a host-only socket directory such as
 `~/.local/state/idsh-host/gcb-socket` by mounting it at `/run/git-broker` in the gcb service, mount
@@ -43,11 +45,14 @@ operations (`deploy.recreate`, `deploy.rollback` and `gcb.update`) pass the dire
 keep that directory in the deployment's `.env` or environment for manual Compose calls instead of
 mounting a second socket directory through a separate override. The shared overlay always uses the
 socket name `broker.sock`, because the gcb sidecar configuration binds
-`/run/git-broker/broker.sock`; when `docker-compose.broker.yml` is used, a `--gcb-socket` with
-another basename is refused at startup (a host-supervised broker without the overlay may use any
-name). Moving the socket is a full-deployment migration: create the new directory, update
-`GCB_SOCKET_DIR` in `.env`, restart `idsh-host` with the new `--gcb-socket`, and recreate `dsh`
-and `gcb` together from the channel's Compose files. In dev,
+`/run/git-broker/broker.sock`; when the checkout contains `docker-compose.broker.yml` (so
+broker-driven Compose includes it), a `--gcb-socket` with another basename is refused at startup.
+A host-supervised broker without the overlay may use any name; point `GIT_BROKER_SOCKET` at that
+same in-container path (for example `/run/git-broker/approval.sock`) so `gcb setup` finds it.
+Moving the socket is a full-deployment migration: export `GCB_SOCKET_DIR` in the shell and create
+the new directory (`mkdir -p "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), make it
+writable by gcb's UID/GID, put the same value in `.env`, restart `idsh-host` with the new
+`--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files. In dev,
 `deploy.recreate` does that; in production, recreate the full project with
 `docker-compose.prod.yml` (the deployment README gives the command), because `pnpm deploy:prod`
 recreates only `dsh` and `deploy.recreate` merges the dev overlay and runs `:dev`. Never use
