@@ -115,7 +115,7 @@ RUN set -e; mkdir -p /opt/dsh/home \
  && export HOME=/opt/dsh/home \
  && printf 'registry=%s\n' "$NPM_REGISTRY" > "$HOME/.npmrc" \
  && dsh web --dump-config >/dev/null \
- && dsh plugin --profile web add @deepseek-ai/dsh-experimental-forge-bundle@0.3.0-rc.3 \
+ && dsh plugin --profile web add @deepseek-ai/dsh-experimental-forge-bundle@0.3.0-rc.4 \
  && for d in /opt/dsh/packages/*/; do \
       [ -f "${d}package.json" ] && node -e "process.exit(require('${d}package.json').dsh ? 0 : 1)" || continue; \
       dsh plugin --profile web add "link:${d%/}"; \
