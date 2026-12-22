@@ -232,8 +232,9 @@ after checkout, then removes any root paths the source-controlled package script
 changed and restores the snapshot before Docker reads `Dockerfile`, `Dockerfile.dev`,
 `entrypoint.sh`, `tools/` or the ignore files. `deploy.source` resolves root changes in a
 temporary preview clone, so its `git fetch` does not write into the deployment checkout used for
-builds and recovery; the preview clone keeps the checkout's origin URL and effective
-`core.sshCommand`. Preview Git calls clear inherited repository and object-location variables
+builds and recovery; the preview clone receives a copy of the deployment checkout's local Git
+configuration (origin URL, fetch refspec, credential/HTTP TLS helpers and `core.sshCommand`).
+Preview Git calls clear inherited repository and object-location variables
 (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY`,
 `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_COMMON_DIR`, `GIT_NAMESPACE`) and run from the checkout
 with an explicit `--git-dir` into the temporary clone, so a relative `core.sshCommand` wrapper

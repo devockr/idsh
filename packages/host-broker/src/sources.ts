@@ -4213,32 +4213,27 @@ async function changedRootSurface(
       { timeoutMs: remaining(deadline) },
       root,
     )
-    const origin = (
-      await git(
-        ctx,
-        ['remote', 'get-url', 'origin'],
-        { timeoutMs: remaining(deadline), stdoutOnly: true },
-        checkout,
-      )
-    ).trim()
     const gitDir = path.join(preview, '.git')
     const previewGit = (args: readonly string[], options: RunOptions = {}): Promise<string> =>
       git(ctx, ['--git-dir', gitDir, ...args], options, checkout)
-    await previewGit(['remote', 'set-url', 'origin', origin], {
-      timeoutMs: remaining(deadline),
-    })
-    const sshCommand = (
-      await git(
+    const checkoutGit = path.join(checkout, '.git')
+    const checkoutGitStat = await lstat(checkoutGit).catch(() => null)
+    let checkoutConfig: string | undefined
+    if (checkoutGitStat?.isDirectory() === true) {
+      checkoutConfig = path.join(checkoutGit, 'config')
+    } else if (checkoutGitStat?.isFile() === true) {
+      const resolved = await git(
         ctx,
-        ['config', '--get', 'core.sshCommand'],
+        ['rev-parse', '--path-format=absolute', '--git-path', 'config'],
         { timeoutMs: remaining(deadline), stdoutOnly: true },
         checkout,
       ).catch(() => '')
-    ).trim()
-    if (sshCommand !== '') {
-      await previewGit(['config', 'core.sshCommand', sshCommand], {
-        timeoutMs: remaining(deadline),
-      })
+      if (resolved.trim() !== '') {
+        checkoutConfig = resolved.trim()
+      }
+    }
+    if (checkoutConfig !== undefined && (await lstat(checkoutConfig).catch(() => null)) !== null) {
+      await cp(checkoutConfig, path.join(gitDir, 'config'), { force: true })
     }
     await previewGit(['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) })
     const sourceHasBlob = async (file: string): Promise<boolean> => {
