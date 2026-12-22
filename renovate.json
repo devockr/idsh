@@ -27,8 +27,8 @@
   ],
   "packageRules": [
     {
-      "description": "Keep @deepseek-ai/dsh and its official forge bundle aligned; consider every dist-tag (not only latest), but only stable/rc/beta releases",
-      "matchPackageNames": ["@deepseek-ai/dsh", "@deepseek-ai/dsh-experimental-forge-bundle"],
+      "description": "Keep @deepseek-ai/dsh current; consider every dist-tag (not only latest), but only stable/rc/beta releases",
+      "matchPackageNames": ["@deepseek-ai/dsh"],
       "groupName": "dsh",
       "respectLatest": false,
       "ignoreUnstable": false,

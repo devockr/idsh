@@ -1,8 +1,8 @@
 # The gcb-backed GitHub provider replaces the stock gh-backed provider. This layer must follow the
 # official forge bundle layer: the `forge-github` row it disables is inserted by that bundle, and the
-# row below joins the same `forge` registry. The image bakes the forge bundle before the idsh packages;
-# in an existing profile that enables the forge bundle later, move it before `@idsh/forge-gcb` in
-# `dsh.profile.bundles` (a restart, not hot reload, re-resolves bundles).
+# row below joins the same `forge` registry. The image enables the forge bundle in its baked profile
+# before the idsh packages; in an existing profile that enables the forge bundle later, move it before
+# `@idsh/forge-gcb` in `dsh.profile.bundles` (a restart, not hot reload, re-resolves bundles).
 - id: forge-github
   name: '@deepseek-ai/dsh-experimental-forge-github'
   disabled: true
