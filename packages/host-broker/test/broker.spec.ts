@@ -3027,8 +3027,10 @@ void test('deploy.source fetches in an isolated preview clone, not the deploymen
   const host = await fakeHost()
   const gitLog = path.join(host.root, 'git.log')
   const diffFile = path.join(host.root, 'root-diff')
+  const originFile = path.join(host.root, 'origin')
   const gitPath = path.join(host.root, 'git')
   await writeFile(diffFile, 'Dockerfile.dev\0')
+  await writeFile(originFile, '../origin.git\n')
   await writeFile(
     gitPath,
     `#!/bin/sh
@@ -3045,7 +3047,7 @@ case "$*" in
     for last; do :; done
     mkdir -p "$last"
     ;;
-  *"remote get-url origin"*) echo 'https://github.com/devockr/idsh.git' ;;
+  *"remote get-url origin"*) cat '${originFile}' ;;
   *"diff --name-only"*) cat '${diffFile}' ;;
   *"ls-tree"*) echo '100644 blob' ;;
 esac
@@ -3075,11 +3077,17 @@ esac
     assert.ok(lines.some(line => line.includes(`-C ${checkout} ls-remote origin refs/heads/*`)))
     assert.ok(!lines.some(line => line.includes(`-C ${checkout} fetch`)))
     assert.ok(lines.some(line => /-C \S*preview-\S* fetch --quiet origin/u.test(line)))
+    const relativeOrigin = path.resolve(checkout, '../origin.git')
+    assert.ok(lines.some(line => line.includes(`remote set-url origin ${relativeOrigin}`)))
+
+    await writeFile(originFile, 'https://github.com/devockr/idsh.git\n')
+    await writeFile(gitLog, '')
+    const second = await connection.request({ op: 'deploy.source', args: { pr: 7 } })
+    assert.equal(second.ok, true, JSON.stringify(second.error))
+    const secondLines = (await readFile(gitLog, 'utf8')).split('\n')
     assert.ok(
-      lines.some(line =>
-        /-C \S*preview-\S* remote set-url origin https:\/\/github\.com\/devockr\/idsh\.git/u.test(
-          line,
-        ),
+      secondLines.some(line =>
+        line.includes('remote set-url origin https://github.com/devockr/idsh.git'),
       ),
     )
   } finally {

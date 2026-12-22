@@ -4184,6 +4184,17 @@ const isDevRootFile = (file: string, ignoreFallback: boolean): boolean =>
   file.startsWith('tools/dev/') ||
   (ignoreFallback && file === '.dockerignore')
 
+function resolvePreviewOrigin(origin: string, checkout: string): string {
+  const value = origin.trim()
+  if (value === '' || path.isAbsolute(value)) {
+    return value
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(value) || /^[^/]+@[^:]+:/u.test(value)) {
+    return value
+  }
+  return path.resolve(checkout, value)
+}
+
 /**
  * Root-surface paths the requested source changes, split into what the dev image can build from
  * source and what it inherits from base or only uses for published images.
@@ -4215,14 +4226,15 @@ async function changedRootSurface(
     )
     const previewGit = (args: readonly string[], options: RunOptions = {}): Promise<string> =>
       git(ctx, args, options, preview)
-    const origin = (
+    const origin = resolvePreviewOrigin(
       await git(
         ctx,
         ['remote', 'get-url', 'origin'],
         { timeoutMs: remaining(deadline), stdoutOnly: true },
         checkout,
-      )
-    ).trim()
+      ),
+      checkout,
+    )
     await previewGit(['remote', 'set-url', 'origin', origin], {
       timeoutMs: remaining(deadline),
     })
