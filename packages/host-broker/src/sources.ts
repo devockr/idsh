@@ -4202,7 +4202,7 @@ async function changedRootSurface(
     }
   }
   const checkout = requireCheckout(ctx)
-  const root = ctx.buildRoot
+  const root = path.resolve(ctx.buildRoot)
   let preview: string | undefined
   try {
     await mkdir(root, { recursive: true, mode: DIRECTORY_MODE })
@@ -4213,28 +4213,19 @@ async function changedRootSurface(
       { timeoutMs: remaining(deadline) },
       root,
     )
-    const gitDir = path.join(preview, '.git')
     const previewGit = (args: readonly string[], options: RunOptions = {}): Promise<string> =>
-      git(ctx, ['--git-dir', gitDir, ...args], options, checkout)
-    const checkoutGit = path.join(checkout, '.git')
-    const checkoutGitStat = await lstat(checkoutGit).catch(() => null)
-    let checkoutConfig: string | undefined
-    if (checkoutGitStat?.isDirectory() === true) {
-      checkoutConfig = path.join(checkoutGit, 'config')
-    } else if (checkoutGitStat?.isFile() === true) {
-      const resolved = await git(
+      git(ctx, args, options, preview)
+    const origin = (
+      await git(
         ctx,
-        ['rev-parse', '--path-format=absolute', '--git-path', 'config'],
+        ['remote', 'get-url', 'origin'],
         { timeoutMs: remaining(deadline), stdoutOnly: true },
         checkout,
-      ).catch(() => '')
-      if (resolved.trim() !== '') {
-        checkoutConfig = resolved.trim()
-      }
-    }
-    if (checkoutConfig !== undefined && (await lstat(checkoutConfig).catch(() => null)) !== null) {
-      await cp(checkoutConfig, path.join(gitDir, 'config'), { force: true })
-    }
+      )
+    ).trim()
+    await previewGit(['remote', 'set-url', 'origin', origin], {
+      timeoutMs: remaining(deadline),
+    })
     await previewGit(['fetch', '--quiet', 'origin'], { timeoutMs: remaining(deadline) })
     const sourceHasBlob = async (file: string): Promise<boolean> => {
       const listed = await previewGit(

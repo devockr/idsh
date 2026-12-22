@@ -3026,7 +3026,6 @@ esac
 void test('deploy.source fetches in an isolated preview clone, not the deployment checkout', async () => {
   const host = await fakeHost()
   const gitLog = path.join(host.root, 'git.log')
-  const configLog = path.join(host.root, 'config.log')
   const diffFile = path.join(host.root, 'root-diff')
   const gitPath = path.join(host.root, 'git')
   await writeFile(diffFile, 'Dockerfile.dev\0')
@@ -3044,17 +3043,9 @@ case "$*" in
     ;;
   *" clone "*)
     for last; do :; done
-    mkdir -p "$last/.git"
+    mkdir -p "$last"
     ;;
-  *"fetch --quiet origin"*)
-    gitdir=
-    prev=
-    for arg in "$@"; do
-      if [ "$prev" = "--git-dir" ]; then gitdir="$arg"; fi
-      prev="$arg"
-    done
-    cat "$gitdir/config" >> '${configLog}' 2>/dev/null || :
-    ;;
+  *"remote get-url origin"*) echo 'https://github.com/devockr/idsh.git' ;;
   *"diff --name-only"*) cat '${diffFile}' ;;
   *"ls-tree"*) echo '100644 blob' ;;
 esac
@@ -3063,11 +3054,6 @@ esac
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
-  await mkdir(path.join(checkout, '.git'))
-  await writeFile(
-    path.join(checkout, '.git', 'config'),
-    '[remote "origin"]\n\turl = https://github.com/devockr/idsh.git\n[credential]\n\thelper = /tmp/cred-helper\n[http]\n\tsslCAInfo = /tmp/ca.pem\n[core]\n\tsshCommand = ssh -i /tmp/preview-key\n',
-  )
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -3088,17 +3074,14 @@ esac
     assert.ok(lines.every(line => line.startsWith('GIT_DIR=unset GIT_OBJECT_DIRECTORY=unset ')))
     assert.ok(lines.some(line => line.includes(`-C ${checkout} ls-remote origin refs/heads/*`)))
     assert.ok(!lines.some(line => line.includes(`-C ${checkout} fetch`)))
+    assert.ok(lines.some(line => /-C \S*preview-\S* fetch --quiet origin/u.test(line)))
     assert.ok(
-      lines.some(
-        line =>
-          line.includes(`-C ${checkout}`) &&
-          /--git-dir \S*preview-\S*\/\.git fetch --quiet origin/u.test(line),
+      lines.some(line =>
+        /-C \S*preview-\S* remote set-url origin https:\/\/github\.com\/devockr\/idsh\.git/u.test(
+          line,
+        ),
       ),
     )
-    const previewConfig = await readFile(configLog, 'utf8')
-    assert.match(previewConfig, /helper = \/tmp\/cred-helper/u)
-    assert.match(previewConfig, /sslCAInfo = \/tmp\/ca\.pem/u)
-    assert.match(previewConfig, /sshCommand = ssh -i \/tmp\/preview-key/u)
   } finally {
     if (previousGitDir === undefined) {
       delete process.env.GIT_DIR
