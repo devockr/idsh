@@ -50,13 +50,16 @@ point `GIT_BROKER_SOCKET` at that same in-container path (for example
 `/run/git-broker/approval.sock`) so `gcb setup` finds it. Moving the socket is a full-deployment
 migration: export `GCB_SOCKET_DIR` in the shell and create the new directory (`mkdir -p
 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), make it writable by gcb's UID/GID, put
-the same value in `.env`, restart `idsh-host` with the new `--gcb-socket`, and recreate `dsh` and
-`gcb` together from the channel's Compose files. In dev, `deploy.recreate` does that; in production,
-recreate the full project with `docker-compose.prod.yml` (the deployment README gives the command),
-because `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev overlay and
-runs `:dev`. Never use `gcb.update` or a service-filtered recreate for a migration. If the recreate
-fails or is interrupted after `gcb` moved, rerun it (or restore the old directory and topology); an
-image rollback does not move the socket directory back.
+the same value in `.env`, update or unset `GCB_SOCKET_DIR` in the environment or unit that starts
+`idsh-host` (broker-driven Compose inherits that environment, which overrides `.env`), restart
+`idsh-host` with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's
+Compose files. Keep the host socket path within the Unix-socket pathname limit (about 107 bytes). In
+dev, `deploy.recreate` does that; in production, recreate the full project with
+`docker-compose.prod.yml` (the deployment README gives the command), because `pnpm deploy:prod`
+recreates only `dsh` and `deploy.recreate` merges the dev overlay and runs `:dev`. Never use
+`gcb.update` or a service-filtered recreate for a migration. If the recreate fails or is interrupted
+after `gcb` moved, rerun it (or restore the old directory and topology); an image rollback does not
+move the socket directory back.
 
 A user unit, so the broker runs as the same uid the socket is for:
 

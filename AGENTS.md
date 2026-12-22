@@ -136,12 +136,14 @@ directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Compose re
 from `.env` or the environment; `--gcb-socket` does not set it.
 Moving the socket is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
 directory (`mkdir -p "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), make it writable
-by gcb's UID/GID, set it in `.env`, restart the host broker with the new `--gcb-socket`, and
-recreate `dsh` and `gcb` together from the channel's Compose files (`deploy.recreate` in dev; the
-full production project with `docker-compose.prod.yml` in production, since `pnpm deploy:prod`
-recreates only `dsh` and `deploy.recreate` merges the dev overlay). Never use a GCB-only
-`gcb.update` or a service-filtered recreate for a migration; if interrupted, rerun it or restore
-the old topology, since image rollback does not move the socket directory.
+by gcb's UID/GID, set it in `.env`, update or unset `GCB_SOCKET_DIR` in the environment or unit that
+starts the host broker (its environment is passed to Compose and overrides `.env`), restart it with
+the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
+(`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
+production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
+overlay). Keep the host socket path within the Unix-socket pathname limit (about 107 bytes). Never
+use a GCB-only `gcb.update` or a service-filtered recreate for a migration; if interrupted, rerun it
+or restore the old topology, since image rollback does not move the socket directory.
 Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
 `--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
 is configured refuses a resolved path inside the deployment checkout. The startup check also

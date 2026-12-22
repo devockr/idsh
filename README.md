@@ -322,11 +322,13 @@ Compose-only deployment must keep the directory dedicated itself.
 
 Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
 directory (`mkdir -p "$GCB_SOCKET_DIR"`, writable by gcb's UID/GID), put the same value in `.env`,
-restart the host broker with the new `--gcb-socket`, and recreate `dsh` and `gcb` together. In the
-dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and recreates the whole
-project). In production recreate the full project with `docker-compose.prod.yml` — `pnpm
-deploy:prod` recreates only `dsh`, and `deploy.recreate` always merges the dev overlay and runs
-`:dev`:
+update or unset `GCB_SOCKET_DIR` in the environment or unit that starts the host broker (its
+environment is passed to Compose and overrides `.env`), restart it with the new `--gcb-socket`, and
+recreate `dsh` and `gcb` together. Keep the host socket path within the Unix-socket pathname limit
+(about 107 bytes). In the dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and
+recreates the whole project). In production recreate the full project with `docker-compose.prod.yml`
+— `pnpm deploy:prod` recreates only `dsh`, and `deploy.recreate` always merges the dev overlay and
+runs `:dev`:
 
 ```sh
 env UID="$(id -u)" GID="$(id -g)" docker compose \
