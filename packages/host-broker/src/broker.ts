@@ -56,7 +56,7 @@ import {
   describeOps,
   findOp,
   realOrResolved,
-  realOrResolvedStrict,
+  resolveSocketPath,
   type Execution,
   type OpContext,
   type OpDefinition,
@@ -270,7 +270,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     }
     const requestedSocket = path.resolve(options.gcbSocket)
     try {
-      gcbSocket = await realOrResolvedStrict(requestedSocket)
+      gcbSocket = await resolveSocketPath(requestedSocket)
     } catch (error) {
       throw new Error(
         `--gcb-socket could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
@@ -298,18 +298,6 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
       }
     }
     await assertSocketDirectory(gcbSocket)
-    // Only the overlay the broker auto-selects from the checkout is known to add the sidecar's
-    // fixed socket path; explicit --gcb-compose files are the operator's, and a mismatch fails
-    // closed when the approval is checked.
-    const brokerOverlay =
-      checkout !== undefined &&
-      (await stat(path.join(checkout, 'docker-compose.broker.yml')).catch(() => null))?.isFile() ===
-        true
-    if (brokerOverlay && path.basename(gcbSocket) !== 'broker.sock') {
-      throw new Error(
-        '--gcb-socket must be named broker.sock when docker-compose.broker.yml is used; the gcb sidecar binds /run/git-broker/broker.sock',
-      )
-    }
   }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,

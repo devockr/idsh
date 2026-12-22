@@ -634,8 +634,7 @@ function git(
 /**
  * Give Compose the same socket directory the host broker approves from, so a broker-driven recreate
  * or rollback cannot silently fall back to a different bind source. The shared overlay always
- * serves the sidecar's fixed `broker.sock`; startup refuses another basename when that overlay is
- * used.
+ * serves the sidecar's fixed `broker.sock`.
  */
 function composeSocketEnv(ctx: OpContext): NodeJS.ProcessEnv {
   return ctx.gcbSocket === undefined ? {} : { GCB_SOCKET_DIR: path.dirname(ctx.gcbSocket) }
@@ -1087,25 +1086,6 @@ const MAX_LINK_HOPS = 16
  * checkout".
  */
 export async function realOrResolved(value: string, hops = 0): Promise<string> {
-  return realOrResolvedFrom(value, hops, false)
-}
-
-/**
- * The same resolution for a path a security check depends on: every resolution error other than a
- * missing segment fails closed, and a link chain past the hop limit is refused instead of being
- * named lexically. An absent socket leaf still resolves through its nearest existing ancestor.
- */
-export async function realOrResolvedStrict(value: string): Promise<string> {
-  try {
-    return await realOrResolvedFrom(value, 0, true)
-  } catch (error) {
-    throw new Error(`cannot resolve ${JSON.stringify(value)}: ${messageOf(error)}`, {
-      cause: error,
-    })
-  }
-}
-
-async function realOrResolvedFrom(value: string, hops: number, strict: boolean): Promise<string> {
   const resolved = path.resolve(value)
   const missing: string[] = []
   let head = resolved
@@ -1117,23 +1097,13 @@ async function realOrResolvedFrom(value: string, hops: number, strict: boolean):
       // Only "this segment is missing" continues the walk; a loop or a permission error is a path
       // that exists in some form, and the lexical name is the honest answer for it.
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === head) {
-        if (strict) {
-          throw error
-        }
         return resolved
       }
       // A dangling link still names where it pointed: follow that instead of treating the link's
       // own name as the missing segment, because the target may be the tree being looked for.
-      const target = await danglingTarget(head, strict)
+      const target = hops < MAX_LINK_HOPS ? await danglingTarget(head) : undefined
       if (target !== undefined) {
-        if (hops < MAX_LINK_HOPS) {
-          return realOrResolvedFrom(path.join(target, ...missing.toReversed()), hops + 1, strict)
-        }
-        if (strict) {
-          throw new Error(`too many symbolic links (limit ${String(MAX_LINK_HOPS)})`, {
-            cause: error,
-          })
-        }
+        return realOrResolved(path.join(target, ...missing.toReversed()), hops + 1)
       }
       missing.push(path.basename(head))
       head = parent
@@ -1142,40 +1112,47 @@ async function realOrResolvedFrom(value: string, hops: number, strict: boolean):
 }
 
 /**
- * The target of a symlink whose target is gone, or `undefined` when the path is not a symlink. In
- * strict mode a link that cannot be read is an error rather than an answer.
+ * The target of a symlink whose target is gone, or `undefined` when the path is not a symlink (or
+ * cannot be read at all, which is not this case to answer).
  */
-async function danglingTarget(value: string, strict: boolean): Promise<string | undefined> {
-  let isLink: boolean
+async function danglingTarget(value: string): Promise<string | undefined> {
   try {
-    isLink = (await lstat(value)).isSymbolicLink()
-  } catch (error) {
-    if (strict && (error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw error
+    if (!(await lstat(value)).isSymbolicLink()) {
+      return undefined
     }
-    return undefined
-  }
-  if (!isLink) {
-    return undefined
-  }
-  try {
     const link = await readlink(value)
     // A relative target is relative to the directory the link lives in *as the filesystem names
     // it*: the lexical parent may itself be a symlink, and the two spellings reach different trees.
-    const parent = await realpath(path.dirname(value)).catch((error: unknown) => {
-      if (strict) {
-        throw error
-      }
-      return path.dirname(value)
-    })
+    const parent = await realpath(path.dirname(value)).catch(() => path.dirname(value))
     const target = path.isAbsolute(link) ? link : path.resolve(parent, link)
     return target === path.resolve(value) ? undefined : target
-  } catch (error) {
-    if (strict) {
-      throw error
-    }
+  } catch {
     return undefined
   }
+}
+
+/**
+ * Resolve a configured socket path through its nearest existing ancestor. A missing socket leaf is
+ * expected before gcb starts; any other resolution error fails closed.
+ */
+export async function resolveSocketPath(value: string): Promise<string> {
+  const resolved = path.resolve(value)
+  const missing: string[] = []
+  let head = resolved
+  for (;;) {
+    try {
+      await lstat(head)
+      break
+    } catch (error) {
+      const parent = path.dirname(head)
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === head) {
+        throw error
+      }
+      missing.push(path.basename(head))
+      head = parent
+    }
+  }
+  return path.join(await realpath(head), ...missing.toReversed())
 }
 
 /**

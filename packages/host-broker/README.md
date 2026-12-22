@@ -45,20 +45,18 @@ operations (`deploy.recreate`, `deploy.rollback` and `gcb.update`) pass the dire
 keep that directory in the deployment's `.env` or environment for manual Compose calls instead of
 mounting a second socket directory through a separate override. The shared overlay always uses the
 socket name `broker.sock`, because the gcb sidecar configuration binds
-`/run/git-broker/broker.sock`; when the checkout contains `docker-compose.broker.yml` (so
-broker-driven Compose includes it), a `--gcb-socket` with another basename is refused at startup.
-A host-supervised broker without the overlay may use any name; point `GIT_BROKER_SOCKET` at that
-same in-container path (for example `/run/git-broker/approval.sock`) so `gcb setup` finds it.
-Moving the socket is a full-deployment migration: export `GCB_SOCKET_DIR` in the shell and create
-the new directory (`mkdir -p "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), make it
-writable by gcb's UID/GID, put the same value in `.env`, restart `idsh-host` with the new
-`--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files. In dev,
-`deploy.recreate` does that; in production, recreate the full project with
-`docker-compose.prod.yml` (the deployment README gives the command), because `pnpm deploy:prod`
-recreates only `dsh` and `deploy.recreate` merges the dev overlay and runs `:dev`. Never use
-`gcb.update` or a service-filtered recreate for a migration. If the recreate fails or is
-interrupted after `gcb` moved, rerun it (or restore the old directory and topology); an image
-rollback does not move the socket directory back.
+`/run/git-broker/broker.sock`; a host-supervised broker without the overlay may use any name, so
+point `GIT_BROKER_SOCKET` at that same in-container path (for example
+`/run/git-broker/approval.sock`) so `gcb setup` finds it. Moving the socket is a full-deployment
+migration: export `GCB_SOCKET_DIR` in the shell and create the new directory (`mkdir -p
+"$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), make it writable by gcb's UID/GID, put
+the same value in `.env`, restart `idsh-host` with the new `--gcb-socket`, and recreate `dsh` and
+`gcb` together from the channel's Compose files. In dev, `deploy.recreate` does that; in production,
+recreate the full project with `docker-compose.prod.yml` (the deployment README gives the command),
+because `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev overlay and
+runs `:dev`. Never use `gcb.update` or a service-filtered recreate for a migration. If the recreate
+fails or is interrupted after `gcb` moved, rerun it (or restore the old directory and topology); an
+image rollback does not move the socket directory back.
 
 A user unit, so the broker runs as the same uid the socket is for:
 
@@ -316,11 +314,9 @@ run from `--gcb-checkout`, where `gcb.update` runs compose, so a relative `COMPO
 resolves the same (`.env` comes from the first `-f` file's directory either way) — and with the
 environment it used (the compose file needs `GCB_IMAGE`, `UID`/`GID` for the broker's user, and
 `GCB_SOCKET_DIR` when `--gcb-socket` is configured; the broker passes its directory). That
-single-service recovery assumes the mount topology did not change. If the failed update also moved
-the socket directory or another bind mount, recreating only `gcb` keeps the new mount while `dsh`
-still has the old one, and Git access stays broken: recreate both containers from the channel's
-Compose files (dev `deploy.recreate`; production the full project with `docker-compose.prod.yml`)
-against the same mounts. A retry rebuilds the daemon image and replaces the tag again.
+single-service recovery assumes the mount topology did not change: moving the socket directory still
+requires recreating both `dsh` and `gcb` from the channel's Compose files. A retry rebuilds the
+daemon image and replaces the tag again.
 `deploy.build` reads the default `code-vaults/gcb-client:dev` tag, so a client built under another
 tag has to be retagged to that default before the dev image picks it up.
 
@@ -329,9 +325,9 @@ With `--gcb-host` it pins the host-supervised broker (`--gcb-deploy-dir`, defaul
 recreates only `--gcb-service` (default `gcb`) with `--no-build --pull never --wait` and probes
 `--gcb-probe-repo` with `docker exec <--container> gcb probe`. `--gcb-compose` takes one or more
 files, comma-separated, so a base-plus-overlay deployment is handled. This operation changes only
-the broker service, never `dsh`; changing the socket directory therefore requires recreating `dsh`
-and `gcb` together from the channel's Compose files after restarting `idsh-host` (dev
-`deploy.recreate`; production the full production project, not `pnpm deploy:prod`), not `gcb.update`.
+the broker service, never `dsh`; moving the socket directory requires recreating `dsh` and `gcb`
+together from the channel's Compose files after restarting `idsh-host` (dev `deploy.recreate`;
+production the full production project, not `pnpm deploy:prod`), not `gcb.update`.
 
 `target` (`both` by default, or `container`/`host`) narrows the update to one half — the recovery
 path after a two-phase failure, without rebuilding the other. It still fetches the latest commit, so if

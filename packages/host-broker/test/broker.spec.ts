@@ -52,10 +52,6 @@ const GCB_PROBE_MS = 60_000
 const GCB_STAGE_QUERY_MS = 60_000
 /** Three probes: mount, version, image id. */
 const GCB_STAGE_QUERIES = 3
-/** The number of dangling symlink hops the broker follows. */
-const SUPPORTED_LINK_HOPS = 16
-/** One more symlink hop than the broker follows before refusing a chain. */
-const EXCESSIVE_LINK_HOPS = SUPPORTED_LINK_HOPS + 1
 /** The bounded pull and the host-broker wait, both part of the declared budget. */
 const GCB_PULL_MS = 60_000
 /** How often the host-half wait looks again; the barrier test relies on it. */
@@ -7190,35 +7186,6 @@ void test('--gcb-socket must stay outside the deployment checkout', async () => 
   )
 })
 
-void test('--gcb-socket must use broker.sock with the broker Compose overlay', async () => {
-  const host = await fakeHost()
-  const checkout = path.join(host.root, 'checkout')
-  await mkdir(checkout)
-  await writeFile(path.join(checkout, 'docker-compose.broker.yml'), 'services: {}\n')
-  const socketDir = path.join(host.root, 'gcb-socket')
-  await mkdir(socketDir)
-  await assert.rejects(
-    startBroker({
-      socketPath: host.socketPath,
-      auditPath: host.auditPath,
-      logDir: host.logDir,
-      procDir: host.procDir,
-      checkout,
-      gcbSocket: path.join(socketDir, 'approval.sock'),
-    }),
-    /--gcb-socket must be named broker\.sock when docker-compose\.broker\.yml is used/u,
-  )
-  const broker = await startBroker({
-    socketPath: host.socketPath,
-    auditPath: host.auditPath,
-    logDir: host.logDir,
-    procDir: host.procDir,
-    checkout,
-    gcbSocket: path.join(socketDir, 'broker.sock'),
-  })
-  await broker.close()
-})
-
 void test('--gcb-socket directory must contain only the socket', async () => {
   const host = await fakeHost()
   const socketDir = path.join(host.root, 'gcb-socket')
@@ -7245,7 +7212,7 @@ void test('--gcb-socket directory must contain only the socket', async () => {
   await broker.close()
 })
 
-void test('--gcb-socket resolution fails closed and refuses excessive link hops', async () => {
+void test('--gcb-socket resolution fails closed', async () => {
   const host = await fakeHost()
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
@@ -7264,29 +7231,8 @@ void test('--gcb-socket resolution fails closed and refuses excessive link hops'
     }),
     /--gcb-socket could not be resolved: .*ENOTDIR/u,
   )
-  const chain = async (name: string, hops: number, target: string): Promise<string> => {
-    const links = path.join(host.root, name)
-    await mkdir(links)
-    for (let index = 0; index < hops - 1; index += 1) {
-      await symlink(`link${String(index + 1)}`, path.join(links, `link${String(index)}`))
-    }
-    await symlink(target, path.join(links, `link${String(hops - 1)}`))
-    return path.join(links, 'link0')
-  }
-  const trusted = path.join(host.root, 'trusted')
-  await mkdir(trusted)
-  const socket = path.join(trusted, 'broker.sock')
-  const supported = await chain('supported-links', SUPPORTED_LINK_HOPS, socket)
-  const broker = await startBroker({
-    socketPath: host.socketPath,
-    auditPath: host.auditPath,
-    logDir: host.logDir,
-    procDir: host.procDir,
-    checkout,
-    gcbSocket: supported,
-  })
-  await broker.close()
-  const excessive = await chain('excessive-links', EXCESSIVE_LINK_HOPS, socket)
+  const dangling = path.join(host.root, 'dangling')
+  await symlink(path.join(host.root, 'missing'), dangling)
   await assert.rejects(
     startBroker({
       socketPath: host.socketPath,
@@ -7294,10 +7240,21 @@ void test('--gcb-socket resolution fails closed and refuses excessive link hops'
       logDir: host.logDir,
       procDir: host.procDir,
       checkout,
-      gcbSocket: excessive,
+      gcbSocket: path.join(dangling, 'broker.sock'),
     }),
-    /--gcb-socket could not be resolved: .*too many symbolic links/u,
+    /--gcb-socket could not be resolved: .*ENOENT/u,
   )
+  const trusted = path.join(host.root, 'trusted')
+  await mkdir(trusted)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    checkout,
+    gcbSocket: path.join(trusted, 'broker.sock'),
+  })
+  await broker.close()
 })
 
 void test('deploy.main removes nothing when it cannot resolve the image it built', async () => {
