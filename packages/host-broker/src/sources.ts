@@ -4189,7 +4189,11 @@ function resolvePreviewOrigin(origin: string, checkout: string): string {
   if (value === '' || path.isAbsolute(value)) {
     return value
   }
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(value) || /^[^/]+@[^:]+:/u.test(value)) {
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(value)) {
+    return value
+  }
+  const colon = value.indexOf(':')
+  if (colon > 0 && !value.slice(0, colon).includes('/')) {
     return value
   }
   return path.resolve(checkout, value)

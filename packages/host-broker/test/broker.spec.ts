@@ -3090,6 +3090,13 @@ esac
         line.includes('remote set-url origin https://github.com/devockr/idsh.git'),
       ),
     )
+
+    await writeFile(originFile, 'example.com:repo.git\n')
+    await writeFile(gitLog, '')
+    const third = await connection.request({ op: 'deploy.source', args: { pr: 7 } })
+    assert.equal(third.ok, true, JSON.stringify(third.error))
+    const thirdLines = (await readFile(gitLog, 'utf8')).split('\n')
+    assert.ok(thirdLines.some(line => line.includes('remote set-url origin example.com:repo.git')))
   } finally {
     if (previousGitDir === undefined) {
       delete process.env.GIT_DIR

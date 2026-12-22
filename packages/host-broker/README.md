@@ -233,7 +233,8 @@ changed and restores the snapshot before Docker reads `Dockerfile`, `Dockerfile.
 `entrypoint.sh`, `tools/` or the ignore files. `deploy.source` resolves root changes in a
 temporary preview clone, so its `git fetch` does not write into the deployment checkout used for
 builds and recovery. The preview clone only takes the checkout's `origin` URL (relative local
-origin paths resolved against the checkout); transport uses the
+origin paths resolved against the checkout; HTTPS, SSH and SCP-style URLs are left unchanged);
+transport uses the
 broker environment's global Git/gcb configuration (GitHub access goes through gcb, which
 normalizes SSH to HTTPS), not checkout-local transport settings. Preview Git calls clear inherited
 repository and object-location variables
