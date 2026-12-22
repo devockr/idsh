@@ -128,8 +128,9 @@ rather than joining it — a host-supervised broker is still supported by droppi
 such a deployment keeps IPv4 or supplies its own. The socket directory is the state directory's
 `git-broker`; the deployment directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise.
 Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
-`--gcb-socket` in a host-only directory that dsh can only mount read-only, and refuses one inside
-the deployment checkout.
+`--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
+is configured refuses a resolved path inside the deployment checkout. The startup check compares
+paths only and cannot inspect bind mounts, so the socket must sit outside every dsh-writable mount.
 
 A cached layer once left a browser-dependency set inside `:latest` that the Dockerfile no longer
 declared. After an apt change, check the image instead of trusting the build; `--no-cache` when in
@@ -158,8 +159,8 @@ as well as `Dockerfile`, `entrypoint.sh` or other `tools/`; the confirmation nam
 because those files run as root when the image starts. A source-root dev build also requires an
 approving review from a repository owner, member or collaborator on the PR's current head; the
 broker checks that through the explicit host-side gcb socket (`--gcb-socket`), kept outside the
-deployment checkout and its dsh-writable `.dsh` state directory, using each reviewer's latest
-review and the checkout's `origin`. The
+deployment checkout and every dsh-writable mount (the startup check cannot inspect bind mounts),
+using each reviewer's latest review and the checkout's `origin`. The
 temporary base is labelled so a cleanup failure is retired by the next image sweep, and the build
 result reports cleanup failures. Selecting the source root always rebuilds the temporary base,
 replacing the previous dev-root-only path without a base rebuild. The preview carries

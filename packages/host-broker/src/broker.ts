@@ -56,6 +56,7 @@ import {
   describeOps,
   findOp,
   realOrResolved,
+  realOrResolvedStrict,
   type Execution,
   type OpContext,
   type OpDefinition,
@@ -244,10 +245,18 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     if (options.gcbSocket.trim() === '') {
       throw new Error('--gcb-socket must be a non-empty path')
     }
-    gcbSocket = path.resolve(options.gcbSocket)
+    const requestedSocket = path.resolve(options.gcbSocket)
+    try {
+      gcbSocket = await realOrResolvedStrict(requestedSocket)
+    } catch (error) {
+      throw new Error(
+        `--gcb-socket could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      )
+    }
     if (checkout !== undefined) {
       const checkoutRoots = [path.resolve(checkout), await realOrResolved(checkout)]
-      const socketPaths = [gcbSocket, await realOrResolved(gcbSocket)]
+      const socketPaths = [requestedSocket, gcbSocket]
       const inside = checkoutRoots.some(root =>
         socketPaths.some(candidate => {
           const relative = path.relative(root, candidate)

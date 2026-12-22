@@ -52,6 +52,8 @@ const GCB_PROBE_MS = 60_000
 const GCB_STAGE_QUERY_MS = 60_000
 /** Three probes: mount, version, image id. */
 const GCB_STAGE_QUERIES = 3
+/** One more symlink hop than the broker follows before refusing a chain. */
+const EXCESSIVE_LINK_HOPS = 17
 /** The bounded pull and the host-broker wait, both part of the declared budget. */
 const GCB_PULL_MS = 60_000
 /** How often the host-half wait looks again; the barrier test relies on it. */
@@ -3222,8 +3224,9 @@ void test('deploy.source and deploy.build report and bind root changes', async t
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
-  const gcbSocket = path.join(host.root, 'gcb-socket', 'broker.sock')
-  await mkdir(path.dirname(gcbSocket), { recursive: true })
+  const gcbSocketDir = path.join(host.root, 'gcb-socket')
+  const gcbSocket = path.join(gcbSocketDir, 'broker.sock')
+  await mkdir(gcbSocketDir, { recursive: true })
   const gcbRequests: Record<string, unknown>[] = []
   const decoyRequests: string[] = []
   const decoyServer = net.createServer(socket => {
@@ -3308,6 +3311,10 @@ void test('deploy.source and deploy.build report and bind root changes', async t
         gcbServer.close(() => resolve())
       }),
   )
+  const checkoutHop = path.join(checkout, 'gcb-hop')
+  await symlink(gcbSocketDir, checkoutHop)
+  const gcbAlias = path.join(host.root, 'gcb-alias')
+  await symlink(checkoutHop, gcbAlias)
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -3316,8 +3323,12 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     dockerPath,
     gitPath,
     checkout,
-    gcbSocket,
+    gcbSocket: path.join(gcbAlias, 'broker.sock'),
   })
+  // The container can replace a link inside checkout after startup. The broker must use the
+  // canonical socket path it validated, not the alias spelling that now leads to the decoy.
+  await unlink(checkoutHop)
+  await symlink(path.dirname(decoySocket), checkoutHop)
   const connection = client(host.socketPath)
   try {
     const preview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
@@ -7091,6 +7102,18 @@ void test('--gcb-socket must stay outside the deployment checkout', async () => 
   const host = await fakeHost()
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
+  for (const empty of ['', '   ']) {
+    await assert.rejects(
+      startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: empty,
+      }),
+      /--gcb-socket must be a non-empty path/u,
+    )
+  }
   await assert.rejects(
     startBroker({
       socketPath: host.socketPath,
@@ -7131,6 +7154,62 @@ void test('--gcb-socket must stay outside the deployment checkout', async () => 
       gcbSocket: path.join(alias, 'broker.sock'),
     }),
     /must not be inside the deployment checkout/u,
+  )
+  const realCheckout = path.join(host.root, 'real-checkout')
+  await mkdir(realCheckout)
+  const checkoutLink = path.join(host.root, 'checkout-link')
+  await symlink(realCheckout, checkoutLink)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout: checkoutLink,
+      gcbSocket: path.join(realCheckout, 'broker.sock'),
+    }),
+    /must not be inside the deployment checkout/u,
+  )
+})
+
+void test('--gcb-socket resolution fails closed and refuses excessive link hops', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const blocked = path.join(host.root, 'blocked')
+  await writeFile(blocked, '')
+  const blockedAlias = path.join(host.root, 'blocked-alias')
+  await symlink(blocked, blockedAlias)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(blockedAlias, 'broker.sock'),
+    }),
+    /--gcb-socket could not be resolved: .*ENOTDIR/u,
+  )
+  const links = path.join(host.root, 'links')
+  await mkdir(links)
+  for (let index = 0; index < EXCESSIVE_LINK_HOPS; index += 1) {
+    await symlink(`link${String(index + 1)}`, path.join(links, `link${String(index)}`))
+  }
+  await symlink(
+    path.join(checkout, 'socket'),
+    path.join(links, `link${String(EXCESSIVE_LINK_HOPS)}`),
+  )
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(links, 'link0'),
+    }),
+    /--gcb-socket could not be resolved: .*too many symbolic links/u,
   )
 })
 

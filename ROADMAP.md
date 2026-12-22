@@ -241,9 +241,10 @@ temporary base from the source's `Dockerfile` and then `:dev`, leaving `:base` a
 deployment untouched; the confirmation names that those root files run as root when the image
 starts. A source-root dev build also requires an approving review from a repository owner, member
 or collaborator on the PR's current head, verified by the broker through the host-side gcb socket
-at a socket explicitly configured with `--gcb-socket`, outside the deployment checkout and the
-dsh-writable `.dsh` state directory, using each reviewer's latest review and the checkout's
-origin. The temporary base is labelled for the next image sweep, and the build result reports
+at a socket explicitly configured with `--gcb-socket`, outside the deployment checkout and every
+dsh-writable mount (the startup check compares paths with `--checkout` but cannot inspect mount
+permissions), using each reviewer's latest review and the checkout's origin. The temporary base is
+labelled for the next image sweep, and the build result reports
 cleanup failures. Selecting the source root
 always rebuilds the temporary base, replacing the previous dev-root-only path without a base
 rebuild. Base, published and

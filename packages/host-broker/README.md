@@ -22,11 +22,13 @@ Both paths belong **outside every bind mount**, and the host's scheduler is what
 alive:
 
 A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
-approvals. Keep that socket outside the dsh-writable `.dsh` state mount, for example in the
+approvals. Keep that socket outside every dsh-writable mount, for example in the
 host-broker's own state directory; run gcb with its socket in a host-only directory (mount it
 read-only into dsh if the container needs it for git or forge access) and pass the host path here.
-A path inside the deployment checkout is refused at startup, and source-root builds fail closed
-when the option is absent. Main-root builds do not require gcb.
+When `--checkout` is configured, a path inside the deployment checkout is refused at startup; the
+check compares resolved paths against `--checkout` and cannot inspect bind mounts, so the operator
+must keep the socket outside every dsh-writable mount. Source-root builds fail closed when the
+option is absent. Main-root builds do not require gcb.
 
 For example, give gcb a host-only socket directory such as
 `~/.local/state/idsh-host/gcb-socket` by mounting it at `/run/git-broker` in the gcb service, mount
@@ -211,8 +213,10 @@ chosen source root, and the broker refuses a source-root request without it, so 
 "base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
 associations do not count); the broker verifies it through the explicit host-side `gcb` socket
-(`--gcb-socket`), never a socket in the dsh-writable `.dsh` state directory, uses each reviewer's
-latest review, and resolves the repository only from a validated GitHub `origin` host.
+(`--gcb-socket`), not through a socket inside the deployment checkout — the startup check compares
+resolved paths against `--checkout` and cannot inspect bind mounts, so the operator must keep the
+socket outside every dsh-writable mount — uses each reviewer's latest review, and resolves the
+repository only from a validated GitHub `origin` host.
 Approval replies are capped at 1 MiB and the query has a 30-second bound; the gcb action's exit
 code, timeout and truncation are checked before its JSON is trusted, and a query that exceeds the
 bound is reported as a timeout.
