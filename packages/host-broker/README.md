@@ -38,13 +38,16 @@ that directory **read-only** at `/run/git-broker` in dsh, set
 `--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
 that socket but cannot create, replace or unlink it. Pointing `--gcb-socket` at a socket inside
 the checkout, including `.dsh/git-broker`, is refused rather than trusted. Broker-driven Compose
-operations (`deploy.recreate`, `deploy.rollback` and `gcb.update`) pass the directory and basename
-of `--gcb-socket` to Compose as `GCB_SOCKET_DIR` and `GCB_SOCKET_FILE`, so `gcb` and `dsh` mount
-and use the same socket; keep both in the deployment's `.env` or environment for manual Compose
-calls (the shared overlay defaults the file name to `broker.sock`) instead of mounting a second
-socket directory through a separate override. Moving the socket is a full-deployment migration:
-create the new directory, update both values in `.env`, restart `idsh-host` with the new
-`--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files. In dev,
+operations (`deploy.recreate`, `deploy.rollback` and `gcb.update`) pass the directory of
+`--gcb-socket` to Compose as `GCB_SOCKET_DIR`, so `gcb` and `dsh` mount the same socket directory;
+keep that directory in the deployment's `.env` or environment for manual Compose calls instead of
+mounting a second socket directory through a separate override. The shared overlay always uses the
+socket name `broker.sock`, because the gcb sidecar configuration binds
+`/run/git-broker/broker.sock`; when `docker-compose.broker.yml` is used, a `--gcb-socket` with
+another basename is refused at startup (a host-supervised broker without the overlay may use any
+name). Moving the socket is a full-deployment migration: create the new directory, update
+`GCB_SOCKET_DIR` in `.env`, restart `idsh-host` with the new `--gcb-socket`, and recreate `dsh`
+and `gcb` together from the channel's Compose files. In dev,
 `deploy.recreate` does that; in production, recreate the full project with
 `docker-compose.prod.yml` (the deployment README gives the command), because `pnpm deploy:prod`
 recreates only `dsh` and `deploy.recreate` merges the dev overlay and runs `:dev`. Never use

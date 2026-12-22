@@ -1490,7 +1490,7 @@ void test('deploy.recreate runs compose in the checkout and is marked confirm', 
   const dockerPath = path.join(host.root, 'docker')
   await writeFile(
     dockerPath,
-    '#!/bin/sh\nprintf "cwd=%s\\nuid=%s\\ngid=%s\\nsocket=%s\\nfile=%s\\nargs=%s\\n" "$PWD" "$(printenv UID)" "$(printenv GID)" "$(printenv GCB_SOCKET_DIR)" "$(printenv GCB_SOCKET_FILE)" "$*"\n',
+    '#!/bin/sh\nprintf "cwd=%s\\nuid=%s\\ngid=%s\\nsocket=%s\\nargs=%s\\n" "$PWD" "$(printenv UID)" "$(printenv GID)" "$(printenv GCB_SOCKET_DIR)" "$*"\n',
     {
       mode: 0o755,
     },
@@ -1552,7 +1552,6 @@ void test('deploy.recreate runs compose in the checkout and is marked confirm', 
     assert.match(log, new RegExp(`uid=${String(process.getuid?.())}`, 'u'))
     assert.match(log, new RegExp(`gid=${String(process.getgid?.())}`, 'u'))
     assert.match(log, new RegExp(`socket=${path.dirname(gcbSocket)}\\n`, 'u'))
-    assert.match(log, /file=approval\.sock\n/u)
     assert.match(
       log,
       /args=compose -f docker-compose\.yml -f docker-compose\.dev\.yml up -d --no-build/u,
@@ -6237,12 +6236,10 @@ async function withAmbientUid<T>(work: () => Promise<T>): Promise<T> {
     uid: process.env['UID'],
     gid: process.env['GID'],
     socket: process.env['GCB_SOCKET_DIR'],
-    file: process.env['GCB_SOCKET_FILE'],
   }
   process.env['UID'] = 'ambient-uid'
   process.env['GID'] = 'ambient-gid'
   process.env['GCB_SOCKET_DIR'] = 'ambient-socket'
-  process.env['GCB_SOCKET_FILE'] = 'ambient-socket-file'
   try {
     return await work()
   } finally {
@@ -6250,7 +6247,6 @@ async function withAmbientUid<T>(work: () => Promise<T>): Promise<T> {
       ['UID', previous.uid],
       ['GID', previous.gid],
       ['GCB_SOCKET_DIR', previous.socket],
-      ['GCB_SOCKET_FILE', previous.file],
     ] as const) {
       if (value === undefined) {
         delete process.env[name]
@@ -6315,7 +6311,7 @@ async function gcbRig(
       `printf '%s\\n' "$*" >> ${JSON.stringify(recorded)}`,
       // Compose interpolates \${UID}/\${GID}; a compose call without them fails here, the way it
       // fails for real when the broker's environment lacks them.
-      'case "$*" in compose*) if [ -z "$UID" ] || [ -z "$GID" ] || [ "$UID" = ambient-uid ] || [ "$GID" = ambient-gid ]; then echo "required variable UID is missing a value" >&2; exit 1; fi; printf \'identity uid=%s gid=%s socket=%s file=%s\\n\' "$UID" "$GID" "${GCB_SOCKET_DIR-unset}" "${GCB_SOCKET_FILE-unset}" >> ' +
+      'case "$*" in compose*) if [ -z "$UID" ] || [ -z "$GID" ] || [ "$UID" = ambient-uid ] || [ "$GID" = ambient-gid ]; then echo "required variable UID is missing a value" >&2; exit 1; fi; printf \'identity uid=%s gid=%s socket=%s\\n\' "$UID" "$GID" "${GCB_SOCKET_DIR-unset}" >> ' +
         JSON.stringify(recorded) +
         ' ;; esac',
       'case "$*" in',
@@ -6801,7 +6797,7 @@ void test('gcb.update pulls, builds the one image and probes the deployment', as
     assert.ok(identities.length > 0)
     const expected =
       `identity uid=${String(process.getuid?.())} gid=${String(process.getgid?.())} ` +
-      `socket=${rig.socketDir} file=broker.sock`
+      `socket=${rig.socketDir}`
     for (const line of identities) {
       assert.equal(line, expected)
     }
@@ -7191,6 +7187,51 @@ void test('--gcb-socket must stay outside the deployment checkout', async () => 
       gcbSocket: path.join(realCheckout, 'broker.sock'),
     }),
     /must not be inside the deployment checkout/u,
+  )
+})
+
+void test('--gcb-socket must use broker.sock when the broker Compose overlay is used', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await writeFile(path.join(checkout, 'docker-compose.broker.yml'), 'services: {}\n')
+  const socketDir = path.join(host.root, 'gcb-socket')
+  await mkdir(socketDir)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(socketDir, 'approval.sock'),
+    }),
+    /--gcb-socket must be named broker\.sock when docker-compose\.broker\.yml is used/u,
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    checkout,
+    gcbSocket: path.join(socketDir, 'broker.sock'),
+  })
+  await broker.close()
+  const otherSocketDir = path.join(host.root, 'other-socket')
+  await mkdir(otherSocketDir)
+  const overlay = path.join(host.root, 'shared', 'docker-compose.broker.yml')
+  await mkdir(path.dirname(overlay))
+  await writeFile(overlay, 'services: {}\n')
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      gcbCompose: overlay,
+      gcbSocket: path.join(otherSocketDir, 'approval.sock'),
+    }),
+    /--gcb-socket must be named broker\.sock when docker-compose\.broker\.yml is used/u,
   )
 })
 

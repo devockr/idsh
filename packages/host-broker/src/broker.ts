@@ -274,6 +274,17 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
         )
       }
     }
+    const brokerOverlay =
+      (checkout !== undefined &&
+        (
+          await stat(path.join(checkout, 'docker-compose.broker.yml')).catch(() => null)
+        )?.isFile() === true) ||
+      gcbComposeFiles?.some(file => path.basename(file) === 'docker-compose.broker.yml') === true
+    if (brokerOverlay && path.basename(gcbSocket) !== 'broker.sock') {
+      throw new Error(
+        '--gcb-socket must be named broker.sock when docker-compose.broker.yml is used; the gcb sidecar binds /run/git-broker/broker.sock',
+      )
+    }
   }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,
