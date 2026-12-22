@@ -118,7 +118,7 @@ services:
     volumes:
       # With a host-supervised broker: its host-only socket directory, mounted read-only. The
       # broker overlay mounts this itself for the containerized broker; do not repeat it there.
-      # Keep the directory dedicated to the socket (startup refuses another entry), outside the
+      # Keep the directory dedicated to the socket, outside the
       # checkout and every dsh-writable mount, and writable by the gcb UID/GID.
       # - ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro
       # Only dsh's own state: what else to mount is yours to decide.

@@ -26,7 +26,8 @@ approvals. Keep that socket outside every dsh-writable mount, for example in a d
 subdirectory of the host-broker's state directory; run gcb with its socket in a host-only directory
 (mount it read-only into dsh if the container needs it for git or forge access) and pass the host
 path here. dsh mounts the whole socket directory read-only, so keep it dedicated to the socket:
-startup refuses a directory holding anything else. When `--checkout` is configured, a path inside
+when `--gcb-socket` is set, startup refuses any other entry, or a non-socket entry with that name;
+Compose's own mount is not inspected by that check. When `--checkout` is configured, a path inside
 the deployment checkout is refused at startup; the check compares resolved paths against `--checkout`
 and cannot inspect bind mounts, so the operator must keep the socket outside every dsh-writable
 mount. Source-root builds fail closed when the option is absent. Main-root builds do not require
@@ -40,9 +41,8 @@ that directory **read-only** at `/run/git-broker` in dsh, set
 `--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
 that socket but cannot create, replace or unlink it. Pointing `--gcb-socket` at a socket inside
 the checkout, including `.dsh/git-broker`, is refused rather than trusted. Broker-driven Compose
-operations (`deploy.recreate`, `deploy.rollback` and `gcb.update`) pass the directory of
-`--gcb-socket` to Compose as `GCB_SOCKET_DIR`, so `gcb` and `dsh` mount the same socket directory;
-keep that directory in the deployment's `.env` or environment for manual Compose calls instead of
+operations and manual Compose calls read `GCB_SOCKET_DIR` from the deployment's `.env` or
+environment; `--gcb-socket` does not set it. Keep that value on the same directory instead of
 mounting a second socket directory through a separate override. The shared overlay always uses the
 socket name `broker.sock`, because the gcb sidecar configuration binds
 `/run/git-broker/broker.sock`; a host-supervised broker without the overlay may use any name, so
@@ -313,7 +313,7 @@ when it started) and `up -d --no-deps --no-build --pull never <--gcb-service>`,
 run from `--gcb-checkout`, where `gcb.update` runs compose, so a relative `COMPOSE_ENV_FILES`
 resolves the same (`.env` comes from the first `-f` file's directory either way) — and with the
 environment it used (the compose file needs `GCB_IMAGE`, `UID`/`GID` for the broker's user, and
-`GCB_SOCKET_DIR` when `--gcb-socket` is configured; the broker passes its directory). That
+`GCB_SOCKET_DIR` in the environment or deployment `.env` when the overlay is used). That
 single-service recovery assumes the mount topology did not change: moving the socket directory still
 requires recreating both `dsh` and `gcb` from the channel's Compose files. A retry rebuilds the
 daemon image and replaces the tag again.

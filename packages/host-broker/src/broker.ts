@@ -7,7 +7,7 @@
  * write means only that uid can open it at all.
  */
 import { createHash } from 'node:crypto'
-import { constants as fsConstants } from 'node:fs'
+import { type Stats, constants as fsConstants } from 'node:fs'
 import { access, chmod, lstat, mkdir, readdir, rm, stat, unlink } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
@@ -190,6 +190,24 @@ async function assertSocketDirectory(socket: string): Promise<void> {
     throw new Error(
       `--gcb-socket directory ${directory} must contain only ${name}; dsh mounts the directory read-only`,
     )
+  }
+  if (!entries.includes(name)) {
+    return
+  }
+  let socketStats: Stats
+  try {
+    socketStats = await lstat(socket)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return
+    }
+    throw new Error(
+      `--gcb-socket could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    )
+  }
+  if (!socketStats.isSocket()) {
+    throw new Error(`--gcb-socket ${socket} must be a socket; dsh mounts the directory read-only`)
   }
 }
 
