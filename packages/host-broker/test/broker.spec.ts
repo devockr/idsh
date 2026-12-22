@@ -3054,8 +3054,11 @@ esac
 `,
     { mode: 0o755 },
   )
-  const checkout = path.join(host.root, 'checkout')
-  await mkdir(checkout)
+  const physicalCheckout = path.join(host.root, 'work', 'checkout')
+  await mkdir(physicalCheckout, { recursive: true })
+  const checkout = path.join(host.root, 'links', 'checkout-link')
+  await mkdir(path.dirname(checkout), { recursive: true })
+  await symlink(physicalCheckout, checkout, 'dir')
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -3077,7 +3080,7 @@ esac
     assert.ok(lines.some(line => line.includes(`-C ${checkout} ls-remote origin refs/heads/*`)))
     assert.ok(!lines.some(line => line.includes(`-C ${checkout} fetch`)))
     assert.ok(lines.some(line => /-C \S*preview-\S* fetch --quiet origin/u.test(line)))
-    const relativeOrigin = path.resolve(checkout, '../origin.git')
+    const relativeOrigin = path.resolve(physicalCheckout, '../origin.git')
     assert.ok(lines.some(line => line.includes(`remote set-url origin ${relativeOrigin}`)))
 
     await writeFile(originFile, 'https://github.com/devockr/idsh.git\n')

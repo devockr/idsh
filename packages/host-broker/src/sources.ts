@@ -4213,6 +4213,7 @@ async function changedRootSurface(
     }
   }
   const checkout = requireCheckout(ctx)
+  const physicalCheckout = await realpath(checkout).catch(() => checkout)
   const root = path.resolve(ctx.buildRoot)
   let preview: string | undefined
   try {
@@ -4233,7 +4234,7 @@ async function changedRootSurface(
         { timeoutMs: remaining(deadline), stdoutOnly: true },
         checkout,
       ),
-      checkout,
+      physicalCheckout,
     )
     await previewGit(['remote', 'set-url', 'origin', origin], {
       timeoutMs: remaining(deadline),
