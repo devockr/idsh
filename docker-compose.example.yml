@@ -80,10 +80,9 @@ services:
       # below; the client is already in the image, and `entrypoint.sh` runs `gcb setup` when the
       # socket is there. `GIT_BROKER_REQUIRE=1` fails closed instead of falling back to another
       # credential helper.
-      # A host-supervised broker's socket, at the path inside this container. Two shapes:
-      #   - in the state directory (already mounted below):
-      #       - GIT_BROKER_SOCKET=/home/app/.dsh/git-broker/broker.sock
-      #   - a directory of its own, which then has to be mounted (see volumes):
+      # With `docker-compose.broker.yml`, that file supplies the socket mount and
+      # `GIT_BROKER_SOCKET`. For a host-supervised broker, mount its host-only socket directory
+      # read-only at `/run/git-broker` (see volumes) and set the path inside this container:
       #       - GIT_BROKER_SOCKET=/run/git-broker/broker.sock
       # - GIT_BROKER_REQUIRE=1
     # Required by the broker's recreate: after `up -d` it watches the container it created and
@@ -116,9 +115,10 @@ services:
       # port itself is what you publish.
       - '127.0.0.1:15080:3080'
     volumes:
-      # With the broker: its socket directory, owned by the broker's user.
-      # Mount for the second shape above; a no-op for the first.
-      # - /srv/git-broker-socket:/run/git-broker
+      # With a host-supervised broker: its host-only socket directory, mounted read-only. The
+      # broker overlay mounts this itself for the containerized broker; do not repeat it there.
+      # Keep it outside the checkout and every dsh-writable mount.
+      # - ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro
       # Only dsh's own state: what else to mount is yours to decide.
       - ./.dsh:/home/app/.dsh
       # With @idsh/host-ops, the broker's socket and its state (the build log a deploy job follows;

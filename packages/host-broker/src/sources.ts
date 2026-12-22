@@ -1115,12 +1115,14 @@ async function realOrResolvedFrom(value: string, hops: number, strict: boolean):
       // own name as the missing segment, because the target may be the tree being looked for.
       const target = await danglingTarget(head, strict)
       if (target !== undefined) {
-        if (hops >= MAX_LINK_HOPS) {
+        if (hops < MAX_LINK_HOPS) {
+          return realOrResolvedFrom(path.join(target, ...missing.toReversed()), hops + 1, strict)
+        }
+        if (strict) {
           throw new Error(`too many symbolic links (limit ${String(MAX_LINK_HOPS)})`, {
             cause: error,
           })
         }
-        return realOrResolvedFrom(path.join(target, ...missing.toReversed()), hops + 1, strict)
       }
       missing.push(path.basename(head))
       head = parent

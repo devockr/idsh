@@ -125,8 +125,10 @@ by both channels; `docker-compose.dev.yml` and `docker-compose.prod.yml` only pi
 lifecycle with the deployment. It is one process per socket, so it replaces a standalone deployment
 rather than joining it — a host-supervised broker is still supported by dropping the overlay and
 `dsh`'s `depends_on` entry; that also drops the IPv6 `networks:` settings the overlay carries, so
-such a deployment keeps IPv4 or supplies its own. The socket directory is the state directory's
-`git-broker`; the deployment directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise.
+such a deployment keeps IPv4 or supplies its own. The socket directory is host-only,
+`~/.local/state/idsh-host/gcb-socket` unless `GCB_SOCKET_DIR` says otherwise, mounted read-only
+into `dsh` and read-write into `gcb`; the deployment directory is `~/.broker-host` unless
+`GCB_DEPLOY_DIR` says otherwise.
 Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
 `--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
 is configured refuses a resolved path inside the deployment checkout. The startup check compares

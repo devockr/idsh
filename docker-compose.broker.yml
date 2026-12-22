@@ -6,7 +6,11 @@
 # for a long-lived deployment — never `:latest`, which moves under a running deployment. One broker serves the host, so this service replaces a
 # standalone one rather than joining it — two processes cannot bind the same socket path. The
 # deployment directory defaults to `~/.broker-host`; override `GCB_DEPLOY_DIR` when the config and
-# key live elsewhere. Put `broker.config.yml` in its `config/` subdirectory: that directory is what
+# key live elsewhere. The socket directory defaults to `~/.local/state/idsh-host/gcb-socket`;
+# override `GCB_SOCKET_DIR` when it lives elsewhere. It must stay outside the checkout and every
+# dsh-writable mount: dsh mounts it read-only, the broker read-write, and source-root approval checks
+# refuse a socket the dev container can replace. Put `broker.config.yml` in its `config/`
+# subdirectory: that directory is what
 # the sidecar mounts read-only, so the config can be replaced atomically without exposing the key or
 # the person token. A deployment that supervises the broker on the host drops this file — and
 # with it the default network's IPv6 settings below, so such a deployment keeps IPv4 or supplies
@@ -36,10 +40,18 @@
 services:
   dsh:
     environment:
-      # The broker's socket lives inside the state directory, which the base file already mounts,
-      # so the path needs no extra volume: git in this container asks the host for a credential
-      # instead of holding one. Fixed, because the broker's socket directory is.
-      - GIT_BROKER_SOCKET=/home/app/.dsh/git-broker/broker.sock
+      # The broker's socket is a host-only directory mounted read-only below, so dsh can connect
+      # without being able to create, replace or unlink the socket. Fixed, because the mount and
+      # the broker are.
+      - GIT_BROKER_SOCKET=/run/git-broker/broker.sock
+    volumes:
+      # Read-only: a container that can replace this socket can answer its own approval checks.
+      - type: bind
+        source: ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}
+        target: /run/git-broker
+        read_only: true
+        bind:
+          create_host_path: false
     # The broker's socket has to exist first: `entrypoint.sh` runs `gcb setup` when it does, and a
     # boot that beat it would come up without a credential helper.
     depends_on:
@@ -126,9 +138,9 @@ services:
       # write its audit log. `create_host_path: false` makes the pre-flight say so before the
       # deployment is removed, instead of a healthcheck that never passes.
       - type: bind
-        # Not configurable on its own: dsh's GIT_BROKER_SOCKET is set to the path inside this
-        # directory, so a second override could mount the broker where dsh never looks.
-        source: ./.dsh/git-broker
+        # Host-only, and the same path dsh mounts read-only above: the broker writes the socket
+        # here, while the dev container can only connect to it.
+        source: ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}
         target: /run/git-broker
         bind:
           create_host_path: false
