@@ -15,21 +15,34 @@ idsh-host --socket <path> --audit <path> [--log-dir <dir>] [--proc-dir <dir>]
            [--container <name>] [--docker <path>] [--git <path>]
            [--ip <path>] [--ss <path>] [--pnpm <path>] [--npm <path>] [--checkout <dir>]
            [--gcb-checkout <dir>] [--gcb-compose <file>] [--gcb-probe-repo <owner/name>]
+           [--gcb-socket <path>]
 ```
 
 Both paths belong **outside every bind mount**, and the host's scheduler is what keeps the process
 alive:
 
-Source-root dev builds read PR approvals through the host-side gcb socket at
-`<checkout>/.dsh/git-broker/broker.sock`. Main-root builds do not need gcb. Endpoint hardening is
-tracked separately (see #185).
+A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
+approvals. Keep that socket outside the dsh-writable `.dsh` state mount, for example in the
+host-broker's own state directory; run gcb with its socket in a host-only directory (mount it
+read-only into dsh if the container needs it for git or forge access) and pass the host path here.
+A path inside the deployment checkout is refused at startup, and source-root builds fail closed
+when the option is absent. Main-root builds do not require gcb.
+
+For example, give gcb a host-only socket directory such as
+`~/.local/state/idsh-host/gcb-socket` by mounting it at `/run/git-broker` in the gcb service, mount
+that directory **read-only** at `/run/git-broker` in dsh, set
+`GIT_BROKER_SOCKET=/run/git-broker/broker.sock` for dsh (leaving any `GIT_CONFIG_GLOBAL` such as
+`~/.dsh/git-broker/gitconfig` writable outside that directory), and start `idsh-host` with
+`--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
+that socket but cannot create, replace or unlink it. Pointing `--gcb-socket` at a socket inside
+the checkout, including `.dsh/git-broker`, is refused rather than trusted.
 
 A user unit, so the broker runs as the same uid the socket is for:
 
 ```ini
 # ~/.config/systemd/user/idsh-host.service
 [Service]
-ExecStart=%h/.local/bin/idsh-host --socket %h/.local/state/idsh-host/host.sock --audit %h/.local/state/idsh-host/audit.jsonl --checkout %h/Workspaces/idsh
+ExecStart=%h/.local/bin/idsh-host --socket %h/.local/state/idsh-host/host.sock --audit %h/.local/state/idsh-host/audit.jsonl --checkout %h/Workspaces/idsh --gcb-socket %h/.local/state/idsh-host/gcb-socket/broker.sock
 Restart=always
 RestartSec=3
 
@@ -197,9 +210,9 @@ is the mode; the plugin returns the internal `rootIncludesBase: true` acknowledg
 chosen source root, and the broker refuses a source-root request without it, so an older plugin's
 "base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
-associations do not count); the broker verifies it through the host-side `gcb` socket at
-`<checkout>/.dsh/git-broker/broker.sock`, uses each reviewer's latest review, and resolves the
-repository only from a validated GitHub `origin` host.
+associations do not count); the broker verifies it through the explicit host-side `gcb` socket
+(`--gcb-socket`), never a socket in the dsh-writable `.dsh` state directory, uses each reviewer's
+latest review, and resolves the repository only from a validated GitHub `origin` host.
 Approval replies are capped at 1 MiB and the query has a 30-second bound; the gcb action's exit
 code, timeout and truncation are checked before its JSON is trusted, and a query that exceeds the
 bound is reported as a timeout.

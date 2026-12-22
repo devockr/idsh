@@ -70,6 +70,12 @@ export interface OpContext {
   readonly checkout?: string
   /** The credential broker's checkout; `gcb.update` pulls it and rebuilds from it. */
   readonly gcbCheckout?: string
+  /**
+   * Host-side gcb socket for source-root approval checks. It must live outside the deployment
+   * checkout, which the dev container can write; it is deliberately not derived from the dsh state
+   * directory.
+   */
+  readonly gcbSocket?: string
   /** The host broker's own directory: `app.ref`, its pid file and the staged export. */
   readonly gcbDeployDir?: string
   /** Whether `gcb.update` also moves the host-supervised broker to the same commit. */
@@ -1069,7 +1075,7 @@ const MAX_LINK_HOPS = 16
  * below it, because a cleaned `lib/` must not turn a symlinked checkout into "outside the
  * checkout".
  */
-async function realOrResolved(value: string, hops = 0): Promise<string> {
+export async function realOrResolved(value: string, hops = 0): Promise<string> {
   const resolved = path.resolve(value)
   const missing: string[] = []
   let head = resolved
@@ -4617,7 +4623,13 @@ async function requireHumanApproval(
       'a source-root dev build requires a GitHub origin to verify the PR approval',
     )
   }
-  const socketPath = path.join(requireCheckout(ctx), '.dsh', 'git-broker', 'broker.sock')
+  const socketPath = ctx.gcbSocket
+  if (socketPath === undefined) {
+    throw new BrokerFault(
+      'unavailable',
+      'a source-root dev build requires --gcb-socket pointing to a host-only gcb socket outside the deployment checkout; main-root builds do not need it',
+    )
+  }
   let view: Record<string, unknown>
   try {
     view = await gcbPrView(socketPath, repo, pr, deadline)

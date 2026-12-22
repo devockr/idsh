@@ -3222,9 +3222,35 @@ void test('deploy.source and deploy.build report and bind root changes', async t
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
-  const gcbSocket = path.join(checkout, '.dsh', 'git-broker', 'broker.sock')
+  const gcbSocket = path.join(host.root, 'gcb-socket', 'broker.sock')
   await mkdir(path.dirname(gcbSocket), { recursive: true })
   const gcbRequests: Record<string, unknown>[] = []
+  const decoyRequests: string[] = []
+  const decoyServer = net.createServer(socket => {
+    decoyRequests.push('request')
+    socket.end(
+      `${JSON.stringify({
+        ok: true,
+        stdout: JSON.stringify({ headRefOid: '0'.repeat(headSha.length), reviews: [] }),
+        stderr: '',
+        exitCode: 0,
+        truncated: false,
+        timedOut: false,
+      })}\n`,
+    )
+  })
+  const decoySocket = path.join(checkout, '.dsh', 'git-broker', 'broker.sock')
+  await mkdir(path.dirname(decoySocket), { recursive: true })
+  await new Promise<void>((resolve, reject) => {
+    decoyServer.once('error', reject)
+    decoyServer.listen(decoySocket, resolve)
+  })
+  t.after(
+    () =>
+      new Promise<void>(resolve => {
+        decoyServer.close(() => resolve())
+      }),
+  )
   const gcbServer = net.createServer(socket => {
     let buffer = ''
     socket.on('data', async (chunk: Buffer) => {
@@ -3290,6 +3316,7 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     dockerPath,
     gitPath,
     checkout,
+    gcbSocket,
   })
   const connection = client(host.socketPath)
   try {
@@ -3836,6 +3863,7 @@ void test('deploy.source and deploy.build report and bind root changes', async t
   } finally {
     connection.close()
     await broker.close()
+    assert.deepEqual(decoyRequests, [])
   }
 })
 
@@ -7056,6 +7084,53 @@ void test('an empty compose list is refused at boot', async () => {
       gcbCompose: ' , ',
     }),
     /--gcb-compose needs at least one file/u,
+  )
+})
+
+void test('--gcb-socket must stay outside the deployment checkout', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(checkout, '.dsh', 'git-broker', 'broker.sock'),
+    }),
+    /must not be inside the deployment checkout/u,
+  )
+  const outside = path.join(host.root, 'outside-socket')
+  await mkdir(outside)
+  const escaped = path.join(checkout, 'gcb-socket')
+  await symlink(outside, escaped)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(escaped, 'broker.sock'),
+    }),
+    /must not be inside the deployment checkout/u,
+  )
+  const dshState = path.join(checkout, '.dsh')
+  await mkdir(dshState)
+  const alias = path.join(host.root, 'checkout-alias')
+  await symlink(dshState, alias)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(alias, 'broker.sock'),
+    }),
+    /must not be inside the deployment checkout/u,
   )
 })
 
