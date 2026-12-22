@@ -9,7 +9,10 @@
 # key live elsewhere. The socket directory defaults to `~/.local/state/idsh-host/gcb-socket`;
 # override `GCB_SOCKET_DIR` when it lives elsewhere. It must stay outside the checkout and every
 # dsh-writable mount: dsh mounts it read-only, the broker read-write, and source-root approval checks
-# refuse a socket the dev container can replace. Put `broker.config.yml` in its `config/`
+# refuse a socket the dev container can replace. Broker-driven Compose calls pass the directory of
+# the host broker's `--gcb-socket` as `GCB_SOCKET_DIR`, so keep this value and that flag on one
+# directory; moving it requires recreating both dsh and gcb (`deploy.recreate`), never a GCB-only
+# update, which leaves dsh on the old mount. Put `broker.config.yml` in its `config/`
 # subdirectory: that directory is what
 # the sidecar mounts read-only, so the config can be replaced atomically without exposing the key or
 # the person token. A deployment that supervises the broker on the host drops this file — and

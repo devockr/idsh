@@ -1490,13 +1490,14 @@ void test('deploy.recreate runs compose in the checkout and is marked confirm', 
   const dockerPath = path.join(host.root, 'docker')
   await writeFile(
     dockerPath,
-    '#!/bin/sh\nprintf "cwd=%s\\nuid=%s\\ngid=%s\\nargs=%s\\n" "$PWD" "$(printenv UID)" "$(printenv GID)" "$*"\n',
+    '#!/bin/sh\nprintf "cwd=%s\\nuid=%s\\ngid=%s\\nsocket=%s\\nargs=%s\\n" "$PWD" "$(printenv UID)" "$(printenv GID)" "$(printenv GCB_SOCKET_DIR)" "$*"\n',
     {
       mode: 0o755,
     },
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
+  const gcbSocket = path.join(host.root, 'gcb-socket', 'broker.sock')
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -1504,6 +1505,7 @@ void test('deploy.recreate runs compose in the checkout and is marked confirm', 
     procDir: host.procDir,
     dockerPath,
     checkout,
+    gcbSocket,
   })
   const connection = client(host.socketPath)
   try {
@@ -1549,6 +1551,7 @@ void test('deploy.recreate runs compose in the checkout and is marked confirm', 
     assert.match(log, new RegExp(`cwd=${checkout}`, 'u'))
     assert.match(log, new RegExp(`uid=${String(process.getuid?.())}`, 'u'))
     assert.match(log, new RegExp(`gid=${String(process.getgid?.())}`, 'u'))
+    assert.match(log, new RegExp(`socket=${path.dirname(gcbSocket)}\\n`, 'u'))
     assert.match(
       log,
       /args=compose -f docker-compose\.yml -f docker-compose\.dev\.yml up -d --no-build/u,
@@ -6225,19 +6228,25 @@ void test('proc.list answers unavailable when /proc is not readable', async () =
 })
 
 /**
- * Runs `work` with a sentinel UID/GID in the environment, so an inherited value cannot pass for
- * one.
+ * Runs `work` with sentinel UID/GID/socket values in the environment, so an inherited value cannot
+ * pass for one.
  */
 async function withAmbientUid<T>(work: () => Promise<T>): Promise<T> {
-  const previous = { uid: process.env['UID'], gid: process.env['GID'] }
+  const previous = {
+    uid: process.env['UID'],
+    gid: process.env['GID'],
+    socket: process.env['GCB_SOCKET_DIR'],
+  }
   process.env['UID'] = 'ambient-uid'
   process.env['GID'] = 'ambient-gid'
+  process.env['GCB_SOCKET_DIR'] = 'ambient-socket'
   try {
     return await work()
   } finally {
     for (const [name, value] of [
       ['UID', previous.uid],
       ['GID', previous.gid],
+      ['GCB_SOCKET_DIR', previous.socket],
     ] as const) {
       if (value === undefined) {
         delete process.env[name]
@@ -6253,6 +6262,8 @@ interface GcbRig {
   connection: ReturnType<typeof client>
   /** Every docker invocation the fake recorded, one per line. */
   calls(): Promise<string>
+  /** The socket directory the broker's Compose calls must mount. */
+  socketDir: string
   /** The pin file, when the rig also configured the host half. */
   pinFile?: string
   /** The pid file and staged export, when the rig also configured the host half. */
@@ -6300,7 +6311,7 @@ async function gcbRig(
       `printf '%s\\n' "$*" >> ${JSON.stringify(recorded)}`,
       // Compose interpolates \${UID}/\${GID}; a compose call without them fails here, the way it
       // fails for real when the broker's environment lacks them.
-      'case "$*" in compose*) if [ -z "$UID" ] || [ -z "$GID" ] || [ "$UID" = ambient-uid ] || [ "$GID" = ambient-gid ]; then echo "required variable UID is missing a value" >&2; exit 1; fi; printf \'identity uid=%s gid=%s\\n\' "$UID" "$GID" >> ' +
+      'case "$*" in compose*) if [ -z "$UID" ] || [ -z "$GID" ] || [ "$UID" = ambient-uid ] || [ "$GID" = ambient-gid ]; then echo "required variable UID is missing a value" >&2; exit 1; fi; printf \'identity uid=%s gid=%s socket=%s\\n\' "$UID" "$GID" "${GCB_SOCKET_DIR-unset}" >> ' +
         JSON.stringify(recorded) +
         ' ;; esac',
       'case "$*" in',
@@ -6348,6 +6359,7 @@ async function gcbRig(
     { mode: 0o755 },
   )
   const gcbCheckout = path.join(host.root, 'gcb')
+  const gcbSocket = path.join(host.root, 'gcb-socket', 'broker.sock')
   const deployDir = stub.host === true ? path.join(host.root, '.broker-host') : undefined
   // `c` is not the fake git's commit (`a`), so a pin write is a visible change.
   const oldSha = 'c'.repeat(COMMIT_CHARS)
@@ -6371,6 +6383,7 @@ async function gcbRig(
     dockerPath,
     gitPath,
     gcbCheckout,
+    gcbSocket,
     gcbCompose: gcbComposeFiles.join(','),
     gcbProbeRepo: 'devockr/idsh',
     ...(stub.clientImage === undefined ? {} : { gcbClientImage: stub.clientImage }),
@@ -6380,6 +6393,7 @@ async function gcbRig(
   return {
     host,
     connection,
+    socketDir: path.dirname(gcbSocket),
     ...(deployDir === undefined
       ? {}
       : {
@@ -6781,7 +6795,9 @@ void test('gcb.update pulls, builds the one image and probes the deployment', as
     // The identity is the process's, not a hard-coded value a compose call happens to carry.
     const identities = recorded.split('\n').filter(line => line.startsWith('identity '))
     assert.ok(identities.length > 0)
-    const expected = `identity uid=${String(process.getuid?.())} gid=${String(process.getgid?.())}`
+    const expected =
+      `identity uid=${String(process.getuid?.())} gid=${String(process.getgid?.())} ` +
+      `socket=${rig.socketDir}`
     for (const line of identities) {
       assert.equal(line, expected)
     }

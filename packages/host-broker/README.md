@@ -37,7 +37,15 @@ that directory **read-only** at `/run/git-broker` in dsh, set
 `~/.dsh/git-broker/gitconfig` writable outside that directory), and start `idsh-host` with
 `--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
 that socket but cannot create, replace or unlink it. Pointing `--gcb-socket` at a socket inside
-the checkout, including `.dsh/git-broker`, is refused rather than trusted.
+the checkout, including `.dsh/git-broker`, is refused rather than trusted. Broker-driven Compose
+operations (`deploy.recreate`, `deploy.rollback` and `gcb.update`) pass the directory of
+`--gcb-socket` to Compose as `GCB_SOCKET_DIR`, so `gcb` and `dsh` mount that same directory; keep
+`GCB_SOCKET_DIR` in the deployment's `.env` or environment for manual Compose calls instead of
+mounting a second socket directory through a separate override. Moving the socket directory is a
+full-deployment migration: restart `idsh-host` with the new `--gcb-socket` and run
+`deploy.recreate` (or the whole Compose project without a service filter) so `dsh` and `gcb` are
+recreated together. A `gcb.update` recreates only `gcb` and cannot change `dsh`'s mount; recreating
+only `gcb` after a socket-directory move leaves `dsh` on the old socket.
 
 A user unit, so the broker runs as the same uid the socket is for:
 
@@ -293,8 +301,13 @@ recreate will not return to the old one. When it did go back, recreate that one 
 when it started) and `up -d --no-deps --no-build --pull never <--gcb-service>`,
 run from `--gcb-checkout`, where `gcb.update` runs compose, so a relative `COMPOSE_ENV_FILES`
 resolves the same (`.env` comes from the first `-f` file's directory either way) — and with the
-environment it used (the compose file needs `GCB_IMAGE`, and `UID`/`GID` for the broker's user).
-A retry rebuilds the daemon image and replaces the tag again.
+environment it used (the compose file needs `GCB_IMAGE`, `UID`/`GID` for the broker's user, and
+`GCB_SOCKET_DIR` when `--gcb-socket` is configured; the broker passes its directory). That
+single-service recovery assumes the mount topology did not change. If the failed update also moved
+the socket directory or another bind mount, recreating only `gcb` keeps the new mount while `dsh`
+still has the old one, and Git access stays broken: run `deploy.recreate` (or Compose `up -d
+--no-build` for the whole project) so both containers are recreated against the same mounts. A
+retry rebuilds the daemon image and replaces the tag again.
 `deploy.build` reads the default `code-vaults/gcb-client:dev` tag, so a client built under another
 tag has to be retagged to that default before the dev image picks it up.
 
@@ -302,7 +315,9 @@ With `--gcb-host` it pins the host-supervised broker (`--gcb-deploy-dir`, defaul
 `$HOME/.broker-host`) to the commit, restarts it and waits until it has staged that commit; then it
 recreates only `--gcb-service` (default `gcb`) with `--no-build --pull never --wait` and probes
 `--gcb-probe-repo` with `docker exec <--container> gcb probe`. `--gcb-compose` takes one or more
-files, comma-separated, so a base-plus-overlay deployment is handled.
+files, comma-separated, so a base-plus-overlay deployment is handled. This operation changes only
+the broker service, never `dsh`; changing the socket directory therefore requires
+`deploy.recreate` after restarting `idsh-host`, not `gcb.update`.
 
 `target` (`both` by default, or `container`/`host`) narrows the update to one half — the recovery
 path after a two-phase failure, without rebuilding the other. It still fetches the latest commit, so if

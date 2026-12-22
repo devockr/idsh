@@ -302,7 +302,16 @@ created once by hand, `mkdir -p ~/.local/state/idsh-host/gcb-socket`, together w
 own `log` directory; the pre-flight refuses to remove the deployment when either is missing).
 `gcb` mounts the socket directory read-write and `dsh` mounts it read-only at `/run/git-broker`,
 so recreating or rolling back the deployment keeps the socket that source-root approval checks
-use. `dsh` waits for its socket to be bound — the service's healthcheck is
+use. Keep one value for that directory: put `GCB_SOCKET_DIR` in `.env` (or the deployment's
+environment), point the host broker's `--gcb-socket` at `<GCB_SOCKET_DIR>/broker.sock`, and do not
+mount a second socket directory through a separate Compose override. Broker-driven
+`deploy.recreate`, `deploy.rollback` and `gcb.update` pass the directory of `--gcb-socket` to
+Compose as `GCB_SOCKET_DIR`, so the built-in operations mount the same socket the approval check
+uses. Moving that socket directory is a migration: restart the host broker with the new
+`--gcb-socket` and run a full `deploy.recreate`, which recreates `dsh` and `gcb` against the new
+directory together. A `gcb.update` only recreates `gcb`; it cannot change `dsh`'s mount, so do not
+use it to migrate the socket directory, and recreating only `gcb` after such an update leaves
+`dsh` without Git access. `dsh` waits for its socket to be bound — the service's healthcheck is
 `test -S /run/git-broker/broker.sock`, and `depends_on` uses `service_healthy`. One broker serves the host, so it
 replaces a standalone deployment rather than being added next to one; when the broker is supervised
 elsewhere, drop the service **and `dsh`'s `depends_on` entry** — compose refuses a dependency on a

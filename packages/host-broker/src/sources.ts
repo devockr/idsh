@@ -632,6 +632,14 @@ function git(
 }
 
 /**
+ * Give Compose the same socket directory the host broker approves from, so a broker-driven recreate
+ * or rollback cannot silently fall back to a different bind source.
+ */
+function composeSocketEnv(ctx: OpContext): NodeJS.ProcessEnv {
+  return ctx.gcbSocket === undefined ? {} : { GCB_SOCKET_DIR: path.dirname(ctx.gcbSocket) }
+}
+
+/**
  * Start `docker compose` on the host, detached from this request.
  *
  * A recreate removes and replaces the container the caller runs in, so the request cannot wait for
@@ -664,6 +672,7 @@ async function composeDetached(
       cwd: checkout,
       env: {
         ...process.env,
+        ...composeSocketEnv(ctx),
         ...(uid === undefined ? {} : { UID: String(uid) }),
         ...(gid === undefined ? {} : { GID: String(gid) }),
       },
@@ -1910,6 +1919,7 @@ async function updateBroker(
   const uid = process.getuid?.()
   const gid = process.getgid?.()
   const composeEnv: NodeJS.ProcessEnv = {
+    ...composeSocketEnv(ctx),
     ...(uid === undefined ? {} : { UID: String(uid) }),
     ...(gid === undefined ? {} : { GID: String(gid) }),
   }

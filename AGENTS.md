@@ -128,7 +128,10 @@ rather than joining it — a host-supervised broker is still supported by droppi
 such a deployment keeps IPv4 or supplies its own. The socket directory is host-only,
 `~/.local/state/idsh-host/gcb-socket` unless `GCB_SOCKET_DIR` says otherwise, mounted read-only
 into `dsh` and read-write into `gcb`; the deployment directory is `~/.broker-host` unless
-`GCB_DEPLOY_DIR` says otherwise.
+`GCB_DEPLOY_DIR` says otherwise. Broker-driven Compose calls pass the directory of
+`--gcb-socket` as `GCB_SOCKET_DIR`, so set the same directory in `.env` for manual Compose calls;
+moving that directory is a full `deploy.recreate`, not a GCB-only `gcb.update`, which never
+changes `dsh`'s mounts.
 Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
 `--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
 is configured refuses a resolved path inside the deployment checkout. The startup check compares
