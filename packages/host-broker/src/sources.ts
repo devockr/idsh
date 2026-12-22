@@ -4405,7 +4405,9 @@ async function buildInto(
     const failed =
       rollbackNotes.length > 0
         ? []
-        : await reapImages(ctx, previous, deadline).catch((error: unknown) => [messageOf(error)])
+        : await reapImages(ctx, previous, deadline, attempt).catch((error: unknown) => [
+            messageOf(error),
+          ])
     return { previous, failed, notes }
   } finally {
     if (rootSnapshot !== undefined) {
@@ -4978,6 +4980,7 @@ async function reapImages(
   ctx: OpContext,
   previous: string,
   deadline: number,
+  attempt: string,
 ): Promise<readonly string[]> {
   const timeoutMs = (): number => remaining(deadline)
   const owner = buildOwner(ctx)
@@ -5015,8 +5018,32 @@ async function reapImages(
   }
   const keep = new Set<string>()
   // The image this build produced must survive: losing it loses the `:dev` tag the recreate uses.
-  // When it cannot be resolved, nothing is removed at all rather than guessed at.
-  const built = await imageId(ctx, BUILD_IMAGE, timeoutMs())
+  // Resolve it by its unique attempt label, not by the shared `:dev` tag another broker can move
+  // before the sweep. When it cannot be resolved, nothing is removed at all rather than guessed at.
+  let builtCut = false
+  const builtIds = linesOf(
+    await docker(
+      ctx,
+      [
+        'image',
+        'ls',
+        '--quiet',
+        '--no-trunc',
+        '--filter',
+        `label=${BUILD_ATTEMPT_LABEL}=${attempt}`,
+      ],
+      'head',
+      {
+        stdoutOnly: true,
+        timeoutMs: timeoutMs(),
+        onTruncated: () => {
+          builtCut = true
+        },
+      },
+    ),
+  )
+  const built =
+    !builtCut && builtIds.length === 1 && /^sha256:[0-9a-z]+$/u.test(builtIds[0]) ? builtIds[0] : ''
   if (built === '') {
     return ['the image this build produced could not be resolved, so nothing was removed']
   }

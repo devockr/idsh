@@ -3878,6 +3878,9 @@ esac
     `#!/bin/sh
 echo "$*" >> '${dockerLog}'
 case "$*" in
+  *"image ls --quiet --no-trunc --filter label=idsh.build-attempt="*)
+    printf 'sha256:1111\\n'
+    ;;
   *"image ls --quiet --no-trunc"*)
     printf 'sha256:1111\\nsha256:2222\\nsha256:3333\\n'
     ;;
@@ -5126,7 +5129,11 @@ echo "$*" >> '${dockerLog}'
 case "$1" in
   image)
     case "$2" in
-      ls) printf 'sha256:old1\\nsha256:old2\\n${ROLLBACK_TARGET}\\nsha256:new\\n' ;;
+      ls)
+        case "$*" in
+          *"label=idsh.build-attempt="*) printf 'sha256:new\\n' ;;
+          *) printf 'sha256:old1\\nsha256:old2\\n${ROLLBACK_TARGET}\\nsha256:new\\n' ;;
+        esac ;;
       inspect)
         case "$5" in
           devockr/idsh:dev) echo "sha256:new" ;;
@@ -5184,6 +5191,10 @@ esac
     assert.match(
       docker,
       /image ls --quiet --no-trunc --filter label=idsh\.keep=1 --filter label=idsh\.build-owner=[0-9a-f]{64}/u,
+    )
+    assert.match(
+      docker,
+      /image ls --quiet --no-trunc --filter label=idsh\.build-attempt=[0-9a-f-]+/u,
     )
     assert.match(docker, /image rm sha256:old1/u)
     assert.match(docker, /image rm sha256:old2/u)

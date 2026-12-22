@@ -160,8 +160,11 @@ records the previous image id for `deploy.rollback` only after the dev image is 
 removes every image carrying `idsh.keep=1` and this broker's `idsh.build-owner` label that is
 neither the image it produced, nor the base the dev build starts from, nor that recorded target.
 Images built by another broker on the same daemon, including its active temporary source base,
-are not listed and stay untouched. Images built before the owner label existed are not swept
-either and need manual removal. If the record cannot be written, the build reports that
+are not listed and stay untouched. The image this build produced is kept by its
+`idsh.build-attempt` label rather than by resolving the shared `:dev` tag, so another broker
+moving that tag before the sweep cannot make this build remove its own image. Images built before
+the owner label existed, or under a previous owner after the state directory or socket path
+changed, are not swept and need manual removal. If the record cannot be written, the build reports that
 failure and skips the sweep so the surviving target stays available. A broker stop between tagging
 `:dev` and writing the record is covered by a pending rollback journal, which the next dev build,
 recreate or rollback reconciles after restart; the journal is bound to a build-attempt label on
