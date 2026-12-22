@@ -9,11 +9,13 @@
 # key live elsewhere. The socket directory defaults to `~/.local/state/idsh-host/gcb-socket`;
 # override `GCB_SOCKET_DIR` when it lives elsewhere. It must stay outside the checkout and every
 # dsh-writable mount: dsh mounts it read-only, the broker read-write, and source-root approval checks
-# refuse a socket the dev container can replace. Broker-driven Compose calls pass the directory of
-# the host broker's `--gcb-socket` as `GCB_SOCKET_DIR`, so keep this value and that flag on one
-# directory; moving it requires recreating both dsh and gcb (`deploy.recreate`), never a GCB-only
-# update, which leaves dsh on the old mount. Put `broker.config.yml` in its `config/`
-# subdirectory: that directory is what
+# refuse a socket the dev container can replace. Broker-driven Compose calls pass the directory and
+# basename of the host broker's `--gcb-socket` as `GCB_SOCKET_DIR` and `GCB_SOCKET_FILE` (default
+# `broker.sock`), so keep those values and that flag on one socket. Moving it requires creating the
+# new directory and recreating both dsh and gcb from the channel's Compose files (`deploy.recreate`
+# in dev; the full production project with `docker-compose.prod.yml` in production), never a
+# GCB-only update or a service-filtered recreate, which leave dsh on the old mount. Put
+# `broker.config.yml` in its `config/` subdirectory: that directory is what
 # the sidecar mounts read-only, so the config can be replaced atomically without exposing the key or
 # the person token. A deployment that supervises the broker on the host drops this file — and
 # with it the default network's IPv6 settings below, so such a deployment keeps IPv4 or supplies
@@ -44,9 +46,9 @@ services:
   dsh:
     environment:
       # The broker's socket is a host-only directory mounted read-only below, so dsh can connect
-      # without being able to create, replace or unlink the socket. Fixed, because the mount and
-      # the broker are.
-      - GIT_BROKER_SOCKET=/run/git-broker/broker.sock
+      # without being able to create, replace or unlink the socket. The basename follows the host
+      # broker's `--gcb-socket`, defaulting to `broker.sock`.
+      - GIT_BROKER_SOCKET=/run/git-broker/${GCB_SOCKET_FILE:-broker.sock}
     volumes:
       # Read-only: a container that can replace this socket can answer its own approval checks.
       - type: bind
@@ -78,7 +80,7 @@ services:
     # The socket is bound after the daemon starts and has read its config, so "started" is not
     # enough: dsh waits for this instead, and the entrypoint's own check then sees the socket.
     healthcheck:
-      test: ['CMD-SHELL', 'test -S /run/git-broker/broker.sock']
+      test: ['CMD-SHELL', 'test -S "/run/git-broker/${GCB_SOCKET_FILE:-broker.sock}"']
       interval: 2s
       retries: 15
     # Same uid as dsh, deliberately: the socket is mode 660 owned by this user, so a broker running

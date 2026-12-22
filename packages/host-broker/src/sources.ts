@@ -632,11 +632,17 @@ function git(
 }
 
 /**
- * Give Compose the same socket directory the host broker approves from, so a broker-driven recreate
- * or rollback cannot silently fall back to a different bind source.
+ * Give Compose the same socket directory and basename the host broker approves from, so a
+ * broker-driven recreate or rollback cannot silently fall back to a different bind source.
  */
 function composeSocketEnv(ctx: OpContext): NodeJS.ProcessEnv {
-  return ctx.gcbSocket === undefined ? {} : { GCB_SOCKET_DIR: path.dirname(ctx.gcbSocket) }
+  if (ctx.gcbSocket === undefined) {
+    return {}
+  }
+  return {
+    GCB_SOCKET_DIR: path.dirname(ctx.gcbSocket),
+    GCB_SOCKET_FILE: path.basename(ctx.gcbSocket),
+  }
 }
 
 /**

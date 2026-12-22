@@ -127,11 +127,16 @@ rather than joining it — a host-supervised broker is still supported by droppi
 `dsh`'s `depends_on` entry; that also drops the IPv6 `networks:` settings the overlay carries, so
 such a deployment keeps IPv4 or supplies its own. The socket directory is host-only,
 `~/.local/state/idsh-host/gcb-socket` unless `GCB_SOCKET_DIR` says otherwise, mounted read-only
-into `dsh` and read-write into `gcb`; the deployment directory is `~/.broker-host` unless
-`GCB_DEPLOY_DIR` says otherwise. Broker-driven Compose calls pass the directory of
-`--gcb-socket` as `GCB_SOCKET_DIR`, so set the same directory in `.env` for manual Compose calls;
-moving that directory is a full `deploy.recreate`, not a GCB-only `gcb.update`, which never
-changes `dsh`'s mounts.
+into `dsh` and read-write into `gcb`; the socket file name is `${GCB_SOCKET_FILE:-broker.sock}`;
+the deployment directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Broker-driven
+Compose calls pass the directory and basename of `--gcb-socket` as `GCB_SOCKET_DIR` and
+`GCB_SOCKET_FILE`, so set both in `.env` for manual Compose calls; moving the socket is a full
+migration: create the new directory, restart the host broker with the new `--gcb-socket`, and
+recreate `dsh` and `gcb` together from the channel's Compose files (`deploy.recreate` in dev; the
+full production project with `docker-compose.prod.yml` in production, since `pnpm deploy:prod`
+recreates only `dsh` and `deploy.recreate` merges the dev overlay). Never use a GCB-only
+`gcb.update` or a service-filtered recreate; if the recreate is interrupted after `gcb` moves,
+rerun it or restore the old topology, because image rollback does not move the socket directory.
 Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
 `--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
 is configured refuses a resolved path inside the deployment checkout. The startup check compares
