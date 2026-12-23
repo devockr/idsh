@@ -109,6 +109,8 @@ after(async () => {
 const SMALL_LINE_LIMIT = 10
 const LONG_ROW_CHARS = 40_000
 const OUTPUT_CAP_BYTES = MAX_OUTPUT_BYTES
+const NEAR_CAP_PREFIX_LENGTH = OUTPUT_CAP_BYTES - 3
+const SPLIT_CHAR_PREFIX_LENGTH = OUTPUT_CAP_BYTES - 1
 const MODE_MASK = 0o777
 const SOCKET_MODE = 0o600
 const DIRECTORY_MODE = 0o700
@@ -8584,6 +8586,8 @@ void test('container.file reads one file inside the deployment container as app'
       '  *" realpath "*)',
       '    if [ "$last" = "/home/app/link" ]; then',
       "      printf '/proc/self/environ\\n'",
+      '    elif [ "$last" = "/home/app/sys-link" ]; then',
+      "      printf '/sys/kernel/notes\\n'",
       '    else',
       '      printf \'%s\\n\' "$last"',
       '    fi',
@@ -8594,6 +8598,8 @@ void test('container.file reads one file inside the deployment container as app'
       '      /home/app/wait.fifo) exit 124 ;;',
       "      /home/app/bad) printf '\\377' ;;",
       '      /home/app/bad-big) node -e "process.stdout.write(Buffer.alloc(65536,255))" ;;',
+      '      /home/app/bad-near-cap) node -e "process.stdout.write(Buffer.concat([Buffer.alloc(65533,97),Buffer.from([255]),Buffer.from([98,98,98])]))" ;;',
+      '      /home/app/split-char) node -e "process.stdout.write(Buffer.concat([Buffer.alloc(65535,97),Buffer.from([0xc3,0xa9])]))" ;;',
       '      *) printf \'{"name":"web"}\\n\' ;;',
       '    esac',
       '    ;;',
@@ -8635,13 +8641,18 @@ void test('container.file reads one file inside the deployment container as app'
     assert.equal((big as { truncated?: unknown }).truncated, true)
     assert.equal(Buffer.byteLength(big.result ?? ''), MAX_OUTPUT_BYTES)
 
-    for (const targetPath of ['/proc/self/environ', '/home/app/link']) {
-      const processState = await connection.request({
+    for (const targetPath of [
+      '/proc/self/environ',
+      '/home/app/link',
+      '/sys/kernel/notes',
+      '/home/app/sys-link',
+    ]) {
+      const kernelState = await connection.request({
         op: 'container.file',
         args: { path: targetPath },
       })
-      assert.equal(processState.error?.code, 'bad-argument')
-      assert.match(processState.error?.message ?? '', /process-state/u)
+      assert.equal(kernelState.error?.code, 'bad-argument')
+      assert.match(kernelState.error?.message ?? '', /process- or kernel-state/u)
     }
 
     const fifo = await connection.request({
@@ -8664,6 +8675,22 @@ void test('container.file reads one file inside the deployment container as app'
     })
     assert.equal(invalidBig.error?.code, 'unavailable')
     assert.match(invalidBig.error?.message ?? '', /not valid UTF-8/u)
+
+    const invalidNearCap = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/bad-near-cap' },
+    })
+    assert.equal(invalidNearCap.ok, true, JSON.stringify(invalidNearCap.error))
+    assert.equal((invalidNearCap as { truncated?: unknown }).truncated, true)
+    assert.equal(invalidNearCap.result, 'a'.repeat(NEAR_CAP_PREFIX_LENGTH))
+
+    const splitChar = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/split-char' },
+    })
+    assert.equal(splitChar.ok, true, JSON.stringify(splitChar.error))
+    assert.equal((splitChar as { truncated?: unknown }).truncated, true)
+    assert.equal(splitChar.result, 'a'.repeat(SPLIT_CHAR_PREFIX_LENGTH))
 
     const extra = await connection.request({
       op: 'container.file',

@@ -125,6 +125,8 @@ export interface OpContext {
 /** An answer plus work that must not start until that answer has been written. */
 export interface Execution {
   readonly text: string
+  /** The operation's own bound already cut the source before this text was produced. */
+  readonly truncated?: boolean
   /** Structured preview data, carried beside the human-readable answer. */
   readonly data?: unknown
   /** Reports the tag state when the audit line for this execution cannot be written. */
@@ -613,12 +615,12 @@ const CONTAINER_MIN_TIMEOUT_SECONDS = 0.1
 const CONTAINER_TIMEOUT_EXIT_CODE = 124
 const CONTAINER_KILLED_EXIT_CODE = 137
 
-/** Validate UTF-8 before the broker's output bound can hide an invalid or truncated tail. */
-function decodeContainerFile(bytes: Buffer): string {
+/** Validate the bytes that survive the bound; carry raw truncation separately. */
+function decodeContainerFile(bytes: Buffer): Execution {
   const decoder = new TextDecoder('utf-8', { fatal: true })
   if (bytes.length <= MAX_OUTPUT_BYTES) {
     try {
-      return decoder.decode(bytes)
+      return { text: decoder.decode(bytes) }
     } catch {
       throw new BrokerFault('unavailable', 'file is not valid UTF-8')
     }
@@ -626,8 +628,7 @@ function decodeContainerFile(bytes: Buffer): string {
   const lowest = Math.max(0, MAX_OUTPUT_BYTES - MAX_UTF8_SEQUENCE)
   for (let end = MAX_OUTPUT_BYTES; end > lowest; end -= 1) {
     try {
-      decoder.decode(bytes.subarray(0, end))
-      return bytes.toString('utf8')
+      return { text: decoder.decode(bytes.subarray(0, end)), truncated: true }
     } catch {
       // The output cap may have landed inside a character; try one byte shorter.
     }
@@ -3754,8 +3755,16 @@ export const OPS: readonly OpDefinition[] = [
         { stdoutOnly: true },
       )
       const target = resolved.endsWith('\n') ? resolved.slice(0, -1) : resolved
-      if (target === '/proc' || target.startsWith('/proc/')) {
-        throw new BrokerFault('bad-argument', 'path must not resolve to a process-state path')
+      if (
+        target === '/proc' ||
+        target.startsWith('/proc/') ||
+        target === '/sys' ||
+        target.startsWith('/sys/')
+      ) {
+        throw new BrokerFault(
+          'bad-argument',
+          'path must not resolve to a process- or kernel-state path',
+        )
       }
       // `head -c` stops at the answer bound, so a large file cannot stream through the broker.
       // Reading one byte past the cap lets capOutput report the truncation rather than presenting

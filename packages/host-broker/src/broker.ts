@@ -820,6 +820,7 @@ async function execute(
     definition === undefined ? capOutput(value.text) : capOutput(value.text, definition.keep)
   return {
     ...capped,
+    truncated: value.truncated === true || capped.truncated,
     ...(value.data === undefined ? {} : { data: value.data }),
     ...(value.after === undefined ? {} : { after: value.after }),
     ...(value.auditFailureNote === undefined ? {} : { auditFailureNote: value.auditFailureNote }),
