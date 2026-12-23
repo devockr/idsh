@@ -364,11 +364,15 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
         )
       }
     }
-    // dsh mounts the directory named by the flag. A symlinked socket leaf is rejected by lstat
-    // above, and a symlinked directory exposes the same entries through readdir.
-    const directoryExists = await assertSocketDirectory(requestedSocket)
-    await assertSocketPathParents(requestedSocket, directoryExists)
+    // The broker connects to the resolved endpoint, so validate its directory before the
+    // requested spelling. Checking both rejects a symlink leaf or extra entry in the directory
+    // dsh mounts as well as an alias retarget that leaves the endpoint unvalidated.
+    const directoryExists = await assertSocketDirectory(gcbSocket)
     await assertSocketPathParents(gcbSocket, directoryExists)
+    if (requestedSocket !== gcbSocket) {
+      const requestedDirectoryExists = await assertSocketDirectory(requestedSocket)
+      await assertSocketPathParents(requestedSocket, requestedDirectoryExists)
+    }
   }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,

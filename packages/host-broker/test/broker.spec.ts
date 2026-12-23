@@ -7321,6 +7321,37 @@ void test('--gcb-socket path components must be host-controlled', async () => {
   }
 })
 
+void test('--gcb-socket validates the resolved socket directory', async () => {
+  const host = await fakeHost()
+  const targetDir = path.join(host.root, 'resolved-socket')
+  await mkdir(targetDir)
+  const targetSocket = path.join(targetDir, 'broker.sock')
+  const server = net.createServer()
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(targetSocket, resolve)
+  })
+  try {
+    await chmod(targetDir, GROUP_WRITABLE_DIRECTORY_MODE)
+    const aliasDir = path.join(host.root, 'socket-alias')
+    await mkdir(aliasDir)
+    await symlink(targetSocket, path.join(aliasDir, 'broker.sock'))
+    await assert.rejects(
+      startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: path.join(aliasDir, 'broker.sock'),
+      }),
+      /--gcb-socket directory .*resolved-socket.*must not be group- or world-writable/u,
+    )
+  } finally {
+    await chmod(targetDir, DIRECTORY_MODE)
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+})
+
 void test('--gcb-socket resolution fails closed', async () => {
   const host = await fakeHost()
   const checkout = path.join(host.root, 'checkout')
