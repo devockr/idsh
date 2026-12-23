@@ -638,6 +638,16 @@ const inside = (target, root) => {
         target[prefix.length] === 0x2f
 }
 try {
+  // Match entrypoint.sh's own drop to PUID/PGID, including clearing supplementary groups and
+  // keeping uid 0 when PUID=0. Running as root here lets the helper perform that transition.
+  const uid = Number(process.env.PUID || '1000')
+  const gid = Number(process.env.PGID || '1000')
+  if (!Number.isSafeInteger(uid) || uid < 0 || !Number.isSafeInteger(gid) || gid < 0) {
+    fail(1, 'PUID and PGID must be non-negative integers')
+  }
+  process.setgroups([])
+  process.setgid(gid)
+  process.setuid(uid)
   // The JS realpath implementation decodes symlink targets as UTF-8; native keeps their bytes.
   const target = fs.realpathSync.native(file, { encoding: 'buffer' })
   if (inside(target, '/proc') || inside(target, '/sys')) {
@@ -3777,7 +3787,7 @@ export const OPS: readonly OpDefinition[] = [
   {
     name: 'container.file',
     summary:
-      'Read one file inside the deployment container as the app user, without a shell or arbitrary exec.',
+      'Read one file inside the deployment container as the user dsh runs as, without a shell or arbitrary exec.',
     input: {
       type: 'object',
       properties: {
@@ -3809,8 +3819,9 @@ export const OPS: readonly OpDefinition[] = [
       // and reads one byte past the cap (so capOutput reports truncation, not a full file).
       // The deadline runs inside the container: killing only the host-side docker client leaves a
       // reader blocked on a FIFO behind.
-      // Drop privileges exactly like entrypoint.sh does, so supplementary groups (for example a
-      // deployment's group_add) cannot give this read more authority than dsh itself has.
+      // The helper drops from root to the container's PUID/PGID and clears supplementary groups
+      // itself, matching entrypoint.sh (including PUID=0), so a deployment's group_add cannot give
+      // this read more authority than dsh itself has.
       const deadlineSeconds = Math.max(
         CONTAINER_MIN_TIMEOUT_SECONDS,
         (ctx.execTimeoutMs - CONTAINER_TIMEOUT_MARGIN_MS) / 1000,
@@ -3825,10 +3836,6 @@ export const OPS: readonly OpDefinition[] = [
             '--user',
             '0:0',
             ctx.container,
-            'setpriv',
-            '--reuid=app',
-            '--regid=app',
-            '--clear-groups',
             'timeout',
             '--kill-after=1s',
             `${deadlineSeconds.toFixed(1)}s`,

@@ -8577,13 +8577,16 @@ void test('docker.ps and docker.inspect are read-only projections', async () => 
   }
 })
 
-void test('container.file reads one file inside the deployment container as app', async () => {
+void test('container.file reads one file inside the deployment container as dsh', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
   const calls = path.join(host.root, 'docker-calls')
+  const identityLog = path.join(host.root, 'identity-calls')
+  const identityPreload = path.join(host.root, 'identity-preload.cjs')
   const appRoot = path.join(host.root, 'app')
   await mkdir(path.join(appRoot, '.dsh/profiles/web'), { recursive: true })
   await writeFile(path.join(appRoot, '.dsh/profiles/web/package.json'), '{"name":"web"}\n')
+  await writeFile(path.join(appRoot, 'root-mode'), 'root-mode\n')
   await writeFile(path.join(appRoot, 'big'), Buffer.alloc(LARGE_FILE_BYTES, 0))
   await writeFile(path.join(appRoot, 'bad'), Buffer.from([INVALID_UTF8_BYTE]))
   await writeFile(path.join(appRoot, 'bad-big'), Buffer.alloc(OUTPUT_CAP_BYTES, INVALID_UTF8_BYTE))
@@ -8617,6 +8620,23 @@ void test('container.file reads one file inside the deployment container as app'
   await symlink('/sys/kernel/notes', path.join(appRoot, 'sys-link'))
   execFileSync('mkfifo', [path.join(appRoot, 'wait.fifo')])
   await writeFile(
+    identityPreload,
+    [
+      "const fs = require('node:fs')",
+      `const log = (line) => fs.appendFileSync(${JSON.stringify(identityLog)}, line + '\\n')`,
+      'let uid = 0',
+      'let gid = 0',
+      'let groups = [0]',
+      'process.getuid = () => uid',
+      'process.getgid = () => gid',
+      'process.getgroups = () => groups',
+      "process.setgroups = (next) => { log('groups=' + next.join(',')); groups = next }",
+      "process.setgid = (next) => { log('gid=' + next); gid = next }",
+      "process.setuid = (next) => { log('uid=' + next); uid = next }",
+      '',
+    ].join('\n'),
+  )
+  await writeFile(
     dockerPath,
     [
       '#!/bin/sh',
@@ -8634,7 +8654,12 @@ void test('container.file reads one file inside the deployment container as app'
       'case "$last" in',
       `  /home/app|/home/app/*) mapped="${JSON.stringify(appRoot)}\${last#/home/app}" ;;`,
       'esac',
-      'exec node -e "$script" -- "$mapped"',
+      'puid=1026',
+      'pgid=100',
+      'case "$last" in',
+      '  /home/app/root-mode) puid=0; pgid=0 ;;',
+      'esac',
+      `exec env NODE_OPTIONS="--require=${identityPreload}" PUID="$puid" PGID="$pgid" node -e "$script" -- "$mapped"`,
       '',
     ].join('\n'),
     { mode: 0o755 },
@@ -8655,11 +8680,28 @@ void test('container.file reads one file inside the deployment container as app'
     assert.equal(file.ok, true, JSON.stringify(file.error))
     assert.equal(file.result, '{"name":"web"}\n')
     const recorded = await readFile(calls, 'utf8')
-    assert.match(
-      recorded,
-      /^exec --user 0:0 dsh setpriv --reuid=app --regid=app --clear-groups timeout --kill-after=1s 9\.5s node -e /mu,
-    )
+    assert.match(recorded, /^exec --user 0:0 dsh timeout --kill-after=1s 9\.5s node -e /mu)
     assert.match(recorded, / -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu)
+    assert.deepEqual((await readFile(identityLog, 'utf8')).trim().split('\n'), [
+      'groups=',
+      'gid=100',
+      'uid=1026',
+    ])
+
+    const rootMode = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/root-mode' },
+    })
+    assert.equal(rootMode.ok, true, JSON.stringify(rootMode.error))
+    assert.equal(rootMode.result, 'root-mode\n')
+    assert.deepEqual((await readFile(identityLog, 'utf8')).trim().split('\n'), [
+      'groups=',
+      'gid=100',
+      'uid=1026',
+      'groups=',
+      'gid=0',
+      'uid=0',
+    ])
 
     const big = await connection.request({
       op: 'container.file',
