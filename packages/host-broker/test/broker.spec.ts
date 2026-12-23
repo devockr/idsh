@@ -8579,9 +8579,24 @@ void test('container.file reads one file inside the deployment container as app'
     [
       '#!/bin/sh',
       `printf '%s\n' "$*" >> ${JSON.stringify(calls)}`,
-      'case "$1:$9" in',
-      '  exec:/home/app/big) head -c 70000 /dev/zero ;;',
-      '  exec:*) printf \'{"name":"web"}\\n\' ;;',
+      'for arg in "$@"; do last=$arg; done',
+      'case " $* " in',
+      '  *" realpath "*)',
+      '    if [ "$last" = "/home/app/link" ]; then',
+      "      printf '/proc/self/environ\\n'",
+      '    else',
+      '      printf \'%s\\n\' "$last"',
+      '    fi',
+      '    ;;',
+      '  *" head "*)',
+      '    case "$last" in',
+      '      /home/app/big) head -c 70000 /dev/zero ;;',
+      '      /home/app/wait.fifo) exit 124 ;;',
+      "      /home/app/bad) printf '\\377' ;;",
+      '      /home/app/bad-big) node -e "process.stdout.write(Buffer.alloc(65536,255))" ;;',
+      '      *) printf \'{"name":"web"}\\n\' ;;',
+      '    esac',
+      '    ;;',
       'esac',
       '',
     ].join('\n'),
@@ -8602,9 +8617,14 @@ void test('container.file reads one file inside the deployment container as app'
     })
     assert.equal(file.ok, true, JSON.stringify(file.error))
     assert.equal(file.result, '{"name":"web"}\n')
+    const recorded = await readFile(calls, 'utf8')
     assert.match(
-      await readFile(calls, 'utf8'),
-      /exec --user app dsh head -c 65537 -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu,
+      recorded,
+      /exec --user app dsh realpath -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu,
+    )
+    assert.match(
+      recorded,
+      /exec --user app dsh timeout --kill-after=1s 9\.5s head -c 65537 -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu,
     )
 
     const big = await connection.request({
@@ -8614,6 +8634,36 @@ void test('container.file reads one file inside the deployment container as app'
     assert.equal(big.ok, true, JSON.stringify(big.error))
     assert.equal((big as { truncated?: unknown }).truncated, true)
     assert.equal(Buffer.byteLength(big.result ?? ''), MAX_OUTPUT_BYTES)
+
+    for (const targetPath of ['/proc/self/environ', '/home/app/link']) {
+      const processState = await connection.request({
+        op: 'container.file',
+        args: { path: targetPath },
+      })
+      assert.equal(processState.error?.code, 'bad-argument')
+      assert.match(processState.error?.message ?? '', /process-state/u)
+    }
+
+    const fifo = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/wait.fifo' },
+    })
+    assert.equal(fifo.error?.code, 'timeout')
+    assert.match(fifo.error?.message ?? '', /no answer within/u)
+
+    const invalid = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/bad' },
+    })
+    assert.equal(invalid.error?.code, 'unavailable')
+    assert.match(invalid.error?.message ?? '', /not valid UTF-8/u)
+
+    const invalidBig = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/bad-big' },
+    })
+    assert.equal(invalidBig.error?.code, 'unavailable')
+    assert.match(invalidBig.error?.message ?? '', /not valid UTF-8/u)
 
     const extra = await connection.request({
       op: 'container.file',

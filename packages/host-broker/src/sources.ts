@@ -51,6 +51,7 @@ import {
   MAX_EXEC_BUFFER_BYTES,
   MAX_OUTPUT_BYTES,
   MAX_PATTERN_CHARS,
+  MAX_UTF8_SEQUENCE,
   PREVIEW_DATA_MAX_BYTES,
   RECREATE_POLL_MS,
   RECREATE_WAIT_MS,
@@ -180,6 +181,8 @@ interface RunOptions {
   readonly env?: NodeJS.ProcessEnv
   /** Answer with stdout only; a caller that parses the output must not see compose's warnings. */
   readonly stdoutOnly?: boolean
+  /** Return the raw stdout bytes; only a caller that must validate them before decoding. */
+  readonly raw?: boolean
   /** Called when the program wrote more than the retained window, so the answer is a prefix. */
   readonly onTruncated?: () => void
 }
@@ -215,14 +218,26 @@ function runFixed(
   ctx: OpContext,
   program: string,
   args: readonly string[],
+  options: RunOptions & { readonly raw: true },
+): Promise<Buffer>
+function runFixed(
+  ctx: OpContext,
+  program: string,
+  args: readonly string[],
+  options?: RunOptions,
+): Promise<string>
+function runFixed(
+  ctx: OpContext,
+  program: string,
+  args: readonly string[],
   options: RunOptions = {},
-): Promise<string> {
+): Promise<string | Buffer> {
   const keep = options.keep ?? 'head'
   const timeoutMs = options.timeoutMs ?? ctx.execTimeoutMs
   if (ctx.signal?.aborted === true) {
     return Promise.reject(new BrokerFault('timeout', 'the operation was cancelled'))
   }
-  return new Promise((resolve, reject) => {
+  return new Promise<string | Buffer>((resolve, reject) => {
     let logChain: Promise<unknown> = Promise.resolve()
     const child = spawn(program, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -251,7 +266,7 @@ function runFixed(
       // The answer waits for the log to be complete, so a reader never sees a torn tail.
       void logChain.finally(() => {
         if (failure === undefined) {
-          resolve(buffer.toString('utf8'))
+          resolve(options.raw === true ? buffer : buffer.toString('utf8'))
         } else {
           reject(failure)
         }
@@ -593,6 +608,32 @@ function diskUsage(ctx: OpContext): Promise<string> {
 const MAX_LOG_LINES = 1000
 const DEFAULT_LOG_LINES = 100
 const MAX_CONTAINER_PATH_CHARS = 4096
+const CONTAINER_TIMEOUT_MARGIN_MS = 500
+const CONTAINER_MIN_TIMEOUT_SECONDS = 0.1
+const CONTAINER_TIMEOUT_EXIT_CODE = 124
+const CONTAINER_KILLED_EXIT_CODE = 137
+
+/** Validate UTF-8 before the broker's output bound can hide an invalid or truncated tail. */
+function decodeContainerFile(bytes: Buffer): string {
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  if (bytes.length <= MAX_OUTPUT_BYTES) {
+    try {
+      return decoder.decode(bytes)
+    } catch {
+      throw new BrokerFault('unavailable', 'file is not valid UTF-8')
+    }
+  }
+  const lowest = Math.max(0, MAX_OUTPUT_BYTES - MAX_UTF8_SEQUENCE)
+  for (let end = MAX_OUTPUT_BYTES; end > lowest; end -= 1) {
+    try {
+      decoder.decode(bytes.subarray(0, end))
+      return bytes.toString('utf8')
+    } catch {
+      // The output cap may have landed inside a character; try one byte shorter.
+    }
+  }
+  throw new BrokerFault('unavailable', 'file is not valid UTF-8')
+}
 
 /** Docker names are not allowed to start with an option dash. */
 const DOCKER_CONTAINER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u
@@ -3704,25 +3745,59 @@ export const OPS: readonly OpDefinition[] = [
       if (!path.posix.isAbsolute(file)) {
         throw new BrokerFault('bad-argument', 'path must be absolute')
       }
-      // `head -c` stops at the answer bound, so a large file cannot stream through the broker.
-      // Reading one byte past the cap lets capOutput report the truncation rather than presenting
-      // a file that exactly fills the cap as complete.
-      return docker(
+      // Resolve inside the container first: the shell-free read already takes a path, so a
+      // symlink there must not turn a profile file into a host-visible process environment.
+      const resolved = await docker(
         ctx,
-        [
-          'exec',
-          '--user',
-          'app',
-          ctx.container,
-          'head',
-          '-c',
-          String(MAX_OUTPUT_BYTES + 1),
-          '--',
-          file,
-        ],
+        ['exec', '--user', 'app', ctx.container, 'realpath', '--', file],
         'head',
         { stdoutOnly: true },
       )
+      const target = resolved.endsWith('\n') ? resolved.slice(0, -1) : resolved
+      if (target === '/proc' || target.startsWith('/proc/')) {
+        throw new BrokerFault('bad-argument', 'path must not resolve to a process-state path')
+      }
+      // `head -c` stops at the answer bound, so a large file cannot stream through the broker.
+      // Reading one byte past the cap lets capOutput report the truncation rather than presenting
+      // a file that exactly fills the cap as complete.
+      // The deadline runs inside the container: killing only the host-side docker client leaves a
+      // reader blocked on a FIFO behind.
+      const deadlineSeconds = Math.max(
+        CONTAINER_MIN_TIMEOUT_SECONDS,
+        (ctx.execTimeoutMs - CONTAINER_TIMEOUT_MARGIN_MS) / 1000,
+      )
+      let raw: Buffer
+      try {
+        raw = await runFixed(
+          ctx,
+          ctx.dockerPath,
+          [
+            'exec',
+            '--user',
+            'app',
+            ctx.container,
+            'timeout',
+            '--kill-after=1s',
+            `${deadlineSeconds.toFixed(1)}s`,
+            'head',
+            '-c',
+            String(MAX_OUTPUT_BYTES + 1),
+            '--',
+            target,
+          ],
+          { stdoutOnly: true, raw: true },
+        )
+      } catch (error) {
+        if (
+          error instanceof BrokerFault &&
+          (error.exitCode === CONTAINER_TIMEOUT_EXIT_CODE ||
+            error.exitCode === CONTAINER_KILLED_EXIT_CODE)
+        ) {
+          throw new BrokerFault('timeout', `no answer within ${String(ctx.execTimeoutMs)} ms`)
+        }
+        throw error
+      }
+      return decodeContainerFile(raw)
     },
   },
   {
