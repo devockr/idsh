@@ -112,6 +112,8 @@ const OUTPUT_CAP_BYTES = MAX_OUTPUT_BYTES
 const MODE_MASK = 0o777
 const SOCKET_MODE = 0o600
 const DIRECTORY_MODE = 0o700
+const GROUP_WRITABLE_DIRECTORY_MODE = 0o775
+const STICKY_GROUP_WRITABLE_DIRECTORY_MODE = 0o1775
 
 interface FakeHost {
   root: string
@@ -3093,6 +3095,17 @@ esac
         line.includes('remote set-url origin https://github.com/devockr/idsh.git'),
       ),
     )
+
+    await writeFile(originFile, 'git@github.com:devockr/idsh.git\n')
+    await writeFile(gitLog, '')
+    const third = await connection.request({ op: 'deploy.source', args: { pr: 7 } })
+    assert.equal(third.ok, true, JSON.stringify(third.error))
+    const thirdLines = (await readFile(gitLog, 'utf8')).split('\n')
+    assert.ok(
+      thirdLines.some(line =>
+        line.includes('remote set-url origin git@github.com:devockr/idsh.git'),
+      ),
+    )
   } finally {
     if (previousGitDir === undefined) {
       delete process.env.GIT_DIR
@@ -3222,9 +3235,36 @@ void test('deploy.source and deploy.build report and bind root changes', async t
   )
   const checkout = path.join(host.root, 'checkout')
   await mkdir(checkout)
-  const gcbSocket = path.join(checkout, '.dsh', 'git-broker', 'broker.sock')
-  await mkdir(path.dirname(gcbSocket), { recursive: true })
+  const gcbSocketDir = path.join(host.root, 'gcb-socket')
+  const gcbSocket = path.join(gcbSocketDir, 'broker.sock')
+  await mkdir(gcbSocketDir, { recursive: true })
   const gcbRequests: Record<string, unknown>[] = []
+  const decoyRequests: string[] = []
+  const decoyServer = net.createServer(socket => {
+    decoyRequests.push('request')
+    socket.end(
+      `${JSON.stringify({
+        ok: true,
+        stdout: JSON.stringify({ headRefOid: '0'.repeat(headSha.length), reviews: [] }),
+        stderr: '',
+        exitCode: 0,
+        truncated: false,
+        timedOut: false,
+      })}\n`,
+    )
+  })
+  const decoySocket = path.join(checkout, '.dsh', 'git-broker', 'broker.sock')
+  await mkdir(path.dirname(decoySocket), { recursive: true })
+  await new Promise<void>((resolve, reject) => {
+    decoyServer.once('error', reject)
+    decoyServer.listen(decoySocket, resolve)
+  })
+  t.after(
+    () =>
+      new Promise<void>(resolve => {
+        decoyServer.close(() => resolve())
+      }),
+  )
   const gcbServer = net.createServer(socket => {
     let buffer = ''
     socket.on('data', async (chunk: Buffer) => {
@@ -3282,6 +3322,10 @@ void test('deploy.source and deploy.build report and bind root changes', async t
         gcbServer.close(() => resolve())
       }),
   )
+  const checkoutHop = path.join(checkout, 'gcb-hop')
+  await symlink(gcbSocketDir, checkoutHop)
+  const gcbAlias = path.join(host.root, 'gcb-alias')
+  await symlink(checkoutHop, gcbAlias)
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -3290,7 +3334,12 @@ void test('deploy.source and deploy.build report and bind root changes', async t
     dockerPath,
     gitPath,
     checkout,
+    gcbSocket: path.join(gcbAlias, 'broker.sock'),
   })
+  // The container can replace a link inside checkout after startup. The broker must use the
+  // canonical socket path it validated, not the alias spelling that now leads to the decoy.
+  await unlink(checkoutHop)
+  await symlink(path.dirname(decoySocket), checkoutHop)
   const connection = client(host.socketPath)
   try {
     const preview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
@@ -3836,6 +3885,7 @@ void test('deploy.source and deploy.build report and bind root changes', async t
   } finally {
     connection.close()
     await broker.close()
+    assert.deepEqual(decoyRequests, [])
   }
 })
 
@@ -6184,11 +6234,14 @@ void test('proc.list answers unavailable when /proc is not readable', async () =
 })
 
 /**
- * Runs `work` with a sentinel UID/GID in the environment, so an inherited value cannot pass for
- * one.
+ * Runs `work` with sentinel UID/GID values in the environment, so an inherited value cannot pass
+ * for one.
  */
 async function withAmbientUid<T>(work: () => Promise<T>): Promise<T> {
-  const previous = { uid: process.env['UID'], gid: process.env['GID'] }
+  const previous = {
+    uid: process.env['UID'],
+    gid: process.env['GID'],
+  }
   process.env['UID'] = 'ambient-uid'
   process.env['GID'] = 'ambient-gid'
   try {
@@ -6307,6 +6360,7 @@ async function gcbRig(
     { mode: 0o755 },
   )
   const gcbCheckout = path.join(host.root, 'gcb')
+  const gcbSocket = path.join(host.root, 'gcb-socket', 'broker.sock')
   const deployDir = stub.host === true ? path.join(host.root, '.broker-host') : undefined
   // `c` is not the fake git's commit (`a`), so a pin write is a visible change.
   const oldSha = 'c'.repeat(COMMIT_CHARS)
@@ -6330,6 +6384,7 @@ async function gcbRig(
     dockerPath,
     gitPath,
     gcbCheckout,
+    gcbSocket,
     gcbCompose: gcbComposeFiles.join(','),
     gcbProbeRepo: 'devockr/idsh',
     ...(stub.clientImage === undefined ? {} : { gcbClientImage: stub.clientImage }),
@@ -7057,6 +7112,349 @@ void test('an empty compose list is refused at boot', async () => {
     }),
     /--gcb-compose needs at least one file/u,
   )
+})
+
+void test('--gcb-socket must stay outside the deployment checkout', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  for (const empty of ['', '   ']) {
+    await assert.rejects(
+      startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: empty,
+      }),
+      /--gcb-socket must be a non-empty path/u,
+    )
+  }
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(checkout, '.dsh', 'git-broker', 'broker.sock'),
+    }),
+    /must not be inside the deployment checkout/u,
+  )
+  const outside = path.join(host.root, 'outside-socket')
+  await mkdir(outside)
+  const escaped = path.join(checkout, 'gcb-socket')
+  await symlink(outside, escaped)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(escaped, 'broker.sock'),
+    }),
+    /must not be inside the deployment checkout/u,
+  )
+  const dshState = path.join(checkout, '.dsh')
+  await mkdir(dshState)
+  const alias = path.join(host.root, 'checkout-alias')
+  await symlink(dshState, alias)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(alias, 'broker.sock'),
+    }),
+    /must not be inside the deployment checkout/u,
+  )
+  const realCheckout = path.join(host.root, 'real-checkout')
+  await mkdir(realCheckout)
+  const checkoutLink = path.join(host.root, 'checkout-link')
+  await symlink(realCheckout, checkoutLink)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout: checkoutLink,
+      gcbSocket: path.join(realCheckout, 'broker.sock'),
+    }),
+    /must not be inside the deployment checkout/u,
+  )
+})
+
+void test('--gcb-socket directory must contain only the socket', async () => {
+  const host = await fakeHost()
+  const socketDir = path.join(host.root, 'gcb-socket')
+  await mkdir(socketDir)
+  await writeFile(path.join(socketDir, 'app.pem'), 'secret')
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      gcbSocket: path.join(socketDir, 'broker.sock'),
+    }),
+    /--gcb-socket directory .* must contain only broker\.sock; dsh mounts the directory read-only/u,
+  )
+  await rm(path.join(socketDir, 'app.pem'))
+  await writeFile(path.join(socketDir, 'broker.sock'), 'not a socket')
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      gcbSocket: path.join(socketDir, 'broker.sock'),
+    }),
+    /--gcb-socket .* must be a socket; dsh mounts the directory read-only/u,
+  )
+  await rm(path.join(socketDir, 'broker.sock'))
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    gcbSocket: path.join(socketDir, 'broker.sock'),
+  })
+  await broker.close()
+  await chmod(socketDir, GROUP_WRITABLE_DIRECTORY_MODE)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      gcbSocket: path.join(socketDir, 'broker.sock'),
+    }),
+    /--gcb-socket directory .* must not be group- or world-writable/u,
+  )
+  await chmod(socketDir, DIRECTORY_MODE)
+  const targetDir = path.join(host.root, 'socket-target')
+  await mkdir(targetDir)
+  const targetSocket = path.join(targetDir, 'broker.sock')
+  const targetServer = net.createServer()
+  await new Promise<void>((resolve, reject) => {
+    targetServer.once('error', reject)
+    targetServer.listen(targetSocket, resolve)
+  })
+  const linkedDir = path.join(host.root, 'socket-linked')
+  await mkdir(linkedDir)
+  await symlink(targetSocket, path.join(linkedDir, 'broker.sock'))
+  let started: RunningBroker | undefined
+  try {
+    await assert.rejects(async () => {
+      started = await startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: path.join(linkedDir, 'broker.sock'),
+      })
+    }, /--gcb-socket .* must be a socket; dsh mounts the directory read-only/u)
+  } finally {
+    await started?.close()
+    await new Promise<void>(resolve => targetServer.close(() => resolve()))
+  }
+})
+
+void test('--gcb-socket path components must be host-controlled', async () => {
+  const host = await fakeHost()
+  const parent = path.join(host.root, 'shared')
+  const socketDir = path.join(parent, 'gcb-socket')
+  await mkdir(parent)
+  await mkdir(socketDir, { mode: DIRECTORY_MODE })
+  await chmod(parent, GROUP_WRITABLE_DIRECTORY_MODE)
+  try {
+    await assert.rejects(
+      startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: path.join(socketDir, 'broker.sock'),
+      }),
+      /--gcb-socket path component .* must not be group- or world-writable/u,
+    )
+    const stickyParent = path.join(host.root, 'sticky')
+    await mkdir(stickyParent)
+    await chmod(stickyParent, STICKY_GROUP_WRITABLE_DIRECTORY_MODE)
+    try {
+      await assert.rejects(
+        startBroker({
+          socketPath: host.socketPath,
+          auditPath: host.auditPath,
+          logDir: host.logDir,
+          procDir: host.procDir,
+          gcbSocket: path.join(stickyParent, 'gcb-socket', 'broker.sock'),
+        }),
+        /--gcb-socket path component .* must not be group- or world-writable/u,
+      )
+    } finally {
+      await chmod(stickyParent, DIRECTORY_MODE)
+    }
+    const existingStickyParent = path.join(host.root, 'sticky-existing')
+    await mkdir(existingStickyParent)
+    await mkdir(path.join(existingStickyParent, 'gcb-socket'), { mode: DIRECTORY_MODE })
+    await chmod(existingStickyParent, STICKY_GROUP_WRITABLE_DIRECTORY_MODE)
+    let accepted: RunningBroker | undefined
+    try {
+      accepted = await startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: path.join(existingStickyParent, 'gcb-socket', 'broker.sock'),
+      })
+    } finally {
+      await accepted?.close()
+      await chmod(existingStickyParent, DIRECTORY_MODE)
+    }
+  } finally {
+    await chmod(parent, DIRECTORY_MODE)
+  }
+})
+
+void test('--gcb-socket validates the resolved socket directory', async () => {
+  const host = await fakeHost()
+  const targetDir = path.join(host.root, 'resolved-socket')
+  await mkdir(targetDir)
+  const targetSocket = path.join(targetDir, 'broker.sock')
+  const server = net.createServer()
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(targetSocket, resolve)
+  })
+  try {
+    await chmod(targetDir, GROUP_WRITABLE_DIRECTORY_MODE)
+    const aliasDir = path.join(host.root, 'socket-alias')
+    await mkdir(aliasDir)
+    await symlink(targetSocket, path.join(aliasDir, 'broker.sock'))
+    await assert.rejects(
+      startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: path.join(aliasDir, 'broker.sock'),
+      }),
+      /--gcb-socket directory .*resolved-socket.*must not be group- or world-writable/u,
+    )
+  } finally {
+    await chmod(targetDir, DIRECTORY_MODE)
+    await new Promise<void>(resolve => server.close(() => resolve()))
+  }
+})
+
+void test('--gcb-socket resolution fails closed', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const blocked = path.join(host.root, 'blocked')
+  await writeFile(blocked, '')
+  const blockedAlias = path.join(host.root, 'blocked-alias')
+  await symlink(blocked, blockedAlias)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(blockedAlias, 'broker.sock'),
+    }),
+    /--gcb-socket could not be resolved: .*ENOTDIR/u,
+  )
+  const dangling = path.join(host.root, 'dangling')
+  await symlink(path.join(host.root, 'missing'), dangling)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      checkout,
+      gcbSocket: path.join(dangling, 'broker.sock'),
+    }),
+    /--gcb-socket could not be resolved: .*ENOENT/u,
+  )
+  const trusted = path.join(host.root, 'trusted')
+  await mkdir(trusted)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    checkout,
+    gcbSocket: path.join(trusted, 'broker.sock'),
+  })
+  await broker.close()
+})
+
+void test('a source-root build without --gcb-socket fails closed', async () => {
+  const host = await fakeHost()
+  const gitPath = path.join(host.root, 'git')
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(dockerPath, '#!/bin/sh\nexit 99\n', { mode: 0o755 })
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+case "$*" in
+  *"ls-remote origin refs/heads/*"*)
+    printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+    ;;
+  *"ls-remote origin refs/pull/82/head"*)
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
+    ;;
+  *"diff --name-only --no-renames"*) printf 'Dockerfile.dev\\0' ;;
+  *"remote get-url origin"*) echo 'https://github.com/devockr/idsh.git' ;;
+  *"ls-tree"*Dockerfile.dev*) printf '100644 blob\\n' ;;
+  *"ls-tree"*Dockerfile*) printf '100644 blob\\n' ;;
+  *" clone "*)
+    for last; do :; done
+    mkdir -p "$last"
+    ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    gitPath,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    if (typeof previewId !== 'string') {
+      throw new Error('the preview did not return an identity')
+    }
+    const built = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId },
+    })
+    assert.equal(built.ok, false)
+    assert.equal(built.error?.code, 'unavailable')
+    assert.match(built.error?.message ?? '', /requires --gcb-socket/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
 })
 
 void test('deploy.main removes nothing when it cannot resolve the image it built', async () => {

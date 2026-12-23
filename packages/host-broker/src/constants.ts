@@ -177,6 +177,9 @@ export const INTAKE_QUEUE_LIMIT = 16
 /** Directory permission bits that let someone else replace what is inside. */
 export const FORBIDDEN_DIRECTORY_BITS = 0o022
 
+/** Sticky parents such as `/tmp` keep other users from replacing the socket directory. */
+export const STICKY_DIRECTORY_BIT = 0o1000
+
 /** Files the broker writes — the audit log — are readable by their owner only. */
 export const FILE_MODE = 0o600
 

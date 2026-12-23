@@ -241,11 +241,18 @@ temporary base from the source's `Dockerfile` and then `:dev`, leaving `:base` a
 deployment untouched; the confirmation names that those root files run as root when the image
 starts. A source-root dev build also requires an approving review from a repository owner, member
 or collaborator on the PR's current head, verified by the broker through the host-side gcb socket
-at the checkout's `.dsh/git-broker/broker.sock`, using each reviewer's latest review and the
-checkout's origin. Hardening that endpoint is tracked separately. The temporary base is labelled for
-the next image sweep, and the build result reports cleanup failures. Selecting the source root
+at a socket explicitly configured with `--gcb-socket`, outside the deployment checkout and every
+dsh-writable mount, with host-controlled parent components (the startup check compares paths with
+`--checkout` and checks ownership and permissions but cannot inspect mount permissions), using each
+reviewer's latest review and the checkout's origin. The temporary base is
+labelled for the next image sweep, and the build result reports
+cleanup failures. Selecting the source root
 always rebuilds the temporary base, replacing the previous dev-root-only path without a base
-rebuild. Base, published and
+rebuild. The deployment's gcb configuration must deny `pr:review` approve for the repository
+(nested YAML `actions` → `pr:review` → `denyApprove`, top-level or under `hosts.<host>`) on both
+the socket daemon and `gcb host`; otherwise an agent inside dsh can submit the approving review
+through a gcb person route. Both processes must run a gcb build that supports the field.
+Base, published and
 `deploy.main` builds always use main's root. The preview reports `sourceRootIncludesBase`; the
 plugin must acknowledge it with the internal `rootIncludesBase` argument, so an older plugin's
 confirmation cannot silently trigger a base rebuild. Without that choice, the preview and build

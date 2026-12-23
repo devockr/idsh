@@ -70,6 +70,12 @@ export interface OpContext {
   readonly checkout?: string
   /** The credential broker's checkout; `gcb.update` pulls it and rebuilds from it. */
   readonly gcbCheckout?: string
+  /**
+   * Host-side gcb socket for source-root approval checks. It must live outside the deployment
+   * checkout, which the dev container can write; it is deliberately not derived from the dsh state
+   * directory.
+   */
+  readonly gcbSocket?: string
   /** The host broker's own directory: `app.ref`, its pid file and the staged export. */
   readonly gcbDeployDir?: string
   /** Whether `gcb.update` also moves the host-supervised broker to the same commit. */
@@ -1069,7 +1075,7 @@ const MAX_LINK_HOPS = 16
  * below it, because a cleaned `lib/` must not turn a symlinked checkout into "outside the
  * checkout".
  */
-async function realOrResolved(value: string, hops = 0): Promise<string> {
+export async function realOrResolved(value: string, hops = 0): Promise<string> {
   const resolved = path.resolve(value)
   const missing: string[] = []
   let head = resolved
@@ -1113,6 +1119,30 @@ async function danglingTarget(value: string): Promise<string | undefined> {
   } catch {
     return undefined
   }
+}
+
+/**
+ * Resolve a configured socket path through its nearest existing ancestor. A missing socket leaf is
+ * expected before gcb starts; any other resolution error fails closed.
+ */
+export async function resolveSocketPath(value: string): Promise<string> {
+  const resolved = path.resolve(value)
+  const missing: string[] = []
+  let head = resolved
+  for (;;) {
+    try {
+      await lstat(head)
+      break
+    } catch (error) {
+      const parent = path.dirname(head)
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' || parent === head) {
+        throw error
+      }
+      missing.push(path.basename(head))
+      head = parent
+    }
+  }
+  return path.join(await realpath(head), ...missing.toReversed())
 }
 
 /**
@@ -4192,6 +4222,13 @@ function resolvePreviewOrigin(origin: string, checkout: string): string {
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(value)) {
     return value
   }
+  // Git's SCP-like syntax (`git@github.com:owner/repo.git`) has no URL scheme. Git itself
+  // treats a colon before any slash as a remote, so resolving it against the checkout would
+  // point the preview fetch at a local path that does not exist.
+  const colon = value.indexOf(':')
+  if (colon > 0 && !value.slice(0, colon).includes('/')) {
+    return value
+  }
   return path.resolve(checkout, value)
 }
 
@@ -4617,7 +4654,13 @@ async function requireHumanApproval(
       'a source-root dev build requires a GitHub origin to verify the PR approval',
     )
   }
-  const socketPath = path.join(requireCheckout(ctx), '.dsh', 'git-broker', 'broker.sock')
+  const socketPath = ctx.gcbSocket
+  if (socketPath === undefined) {
+    throw new BrokerFault(
+      'unavailable',
+      'a source-root dev build requires --gcb-socket pointing to a host-only gcb socket outside the deployment checkout; main-root builds do not need it',
+    )
+  }
   let view: Record<string, unknown>
   try {
     view = await gcbPrView(socketPath, repo, pr, deadline)

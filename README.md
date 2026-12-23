@@ -79,7 +79,12 @@ or a build's log there — a deployment that looks healthy until the first opera
    ```sh
    cp docker-compose.example.yml docker-compose.yml
    pnpm install --frozen-lockfile
-   mkdir -p .dsh/git-broker ~/.broker-host/log ~/.broker-host/user.refresh.lock   # socket dir, log and token lock
+   mkdir -p .dsh ~/.broker-host/log ~/.broker-host/user.refresh.lock
+   install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"
+   # .dsh: dsh state; the socket directory is host-only, owner-only and dedicated to the socket
+   # (dsh mounts it read-only); every parent directory must be host-controlled and outside every
+   # dsh-writable mount. Export GCB_SOCKET_DIR before this line and repeat it in .env if you use a
+   # custom directory.
    # the broker container needs its config and key in ~/.broker-host first:
    #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own
@@ -106,13 +111,16 @@ or a build's log there — a deployment that looks healthy until the first opera
    images (`:dev` here;
    `docker-compose.prod.yml` is the pinned production pair). **Running the broker in
    its container is the recommended shape** — one definition, one lifecycle with the
-   deployment, and the socket shared through the state directory. A host-supervised
+   deployment, and the socket in a host-only directory
+   (`~/.local/state/idsh-host/gcb-socket`, unless `GCB_SOCKET_DIR` says otherwise) that
+   `gcb` mounts read-write and `dsh` mounts read-only. A host-supervised
    broker is still supported: drop the broker file — and with it the IPv6 network
-   settings it carries — **bind-mount its socket directory into the container** (the
-   template already mounts the state directory, `./.dsh:/home/app/.dsh`, so a socket
-   under `.dsh/git-broker` needs no extra volume) and set `GIT_BROKER_SOCKET` to the
-   path **inside the container** (`/home/app/.dsh/git-broker/broker.sock`), not the
-   host's. `entrypoint.sh` runs `gcb setup` only when that path exists.
+   settings it carries — **bind-mount its host-only socket directory read-only into the
+   container** (`- ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro`)
+   and set `GIT_BROKER_SOCKET` to the path **inside the container**
+   (`/run/git-broker/broker.sock`), not the host's. Keep that directory outside the
+   checkout and every dsh-writable mount; `entrypoint.sh` runs `gcb setup` only when
+   that path exists.
 
    This command is the **dev channel**, which is why its broker image is inline: a
    long-lived deployment pins both images in `.env` instead (`IDSH_IMAGE` and
@@ -199,10 +207,12 @@ Ports and volumes:
 - Add the rest yourself, for example `./workspace:/home/app/Workspaces` for a
   workspace or `./ssh:/home/app/.ssh` for an ssh config. The template deliberately
   prescribes none.
-- `/srv/git-broker-socket:/run/git-broker` — optional: the host credential broker's socket
-  directory. It is the one mount that replaces a GitHub token in this container — see
+- `${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro` — optional: the
+  host credential broker's host-only socket directory, mounted read-only. It is the one mount that
+  replaces a GitHub token in this container — see
   [GitHub without a token in the container](#github-without-a-token-in-the-container) for why, and
-  for the two variables that go with it.
+  for the two variables that go with it. `docker-compose.broker.yml` adds this mount for the
+  containerized broker and mounts the same directory read-write in `gcb`.
 
 ## GitHub without a token in the container
 
@@ -255,8 +265,30 @@ environment:
   - GIT_BROKER_SOCKET=/run/git-broker/broker.sock
   - GIT_BROKER_REQUIRE=1 # fail closed instead of falling back to another helper
 volumes:
-  - /srv/git-broker-socket:/run/git-broker
+  - ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro
 ```
+
+Keep that directory outside the checkout and every dsh-writable mount: source-root approval checks
+refuse a socket inside the checkout, and the startup check cannot inspect bind mounts. The broker
+overlay supplies this mount and `GIT_BROKER_SOCKET` for the containerized broker; add them to your
+own compose file only when the broker is supervised on the host.
+
+Source-root dev builds require an approving review from a repository owner, member or collaborator
+on the PR's current head, read through the host-side gcb socket (`--gcb-socket`); main-root builds
+do not require gcb. The deployment's gcb configuration must also deny `pr:review` approve for the
+deployment repository, so a route inside dsh cannot submit that approval itself. Use nested YAML in
+the credential broker's configuration (top-level `actions`, or under `hosts.<host>`):
+
+```yaml
+actions:
+  pr:review:
+    denyApprove:
+      - owner/repo
+```
+
+Both the socket daemon and `gcb host` must run a gcb build that supports the field; an older
+process accepts the config but ignores it. See the credential broker's README for the policy and
+its tests.
 
 The socket is owned by the broker's user and is not world-writable, so `PUID`/`PGID` must be the
 uid/gid the broker runs as — a directory ACL does not help, since access is checked on the socket
@@ -285,14 +317,59 @@ form there.
 For development, the dev image carries the broker's **local** client build
 (`code-vaults/gcb-client:dev`, built from that checkout), and `docker-compose.broker.yml` defines the
 broker as the `gcb` service (its image comes from `GCB_IMAGE`: `code-vaults/gcb-host:dev` from that
-checkout here, or a pinned `sha-<commit>`/`<version>` for a long-lived deployment), against the same socket directory
-(`.dsh/git-broker` — created once by hand, `mkdir -p .dsh/git-broker`, together with the broker's
-own `log` directory; the pre-flight refuses to remove the deployment when either is missing), and
-`dsh` waits for its socket to be bound — the service's healthcheck is
-`test -S /run/git-broker/broker.sock`, and `depends_on` uses `service_healthy`. One broker serves the host, so it
-replaces a standalone deployment rather than being added next to one; when the broker is supervised
-elsewhere, drop the service **and `dsh`'s `depends_on` entry** — compose refuses a dependency on a
-service that is not defined.
+checkout here, or a pinned `sha-<commit>`/`<version>` for a long-lived deployment). The socket lives
+in a host-only directory (`${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}`) that `gcb`
+mounts read-write and `dsh` mounts read-only at `/run/git-broker`. Keep it outside the checkout and
+every dsh-writable mount, and dedicated to the socket: dsh mounts the whole directory read-only.
+Create it by hand with `install -d -m 700` using the exported
+`GCB_SOCKET_DIR` (a `.env` entry only feeds Compose); keep it writable only by the owner, not
+group- or world-writable. Every parent path component must also be host-controlled—owned by the
+gcb user or root, and not group- or world-writable unless it is a sticky directory such as
+`/tmp` that already contains the owned socket directory; a missing component beneath a group- or
+world-writable parent is refused—so no other host user can rename the directory and replace the
+socket. Keep the whole path
+outside every dsh-writable mount. The pre-flight refuses to remove the
+deployment when the socket or log directory is missing. The shared overlay's socket name is always
+`broker.sock`, because the gcb sidecar binds `/run/git-broker/broker.sock`. Point the host broker's
+`--gcb-socket` at `<GCB_SOCKET_DIR>/broker.sock`, and put `GCB_SOCKET_DIR` in `.env` or the
+deployment environment for every Compose call. When the host broker is started with
+`--gcb-socket`, it refuses a directory holding anything other than the socket named by that flag,
+an entry of that name that is not a socket, a directory or parent owned by another user, or
+group- or world-writable permissions on the directory or a non-sticky parent, or a missing
+component beneath a group- or world-writable parent; it cannot inspect Compose mounts, so a
+Compose-only deployment must keep the directory dedicated itself.
+
+Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
+directory (`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as,
+with every parent component host-controlled and outside every dsh-writable mount),
+put the same value in `.env`,
+update or unset `GCB_SOCKET_DIR` in the environment or unit that starts the host broker (its
+environment is passed to Compose and overrides `.env`), restart it with the new `--gcb-socket`, and
+recreate `dsh` and `gcb` together. Keep the host socket path within the Unix-socket pathname limit
+(about 107 bytes). In the dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and
+recreates the whole project); keep `GCB_IMAGE` set in the broker's environment or `.env`
+(`code-vaults/gcb-host:dev` from that checkout), or Compose cannot resolve the gcb image. In
+production recreate the full project with `docker-compose.prod.yml`
+— `pnpm deploy:prod` recreates only `dsh`, and `deploy.recreate` always merges the dev overlay and
+runs `:dev`:
+
+```sh
+env UID="$(id -u)" GID="$(id -g)" docker compose \
+  -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
+  up -d --no-build --force-recreate --remove-orphans
+```
+
+With a host-supervised broker (no `docker-compose.broker.yml` in the checkout), restart it with the
+new socket and recreate `dsh`; a custom socket basename is allowed there. Set `GIT_BROKER_SOCKET` to
+that same in-container path (for example `/run/git-broker/approval.sock`) before recreating `dsh`,
+or `gcb setup` will skip the missing socket. Never migrate with `gcb.update` or another
+service-filtered recreate: it leaves `dsh` and `gcb` on different socket directories. If a full
+recreate fails or is interrupted after `gcb` moved, rerun it (or restore the old directory and
+topology); an image rollback does not move the socket directory back. One broker serves the host,
+so it replaces a standalone deployment rather than being added next to one; when the broker is
+supervised elsewhere, drop the service **and `dsh`'s `depends_on` entry** — compose refuses a
+dependency on a service that is not defined. `dsh` otherwise waits for the containerized broker's
+healthcheck (`service_healthy`) to see the socket before starting.
 
 ## Releasing
 

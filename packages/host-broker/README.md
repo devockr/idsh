@@ -15,21 +15,69 @@ idsh-host --socket <path> --audit <path> [--log-dir <dir>] [--proc-dir <dir>]
            [--container <name>] [--docker <path>] [--git <path>]
            [--ip <path>] [--ss <path>] [--pnpm <path>] [--npm <path>] [--checkout <dir>]
            [--gcb-checkout <dir>] [--gcb-compose <file>] [--gcb-probe-repo <owner/name>]
+           [--gcb-socket <path>]
 ```
 
 Both paths belong **outside every bind mount**, and the host's scheduler is what keeps the process
 alive:
 
-Source-root dev builds read PR approvals through the host-side gcb socket at
-`<checkout>/.dsh/git-broker/broker.sock`. Main-root builds do not need gcb. Endpoint hardening is
-tracked separately (see #185).
+A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
+approvals. Keep that socket outside every dsh-writable mount, for example in a dedicated
+subdirectory of the host-broker's state directory; run gcb with its socket in a host-only directory
+(mount it read-only into dsh if the container needs it for git or forge access) and pass the host
+path here. dsh mounts the whole socket directory read-only, so keep it dedicated to the socket:
+when `--gcb-socket` is set, startup refuses any other entry, a non-socket entry with that name, or
+group- or world-writable directory permissions; Compose's own mount is not inspected by that check.
+Every parent path component must be host-controlled—owned by the gcb user or root, and not group-
+or world-writable unless it is a sticky directory such as `/tmp` that already contains the owned
+socket directory—and outside every dsh-writable mount, so no other host user can rename the
+directory and replace the socket. The startup check also refuses a path component owned by another
+user, a non-sticky group-/world-writable parent, or a missing component beneath a group- or
+world-writable parent.
+When `--checkout` is configured, a path inside
+the deployment checkout is refused at startup; the check compares resolved paths against `--checkout`
+and cannot inspect bind mounts, so the operator must keep the socket outside every dsh-writable
+mount. Source-root builds fail closed when the option is absent. Main-root builds do not require
+gcb.
+
+For example, give gcb a host-only socket directory such as
+`~/.local/state/idsh-host/gcb-socket` by mounting it at `/run/git-broker` in the gcb service, mount
+that directory **read-only** at `/run/git-broker` in dsh, set
+`GIT_BROKER_SOCKET=/run/git-broker/broker.sock` for dsh, and start `idsh-host` with
+`--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
+that socket but cannot create, replace or unlink it. Keep every parent directory of the socket path
+owned by the gcb user or root, not group- or world-writable unless sticky and already containing
+the socket directory, and outside every dsh-writable mount. Pointing `--gcb-socket` at a socket inside
+the checkout, including `.dsh/git-broker`, is refused rather than trusted. Broker-driven Compose
+operations and manual Compose calls read `GCB_SOCKET_DIR` from the deployment's `.env` or
+environment; `--gcb-socket` does not set it. Keep that value on the same directory instead of
+mounting a second socket directory through a separate override. The shared overlay always uses the
+socket name `broker.sock`, because the gcb sidecar configuration binds
+`/run/git-broker/broker.sock`; a host-supervised broker without the overlay may use any name, so
+point `GIT_BROKER_SOCKET` at that same in-container path (for example
+`/run/git-broker/approval.sock`) so `gcb setup` finds it. Moving the socket is a full-deployment
+migration: export `GCB_SOCKET_DIR` in the shell and create the new directory (`install -d -m 700
+"$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it owned and writable only by the
+user gcb runs as (not group- or world-writable), with every parent path component host-controlled
+and outside every dsh-writable mount, put the same value in `.env`, update or unset
+`GCB_SOCKET_DIR` in the environment or unit that starts
+`idsh-host` (broker-driven Compose inherits that environment, which overrides `.env`), restart
+`idsh-host` with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's
+Compose files. Keep the host socket path within the Unix-socket pathname limit (about 107 bytes). In
+dev, `deploy.recreate` does that, with `GCB_IMAGE` set in the broker's environment or `.env`
+(`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image; in production,
+recreate the full project with `docker-compose.prod.yml` (the deployment README gives the command),
+because `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev overlay and
+runs `:dev`. Never use `gcb.update` or a service-filtered recreate for a migration. If the recreate
+fails or is interrupted after `gcb` moved, rerun it (or restore the old directory and topology); an
+image rollback does not move the socket directory back.
 
 A user unit, so the broker runs as the same uid the socket is for:
 
 ```ini
 # ~/.config/systemd/user/idsh-host.service
 [Service]
-ExecStart=%h/.local/bin/idsh-host --socket %h/.local/state/idsh-host/host.sock --audit %h/.local/state/idsh-host/audit.jsonl --checkout %h/Workspaces/idsh
+ExecStart=%h/.local/bin/idsh-host --socket %h/.local/state/idsh-host/host.sock --audit %h/.local/state/idsh-host/audit.jsonl --checkout %h/Workspaces/idsh --gcb-socket %h/.local/state/idsh-host/gcb-socket/broker.sock
 Restart=always
 RestartSec=3
 
@@ -197,12 +245,19 @@ is the mode; the plugin returns the internal `rootIncludesBase: true` acknowledg
 chosen source root, and the broker refuses a source-root request without it, so an older plugin's
 "base image is not rebuilt" confirmation cannot silently trigger a base rebuild. A source-root dev build also requires an approving review on the
 PR's current head from a repository `OWNER`, `MEMBER` or `COLLABORATOR` (bot logins and other
-associations do not count); the broker verifies it through the host-side `gcb` socket at
-`<checkout>/.dsh/git-broker/broker.sock`, uses each reviewer's latest review, and resolves the
+associations do not count); the broker verifies it through the explicit host-side `gcb` socket
+(`--gcb-socket`), not through a socket inside the deployment checkout — the startup check compares
+resolved paths against `--checkout` and cannot inspect bind mounts, so the operator must keep the
+socket outside every dsh-writable mount — uses each reviewer's latest review, and resolves the
 repository only from a validated GitHub `origin` host.
 Approval replies are capped at 1 MiB and the query has a 30-second bound; the gcb action's exit
 code, timeout and truncation are checked before its JSON is trusted, and a query that exceeds the
 bound is reported as a timeout.
+The deployment's gcb configuration must deny `pr:review` approve for the repository
+(nested YAML `actions` → `pr:review` → `denyApprove`, top-level or under `hosts.<host>`) on both
+the socket daemon and `gcb host`; a person route reachable from dsh could otherwise submit the
+approving review this check trusts. Both processes must run a gcb build that supports the field; an
+older process accepts the config but ignores it.
 A `sha`-only source-root build is refused because it has no PR to approve. A missing, mismatched, or already consumed
 preview identity is refused, and a source-root build is refused when the source deletes
 `Dockerfile` or `Dockerfile.dev`. The preview text names the pinned source and main commits (`source <sha>; main
@@ -276,8 +331,11 @@ recreate will not return to the old one. When it did go back, recreate that one 
 when it started) and `up -d --no-deps --no-build --pull never <--gcb-service>`,
 run from `--gcb-checkout`, where `gcb.update` runs compose, so a relative `COMPOSE_ENV_FILES`
 resolves the same (`.env` comes from the first `-f` file's directory either way) — and with the
-environment it used (the compose file needs `GCB_IMAGE`, and `UID`/`GID` for the broker's user).
-A retry rebuilds the daemon image and replaces the tag again.
+environment it used (the compose file needs `GCB_IMAGE`, `UID`/`GID` for the broker's user, and
+`GCB_SOCKET_DIR` in the environment or deployment `.env` when the overlay is used). That
+single-service recovery assumes the mount topology did not change: moving the socket directory still
+requires recreating both `dsh` and `gcb` from the channel's Compose files. A retry rebuilds the
+daemon image and replaces the tag again.
 `deploy.build` reads the default `code-vaults/gcb-client:dev` tag, so a client built under another
 tag has to be retagged to that default before the dev image picks it up.
 
@@ -285,7 +343,10 @@ With `--gcb-host` it pins the host-supervised broker (`--gcb-deploy-dir`, defaul
 `$HOME/.broker-host`) to the commit, restarts it and waits until it has staged that commit; then it
 recreates only `--gcb-service` (default `gcb`) with `--no-build --pull never --wait` and probes
 `--gcb-probe-repo` with `docker exec <--container> gcb probe`. `--gcb-compose` takes one or more
-files, comma-separated, so a base-plus-overlay deployment is handled.
+files, comma-separated, so a base-plus-overlay deployment is handled. This operation changes only
+the broker service, never `dsh`; moving the socket directory requires recreating `dsh` and `gcb`
+together from the channel's Compose files after restarting `idsh-host` (dev `deploy.recreate`;
+production the full production project, not `pnpm deploy:prod`), not `gcb.update`.
 
 `target` (`both` by default, or `container`/`host`) narrows the update to one half — the recovery
 path after a two-phase failure, without rebuilding the other. It still fetches the latest commit, so if

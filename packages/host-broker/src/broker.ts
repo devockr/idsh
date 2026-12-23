@@ -7,8 +7,8 @@
  * write means only that uid can open it at all.
  */
 import { createHash } from 'node:crypto'
-import { constants as fsConstants } from 'node:fs'
-import { access, chmod, lstat, mkdir, rm, stat, unlink } from 'node:fs/promises'
+import { type Stats, constants as fsConstants } from 'node:fs'
+import { access, chmod, lstat, mkdir, readdir, rm, stat, unlink } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 
@@ -40,6 +40,7 @@ import {
   MAX_TIMER_MS,
   SEND_TIMEOUT_MS,
   SOCKET_MODE,
+  STICKY_DIRECTORY_BIT,
   TIMEOUT_SLACK_MS,
 } from './constants.ts'
 import { DeployLock } from './deploy-lock.ts'
@@ -55,6 +56,8 @@ import {
 import {
   describeOps,
   findOp,
+  realOrResolved,
+  resolveSocketPath,
   type Execution,
   type OpContext,
   type OpDefinition,
@@ -113,6 +116,12 @@ export interface BrokerOptions {
   readonly gcbService?: string
   /** The repository `gcb.update` probes for, `owner/name`; the broker's own check after a recreate. */
   readonly gcbProbeRepo?: string
+  /**
+   * Host-side gcb socket used to verify PR approval for source-root builds. It must live outside
+   * the deployment checkout, which the dev container can write; it is deliberately not derived from
+   * the checkout or the dsh state directory.
+   */
+  readonly gcbSocket?: string
   /** The client image `gcb.update` rebuilds besides the daemon image. */
   readonly gcbClientImage?: string
   /** Requests per operation per minute. Default 60. */
@@ -160,6 +169,95 @@ async function resolvePath(
     throw new Error(`${flag} must be an existing ${kind}, got ${resolved}`)
   }
   return resolved
+}
+
+/** The socket directory is mounted read-only into dsh; anything else in it would be readable there. */
+async function assertSocketDirectory(socket: string): Promise<boolean> {
+  const directory = path.dirname(socket)
+  let entries: string[]
+  let directoryStats: Stats
+  try {
+    entries = await readdir(directory)
+    directoryStats = await stat(directory)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return false
+    }
+    throw new Error(
+      `--gcb-socket directory could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    )
+  }
+  if ((directoryStats.mode & FORBIDDEN_DIRECTORY_BITS) !== 0) {
+    throw new Error(`--gcb-socket directory ${directory} must not be group- or world-writable`)
+  }
+  const uid = process.getuid?.()
+  if (uid != null && directoryStats.uid !== uid && directoryStats.uid !== 0) {
+    throw new Error(`--gcb-socket directory ${directory} must be owned by the host user or root`)
+  }
+  const name = path.basename(socket)
+  if (entries.some(entry => entry !== name)) {
+    throw new Error(
+      `--gcb-socket directory ${directory} must contain only ${name}; dsh mounts the directory read-only`,
+    )
+  }
+  if (!entries.includes(name)) {
+    return true
+  }
+  let socketStats: Stats
+  try {
+    socketStats = await lstat(socket)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return true
+    }
+    throw new Error(
+      `--gcb-socket could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    )
+  }
+  if (!socketStats.isSocket()) {
+    throw new Error(`--gcb-socket ${socket} must be a socket; dsh mounts the directory read-only`)
+  }
+  return true
+}
+
+/** A host user who can rename a parent could replace the approval socket after startup. */
+async function assertSocketPathParents(socket: string, directoryExists: boolean): Promise<void> {
+  let directory = path.dirname(socket)
+  let missing = !directoryExists
+  for (;;) {
+    const parent = path.dirname(directory)
+    if (parent === directory) {
+      return
+    }
+    let stats: Stats
+    try {
+      stats = await stat(parent)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        missing = true
+        directory = parent
+        continue
+      }
+      throw new Error(
+        `--gcb-socket path component could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      )
+    }
+    const uid = process.getuid?.()
+    if (uid != null && stats.uid !== uid && stats.uid !== 0) {
+      throw new Error(
+        `--gcb-socket path component ${parent} must be owned by the host user or root`,
+      )
+    }
+    const sticky = (stats.mode & STICKY_DIRECTORY_BIT) !== 0
+    if ((stats.mode & FORBIDDEN_DIRECTORY_BITS) !== 0 && (missing || !sticky)) {
+      throw new Error(`--gcb-socket path component ${parent} must not be group- or world-writable`)
+    }
+    missing = false
+    directory = parent
+  }
 }
 
 /** The same check, for a flag that may be absent: absent resolves to undefined, not a fault. */
@@ -232,6 +330,50 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
   ) {
     throw new Error(`--gcb-probe-repo must be owner/name, got ${JSON.stringify(gcbProbeRepo)}`)
   }
+  let gcbSocket: string | undefined
+  if (options.gcbSocket !== undefined) {
+    if (options.gcbSocket.trim() === '') {
+      throw new Error('--gcb-socket must be a non-empty path')
+    }
+    const requestedSocket = path.resolve(options.gcbSocket)
+    try {
+      gcbSocket = await resolveSocketPath(requestedSocket)
+    } catch (error) {
+      throw new Error(
+        `--gcb-socket could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      )
+    }
+    if (checkout !== undefined) {
+      const checkoutRoots = [path.resolve(checkout), await realOrResolved(checkout)]
+      const socketPaths = [requestedSocket, gcbSocket]
+      const inside = checkoutRoots.some(root =>
+        socketPaths.some(candidate => {
+          const relative = path.relative(root, candidate)
+          return (
+            relative === '' ||
+            (!relative.startsWith(`..${path.sep}`) &&
+              relative !== '..' &&
+              !path.isAbsolute(relative))
+          )
+        }),
+      )
+      if (inside) {
+        throw new Error(
+          '--gcb-socket must not be inside the deployment checkout, which the dev container can write',
+        )
+      }
+    }
+    // The broker connects to the resolved endpoint, so validate its directory before the
+    // requested spelling. Checking both rejects a symlink leaf or extra entry in the directory
+    // dsh mounts as well as an alias retarget that leaves the endpoint unvalidated.
+    const directoryExists = await assertSocketDirectory(gcbSocket)
+    await assertSocketPathParents(gcbSocket, directoryExists)
+    if (requestedSocket !== gcbSocket) {
+      const requestedDirectoryExists = await assertSocketDirectory(requestedSocket)
+      await assertSocketPathParents(requestedSocket, requestedDirectoryExists)
+    }
+  }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,
   // and a program started with a delay past Node's ceiling is killed at 1 ms.
@@ -285,6 +427,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     gcbService,
     ...(options.gcbClientImage === undefined ? {} : { gcbClientImage: options.gcbClientImage }),
     ...(gcbProbeRepo === undefined ? {} : { gcbProbeRepo }),
+    ...(gcbSocket === undefined ? {} : { gcbSocket }),
   }
   const limiter = new RateLimiter(rateLimitPerMinute)
   const sockets = new Set<net.Socket>()
