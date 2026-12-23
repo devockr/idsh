@@ -40,6 +40,7 @@ import {
   MAX_TIMER_MS,
   SEND_TIMEOUT_MS,
   SOCKET_MODE,
+  STICKY_DIRECTORY_BIT,
   TIMEOUT_SLACK_MS,
 } from './constants.ts'
 import { DeployLock } from './deploy-lock.ts'
@@ -190,6 +191,10 @@ async function assertSocketDirectory(socket: string): Promise<void> {
   if ((directoryStats.mode & FORBIDDEN_DIRECTORY_BITS) !== 0) {
     throw new Error(`--gcb-socket directory ${directory} must not be group- or world-writable`)
   }
+  const uid = process.getuid?.()
+  if (uid != null && directoryStats.uid !== uid && directoryStats.uid !== 0) {
+    throw new Error(`--gcb-socket directory ${directory} must be owned by the host user or root`)
+  }
   const name = path.basename(socket)
   if (entries.some(entry => entry !== name)) {
     throw new Error(
@@ -213,6 +218,41 @@ async function assertSocketDirectory(socket: string): Promise<void> {
   }
   if (!socketStats.isSocket()) {
     throw new Error(`--gcb-socket ${socket} must be a socket; dsh mounts the directory read-only`)
+  }
+}
+
+/** A host user who can rename a parent could replace the approval socket after startup. */
+async function assertSocketPathParents(socket: string): Promise<void> {
+  let directory = path.dirname(socket)
+  for (;;) {
+    const parent = path.dirname(directory)
+    if (parent === directory) {
+      return
+    }
+    let stats: Stats
+    try {
+      stats = await stat(parent)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        directory = parent
+        continue
+      }
+      throw new Error(
+        `--gcb-socket path component could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
+        { cause: error },
+      )
+    }
+    const uid = process.getuid?.()
+    if (uid != null && stats.uid !== uid && stats.uid !== 0) {
+      throw new Error(
+        `--gcb-socket path component ${parent} must be owned by the host user or root`,
+      )
+    }
+    const sticky = (stats.mode & STICKY_DIRECTORY_BIT) !== 0
+    if ((stats.mode & FORBIDDEN_DIRECTORY_BITS) !== 0 && !sticky) {
+      throw new Error(`--gcb-socket path component ${parent} must not be group- or world-writable`)
+    }
+    directory = parent
   }
 }
 
@@ -323,6 +363,8 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     // dsh mounts the directory named by the flag. A symlinked socket leaf is rejected by lstat
     // above, and a symlinked directory exposes the same entries through readdir.
     await assertSocketDirectory(requestedSocket)
+    await assertSocketPathParents(requestedSocket)
+    await assertSocketPathParents(gcbSocket)
   }
   const rateLimitPerMinute = options.rateLimitPerMinute ?? DEFAULTS.rateLimitPerMinute
   // Clamp where the context is built, not only in the wrapper: the same value reaches `spawn`,

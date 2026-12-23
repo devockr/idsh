@@ -28,6 +28,10 @@ subdirectory of the host-broker's state directory; run gcb with its socket in a 
 path here. dsh mounts the whole socket directory read-only, so keep it dedicated to the socket:
 when `--gcb-socket` is set, startup refuses any other entry, a non-socket entry with that name, or
 group- or world-writable directory permissions; Compose's own mount is not inspected by that check.
+Every parent path component must be host-controlled—owned by the gcb user or root, and not group-
+or world-writable unless it is a sticky directory such as `/tmp`—and outside every dsh-writable
+mount, so no other host user can rename the directory and replace the socket. The startup check
+also refuses a path component owned by another user or a non-sticky group-/world-writable parent.
 When `--checkout` is configured, a path inside
 the deployment checkout is refused at startup; the check compares resolved paths against `--checkout`
 and cannot inspect bind mounts, so the operator must keep the socket outside every dsh-writable
@@ -39,7 +43,9 @@ For example, give gcb a host-only socket directory such as
 that directory **read-only** at `/run/git-broker` in dsh, set
 `GIT_BROKER_SOCKET=/run/git-broker/broker.sock` for dsh, and start `idsh-host` with
 `--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
-that socket but cannot create, replace or unlink it. Pointing `--gcb-socket` at a socket inside
+that socket but cannot create, replace or unlink it. Keep every parent directory of the socket path
+owned by the gcb user or root, not group- or world-writable unless sticky, and outside every
+dsh-writable mount. Pointing `--gcb-socket` at a socket inside
 the checkout, including `.dsh/git-broker`, is refused rather than trusted. Broker-driven Compose
 operations and manual Compose calls read `GCB_SOCKET_DIR` from the deployment's `.env` or
 environment; `--gcb-socket` does not set it. Keep that value on the same directory instead of
@@ -50,7 +56,8 @@ point `GIT_BROKER_SOCKET` at that same in-container path (for example
 `/run/git-broker/approval.sock`) so `gcb setup` finds it. Moving the socket is a full-deployment
 migration: export `GCB_SOCKET_DIR` in the shell and create the new directory (`install -d -m 700
 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it owned and writable only by the
-user gcb runs as (not group- or world-writable), put the same value in `.env`, update or unset
+user gcb runs as (not group- or world-writable), with every parent path component host-controlled
+and outside every dsh-writable mount, put the same value in `.env`, update or unset
 `GCB_SOCKET_DIR` in the environment or unit that starts
 `idsh-host` (broker-driven Compose inherits that environment, which overrides `.env`), restart
 `idsh-host` with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's

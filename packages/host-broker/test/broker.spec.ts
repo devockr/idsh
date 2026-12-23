@@ -7263,6 +7263,29 @@ void test('--gcb-socket directory must contain only the socket', async () => {
   }
 })
 
+void test('--gcb-socket path components must be host-controlled', async () => {
+  const host = await fakeHost()
+  const parent = path.join(host.root, 'shared')
+  const socketDir = path.join(parent, 'gcb-socket')
+  await mkdir(parent)
+  await mkdir(socketDir, { mode: DIRECTORY_MODE })
+  await chmod(parent, GROUP_WRITABLE_DIRECTORY_MODE)
+  try {
+    await assert.rejects(
+      startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: path.join(socketDir, 'broker.sock'),
+      }),
+      /--gcb-socket path component .* must not be group- or world-writable/u,
+    )
+  } finally {
+    await chmod(parent, DIRECTORY_MODE)
+  }
+})
+
 void test('--gcb-socket resolution fails closed', async () => {
   const host = await fakeHost()
   const checkout = path.join(host.root, 'checkout')
