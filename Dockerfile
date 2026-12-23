@@ -1,7 +1,7 @@
 # glibc base (not Alpine): dsh 0.2.x depends on node-addon-require-builtin, whose
 # prebuilt binaries are published for linux-*-gnu only — there is no musl build,
 # so Alpine fails at boot with "No usable native binding found".
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS base
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS base
 
 # Create the account dsh runs as. Its uid/gid here are placeholders only: the
 # real ones arrive at runtime as PUID/PGID and entrypoint.sh re-points this
@@ -66,7 +66,7 @@ RUN --mount=type=cache,id=apt_cache,target=/var/cache/apt,sharing=locked \
 ARG NPM_REGISTRY=https://registry.npmmirror.com/
 
 RUN --mount=type=cache,id=npm_cache,target=/root/.npm \
-  npm install -g --registry="$NPM_REGISTRY" @deepseek-ai/dsh@0.3.0-rc.4 pnpm@12.29.0
+  npm install -g --registry="$NPM_REGISTRY" @deepseek-ai/dsh@0.3.0-rc.4 pnpm@12.30.1
 
 # This image used to patch dsh's installed JavaScript here: the loopback gate the
 # settings page hides behind, the touch CSS, the home-screen icon, and the composer's
@@ -111,7 +111,7 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com/
 # the dev image's apt install, ten minutes of it — for a change dev never uses. Dockerfile.dev
 # copies the client from the broker's own dev image instead.
 RUN --mount=type=cache,id=npm_cache,target=/root/.npm \
-  npm install -g --registry="$NPM_REGISTRY" gcb-client@0.12.0
+  npm install -g --registry="$NPM_REGISTRY" gcb-client@0.12.3
 
 # The official change-request bundle is installed like the idsh companions; keep its version aligned
 # with the @deepseek-ai/dsh release pinned in the base stage. It is added first so @idsh/forge-gcb can
