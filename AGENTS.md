@@ -130,7 +130,8 @@ such a deployment keeps IPv4 or supplies its own. The socket directory is host-o
 into `dsh` and read-write into `gcb`; it must contain only the socket (dsh mounts the whole
 directory read-only). When `--gcb-socket` is set, startup refuses another entry, or a non-socket
 entry with that name, a directory or parent owned by another user, or group- or world-writable
-permissions on the directory or a non-sticky parent; it cannot inspect Compose's own bind mount.
+permissions on the directory or a non-sticky parent, or a missing component beneath a group- or
+world-writable parent; it cannot inspect Compose's own bind mount.
 With the overlay the socket file
 is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
@@ -154,8 +155,9 @@ Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` ta
 `--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
 is configured refuses a resolved path inside the deployment checkout. The startup check also
 refuses a socket directory with another entry, a non-socket entry with that name, or group- or
-world-writable permissions on the directory or a non-sticky parent, or a directory or parent owned
-by another user, but it cannot inspect bind mounts, so the socket must sit outside
+world-writable permissions on the directory or a non-sticky parent, a directory or parent owned
+by another user, or a missing component beneath a group- or world-writable parent, but it cannot
+inspect bind mounts, so the socket must sit outside
 every dsh-writable mount.
 The deployment's gcb configuration must deny `pr:review` approve for the repository
 (nested YAML `actions` → `pr:review` → `denyApprove`, top-level or under `hosts.<host>`) on both

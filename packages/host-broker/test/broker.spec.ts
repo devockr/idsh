@@ -113,6 +113,7 @@ const MODE_MASK = 0o777
 const SOCKET_MODE = 0o600
 const DIRECTORY_MODE = 0o700
 const GROUP_WRITABLE_DIRECTORY_MODE = 0o775
+const STICKY_GROUP_WRITABLE_DIRECTORY_MODE = 0o1775
 
 interface FakeHost {
   root: string
@@ -7281,6 +7282,23 @@ void test('--gcb-socket path components must be host-controlled', async () => {
       }),
       /--gcb-socket path component .* must not be group- or world-writable/u,
     )
+    const stickyParent = path.join(host.root, 'sticky')
+    await mkdir(stickyParent)
+    await chmod(stickyParent, STICKY_GROUP_WRITABLE_DIRECTORY_MODE)
+    try {
+      await assert.rejects(
+        startBroker({
+          socketPath: host.socketPath,
+          auditPath: host.auditPath,
+          logDir: host.logDir,
+          procDir: host.procDir,
+          gcbSocket: path.join(stickyParent, 'gcb-socket', 'broker.sock'),
+        }),
+        /--gcb-socket path component .* must not be group- or world-writable/u,
+      )
+    } finally {
+      await chmod(stickyParent, DIRECTORY_MODE)
+    }
   } finally {
     await chmod(parent, DIRECTORY_MODE)
   }

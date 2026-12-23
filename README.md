@@ -325,7 +325,9 @@ Create it by hand with `install -d -m 700` using the exported
 `GCB_SOCKET_DIR` (a `.env` entry only feeds Compose); keep it writable only by the owner, not
 group- or world-writable. Every parent path component must also be host-controlled—owned by the
 gcb user or root, and not group- or world-writable unless it is a sticky directory such as
-`/tmp`—so no other host user can rename the directory and replace the socket. Keep the whole path
+`/tmp` that already contains the owned socket directory; a missing component beneath a group- or
+world-writable parent is refused—so no other host user can rename the directory and replace the
+socket. Keep the whole path
 outside every dsh-writable mount. The pre-flight refuses to remove the
 deployment when the socket or log directory is missing. The shared overlay's socket name is always
 `broker.sock`, because the gcb sidecar binds `/run/git-broker/broker.sock`. Point the host broker's
@@ -333,8 +335,8 @@ deployment when the socket or log directory is missing. The shared overlay's soc
 deployment environment for every Compose call. When the host broker is started with
 `--gcb-socket`, it refuses a directory holding anything other than the socket named by that flag,
 an entry of that name that is not a socket, a directory or parent owned by another user, or
-group- or world-writable permissions on the directory or a non-sticky parent; it cannot inspect
-Compose mounts, so a
+group- or world-writable permissions on the directory or a non-sticky parent, or a missing
+component beneath a group- or world-writable parent; it cannot inspect Compose mounts, so a
 Compose-only deployment must keep the directory dedicated itself.
 
 Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
