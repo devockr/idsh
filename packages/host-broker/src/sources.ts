@@ -4222,6 +4222,13 @@ function resolvePreviewOrigin(origin: string, checkout: string): string {
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//u.test(value)) {
     return value
   }
+  // Git's SCP-like syntax (`git@github.com:owner/repo.git`) has no URL scheme. Git itself
+  // treats a colon before any slash as a remote, so resolving it against the checkout would
+  // point the preview fetch at a local path that does not exist.
+  const colon = value.indexOf(':')
+  if (colon > 0 && !value.slice(0, colon).includes('/')) {
+    return value
+  }
   return path.resolve(checkout, value)
 }
 
