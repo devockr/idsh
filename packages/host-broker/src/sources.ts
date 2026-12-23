@@ -638,7 +638,8 @@ const inside = (target, root) => {
         target[prefix.length] === 0x2f
 }
 try {
-  const target = fs.realpathSync(file, { encoding: 'buffer' })
+  // The JS realpath implementation decodes symlink targets as UTF-8; native keeps their bytes.
+  const target = fs.realpathSync.native(file, { encoding: 'buffer' })
   if (inside(target, '/proc') || inside(target, '/sys')) {
     fail(${String(CONTAINER_FORBIDDEN_PATH_EXIT_CODE)}, 'path must not resolve to a process- or kernel-state path')
   }

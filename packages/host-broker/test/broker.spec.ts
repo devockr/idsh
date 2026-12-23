@@ -8600,6 +8600,19 @@ void test('container.file reads one file inside the deployment container as app'
     Buffer.concat([Buffer.alloc(SPLIT_CHAR_PREFIX_LENGTH, ASCII_A), Buffer.from('é')]),
   )
   await writeFile(path.join(appRoot, 'bom'), Buffer.from(BOM_TEXT))
+  const rawTargetDir = Buffer.concat([
+    Buffer.from(path.join(appRoot, 'raw-target-')),
+    Buffer.from([INVALID_UTF8_BYTE]),
+  ])
+  const replacementTargetDir = Buffer.from(path.join(appRoot, 'raw-target-\uFFFD'))
+  await mkdir(rawTargetDir)
+  await mkdir(replacementTargetDir)
+  await writeFile(Buffer.concat([rawTargetDir, Buffer.from('/file')]), 'raw-target')
+  await writeFile(Buffer.concat([replacementTargetDir, Buffer.from('/file')]), 'replacement-target')
+  await symlink(
+    Buffer.concat([Buffer.from('raw-target-'), Buffer.from([INVALID_UTF8_BYTE])]),
+    path.join(appRoot, 'raw-link'),
+  )
   await symlink('/proc/self/environ', path.join(appRoot, 'link'))
   await symlink('/sys/kernel/notes', path.join(appRoot, 'sys-link'))
   execFileSync('mkfifo', [path.join(appRoot, 'wait.fifo')])
@@ -8718,6 +8731,13 @@ void test('container.file reads one file inside the deployment container as app'
     assert.equal(bom.ok, true, JSON.stringify(bom.error))
     assert.equal(bom.result, BOM_TEXT)
     assert.equal((bom as { truncated?: unknown }).truncated, undefined)
+
+    const rawBytes = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/raw-link/file' },
+    })
+    assert.equal(rawBytes.ok, true, JSON.stringify(rawBytes.error))
+    assert.equal(rawBytes.result, 'raw-target')
 
     const extra = await connection.request({
       op: 'container.file',
