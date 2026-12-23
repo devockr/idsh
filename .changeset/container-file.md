@@ -1,5 +1,5 @@
 ---
-"@idsh/host-broker": minor
+"@idsh/host-broker": patch
 ---
 
 Add `container.file`, a read-only operation that reads one file inside the deployment container as
