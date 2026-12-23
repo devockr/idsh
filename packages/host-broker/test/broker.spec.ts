@@ -7299,6 +7299,23 @@ void test('--gcb-socket path components must be host-controlled', async () => {
     } finally {
       await chmod(stickyParent, DIRECTORY_MODE)
     }
+    const existingStickyParent = path.join(host.root, 'sticky-existing')
+    await mkdir(existingStickyParent)
+    await mkdir(path.join(existingStickyParent, 'gcb-socket'), { mode: DIRECTORY_MODE })
+    await chmod(existingStickyParent, STICKY_GROUP_WRITABLE_DIRECTORY_MODE)
+    let accepted: RunningBroker | undefined
+    try {
+      accepted = await startBroker({
+        socketPath: host.socketPath,
+        auditPath: host.auditPath,
+        logDir: host.logDir,
+        procDir: host.procDir,
+        gcbSocket: path.join(existingStickyParent, 'gcb-socket', 'broker.sock'),
+      })
+    } finally {
+      await accepted?.close()
+      await chmod(existingStickyParent, DIRECTORY_MODE)
+    }
   } finally {
     await chmod(parent, DIRECTORY_MODE)
   }
