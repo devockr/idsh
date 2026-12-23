@@ -4,9 +4,9 @@ This is the plan for letting the agent reach the machine it runs on — to diagn
 LAN and the router, and to deploy — without the credentials that make that reach possible ever
 living inside the container.
 
-Phase 1 has started: `packages/host-broker` carries the socket, the read sources including the
-fixed `container.file` file read, the bounds
-and the audit log, `deploy.status`/`deploy.log` inspect the deployment container,
+Phase 1 has started: `packages/host-broker` carries the socket, the read sources (including the
+fixed `container.file` read), the bounds and the audit log, `deploy.status`/`deploy.log` inspect
+the deployment container,
 `deploy.recreate` restarts it, `deploy.build` builds it from an origin-only source (or rebuilds
 main's base image),
 `deploy.main` builds and ships main in one call and `deploy.rollback` returns to the image
