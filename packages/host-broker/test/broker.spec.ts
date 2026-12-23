@@ -116,6 +116,11 @@ const SOCKET_MODE = 0o600
 const DIRECTORY_MODE = 0o700
 const GROUP_WRITABLE_DIRECTORY_MODE = 0o775
 const STICKY_GROUP_WRITABLE_DIRECTORY_MODE = 0o1775
+const LARGE_FILE_BYTES = 70_000
+const ASCII_A = 0x61
+const ASCII_B = 0x62
+const INVALID_UTF8_BYTE = 0xff
+const BOM_TEXT = '\uFEFFAB'
 
 interface FakeHost {
   root: string
@@ -8576,34 +8581,47 @@ void test('container.file reads one file inside the deployment container as app'
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
   const calls = path.join(host.root, 'docker-calls')
+  const appRoot = path.join(host.root, 'app')
+  await mkdir(path.join(appRoot, '.dsh/profiles/web'), { recursive: true })
+  await writeFile(path.join(appRoot, '.dsh/profiles/web/package.json'), '{"name":"web"}\n')
+  await writeFile(path.join(appRoot, 'big'), Buffer.alloc(LARGE_FILE_BYTES, 0))
+  await writeFile(path.join(appRoot, 'bad'), Buffer.from([INVALID_UTF8_BYTE]))
+  await writeFile(path.join(appRoot, 'bad-big'), Buffer.alloc(OUTPUT_CAP_BYTES, INVALID_UTF8_BYTE))
+  await writeFile(
+    path.join(appRoot, 'bad-near-cap'),
+    Buffer.concat([
+      Buffer.alloc(NEAR_CAP_PREFIX_LENGTH, ASCII_A),
+      Buffer.from([INVALID_UTF8_BYTE]),
+      Buffer.from([ASCII_B, ASCII_B, ASCII_B]),
+    ]),
+  )
+  await writeFile(
+    path.join(appRoot, 'split-char'),
+    Buffer.concat([Buffer.alloc(SPLIT_CHAR_PREFIX_LENGTH, ASCII_A), Buffer.from('é')]),
+  )
+  await writeFile(path.join(appRoot, 'bom'), Buffer.from(BOM_TEXT))
+  await symlink('/proc/self/environ', path.join(appRoot, 'link'))
+  await symlink('/sys/kernel/notes', path.join(appRoot, 'sys-link'))
+  execFileSync('mkfifo', [path.join(appRoot, 'wait.fifo')])
   await writeFile(
     dockerPath,
     [
       '#!/bin/sh',
       `printf '%s\n' "$*" >> ${JSON.stringify(calls)}`,
-      'for arg in "$@"; do last=$arg; done',
-      'case " $* " in',
-      '  *" realpath "*)',
-      '    if [ "$last" = "/home/app/link" ]; then',
-      "      printf '/proc/self/environ\\n'",
-      '    elif [ "$last" = "/home/app/sys-link" ]; then',
-      "      printf '/sys/kernel/notes\\n'",
-      '    else',
-      '      printf \'%s\\n\' "$last"',
-      '    fi',
-      '    ;;',
-      '  *" head "*)',
-      '    case "$last" in',
-      '      /home/app/big) head -c 70000 /dev/zero ;;',
-      '      /home/app/wait.fifo) exit 124 ;;',
-      "      /home/app/bad) printf '\\377' ;;",
-      '      /home/app/bad-big) node -e "process.stdout.write(Buffer.alloc(65536,255))" ;;',
-      '      /home/app/bad-near-cap) node -e "process.stdout.write(Buffer.concat([Buffer.alloc(65533,97),Buffer.from([255]),Buffer.from([98,98,98])]))" ;;',
-      '      /home/app/split-char) node -e "process.stdout.write(Buffer.concat([Buffer.alloc(65535,97),Buffer.from([0xc3,0xa9])]))" ;;',
-      '      *) printf \'{"name":"web"}\\n\' ;;',
-      '    esac',
-      '    ;;',
+      'script=""',
+      'previous=""',
+      'last=""',
+      'for arg in "$@"; do',
+      '  if [ "$previous" = "-e" ]; then script=$arg; fi',
+      '  previous=$arg',
+      '  last=$arg',
+      'done',
+      'if [ "$last" = "/home/app/timeout" ]; then exit 124; fi',
+      'mapped=$last',
+      'case "$last" in',
+      `  /home/app|/home/app/*) mapped="${JSON.stringify(appRoot)}\${last#/home/app}" ;;`,
       'esac',
+      'exec node -e "$script" -- "$mapped"',
       '',
     ].join('\n'),
     { mode: 0o755 },
@@ -8624,14 +8642,8 @@ void test('container.file reads one file inside the deployment container as app'
     assert.equal(file.ok, true, JSON.stringify(file.error))
     assert.equal(file.result, '{"name":"web"}\n')
     const recorded = await readFile(calls, 'utf8')
-    assert.match(
-      recorded,
-      /exec --user app dsh realpath -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu,
-    )
-    assert.match(
-      recorded,
-      /exec --user app dsh timeout --kill-after=1s 9\.5s head -c 65537 -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu,
-    )
+    assert.match(recorded, /^exec --user app dsh timeout --kill-after=1s 9\.5s node -e /mu)
+    assert.match(recorded, / -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu)
 
     const big = await connection.request({
       op: 'container.file',
@@ -8659,8 +8671,15 @@ void test('container.file reads one file inside the deployment container as app'
       op: 'container.file',
       args: { path: '/home/app/wait.fifo' },
     })
-    assert.equal(fifo.error?.code, 'timeout')
-    assert.match(fifo.error?.message ?? '', /no answer within/u)
+    assert.equal(fifo.error?.code, 'bad-argument')
+    assert.match(fifo.error?.message ?? '', /regular file/u)
+
+    const timedOut = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/timeout' },
+    })
+    assert.equal(timedOut.error?.code, 'timeout')
+    assert.match(timedOut.error?.message ?? '', /no answer within/u)
 
     const invalid = await connection.request({
       op: 'container.file',
@@ -8691,6 +8710,14 @@ void test('container.file reads one file inside the deployment container as app'
     assert.equal(splitChar.ok, true, JSON.stringify(splitChar.error))
     assert.equal((splitChar as { truncated?: unknown }).truncated, true)
     assert.equal(splitChar.result, 'a'.repeat(SPLIT_CHAR_PREFIX_LENGTH))
+
+    const bom = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/bom' },
+    })
+    assert.equal(bom.ok, true, JSON.stringify(bom.error))
+    assert.equal(bom.result, BOM_TEXT)
+    assert.equal((bom as { truncated?: unknown }).truncated, undefined)
 
     const extra = await connection.request({
       op: 'container.file',

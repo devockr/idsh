@@ -614,10 +614,64 @@ const CONTAINER_TIMEOUT_MARGIN_MS = 500
 const CONTAINER_MIN_TIMEOUT_SECONDS = 0.1
 const CONTAINER_TIMEOUT_EXIT_CODE = 124
 const CONTAINER_KILLED_EXIT_CODE = 137
+const CONTAINER_FORBIDDEN_PATH_EXIT_CODE = 2
+const CONTAINER_NON_REGULAR_FILE_EXIT_CODE = 3
+
+/**
+ * The fixed in-container reader for `container.file`: resolving, checking and reading in one
+ * invocation keeps the container, the pathname bytes and the opened file the same objects.
+ */
+const CONTAINER_FILE_READER = `
+const fs = require('node:fs')
+const limit = ${String(MAX_OUTPUT_BYTES + 1)}
+const file = process.argv[1]
+const fail = (code, message) => {
+  process.stderr.write(message + '\\n')
+  process.exit(code)
+}
+const inside = (target, root) => {
+  const prefix = Buffer.from(root)
+  return target.length === prefix.length
+    ? target.equals(prefix)
+    : target.length > prefix.length &&
+        target.subarray(0, prefix.length).equals(prefix) &&
+        target[prefix.length] === 0x2f
+}
+try {
+  const target = fs.realpathSync(file, { encoding: 'buffer' })
+  if (inside(target, '/proc') || inside(target, '/sys')) {
+    fail(${String(CONTAINER_FORBIDDEN_PATH_EXIT_CODE)}, 'path must not resolve to a process- or kernel-state path')
+  }
+  const fd = fs.openSync(
+    target,
+    fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW,
+  )
+  try {
+    if (!fs.fstatSync(fd).isFile()) {
+      fail(${String(CONTAINER_NON_REGULAR_FILE_EXIT_CODE)}, 'path must resolve to a regular file')
+    }
+    const buffer = Buffer.alloc(limit)
+    let total = 0
+    while (total < limit) {
+      const read = fs.readSync(fd, buffer, total, limit - total, null)
+      if (read === 0) {
+        break
+      }
+      total += read
+    }
+    fs.writeSync(1, buffer.subarray(0, total))
+  } finally {
+    fs.closeSync(fd)
+  }
+} catch (error) {
+  process.stderr.write((error && error.message ? error.message : String(error)) + '\\n')
+  process.exit(1)
+}
+`.trim()
 
 /** Validate the bytes that survive the bound; carry raw truncation separately. */
 function decodeContainerFile(bytes: Buffer): Execution {
-  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
   if (bytes.length <= MAX_OUTPUT_BYTES) {
     try {
       return { text: decoder.decode(bytes) }
@@ -3746,29 +3800,9 @@ export const OPS: readonly OpDefinition[] = [
       if (!path.posix.isAbsolute(file)) {
         throw new BrokerFault('bad-argument', 'path must be absolute')
       }
-      // Resolve inside the container first: the shell-free read already takes a path, so a
-      // symlink there must not turn a profile file into a host-visible process environment.
-      const resolved = await docker(
-        ctx,
-        ['exec', '--user', 'app', ctx.container, 'realpath', '--', file],
-        'head',
-        { stdoutOnly: true },
-      )
-      const target = resolved.endsWith('\n') ? resolved.slice(0, -1) : resolved
-      if (
-        target === '/proc' ||
-        target.startsWith('/proc/') ||
-        target === '/sys' ||
-        target.startsWith('/sys/')
-      ) {
-        throw new BrokerFault(
-          'bad-argument',
-          'path must not resolve to a process- or kernel-state path',
-        )
-      }
-      // `head -c` stops at the answer bound, so a large file cannot stream through the broker.
-      // Reading one byte past the cap lets capOutput report the truncation rather than presenting
-      // a file that exactly fills the cap as complete.
+      // One fixed reader resolves, refuses process- and kernel-state targets, opens the resolved
+      // bytes without following a final symlink, checks the opened descriptor is a regular file
+      // and reads one byte past the cap (so capOutput reports truncation, not a full file).
       // The deadline runs inside the container: killing only the host-side docker client leaves a
       // reader blocked on a FIFO behind.
       const deadlineSeconds = Math.max(
@@ -3788,21 +3822,31 @@ export const OPS: readonly OpDefinition[] = [
             'timeout',
             '--kill-after=1s',
             `${deadlineSeconds.toFixed(1)}s`,
-            'head',
-            '-c',
-            String(MAX_OUTPUT_BYTES + 1),
+            'node',
+            '-e',
+            CONTAINER_FILE_READER,
             '--',
-            target,
+            file,
           ],
           { stdoutOnly: true, raw: true },
         )
       } catch (error) {
-        if (
-          error instanceof BrokerFault &&
-          (error.exitCode === CONTAINER_TIMEOUT_EXIT_CODE ||
-            error.exitCode === CONTAINER_KILLED_EXIT_CODE)
-        ) {
-          throw new BrokerFault('timeout', `no answer within ${String(ctx.execTimeoutMs)} ms`)
+        if (error instanceof BrokerFault) {
+          if (
+            error.exitCode === CONTAINER_TIMEOUT_EXIT_CODE ||
+            error.exitCode === CONTAINER_KILLED_EXIT_CODE
+          ) {
+            throw new BrokerFault('timeout', `no answer within ${String(ctx.execTimeoutMs)} ms`)
+          }
+          if (error.exitCode === CONTAINER_FORBIDDEN_PATH_EXIT_CODE) {
+            throw new BrokerFault(
+              'bad-argument',
+              'path must not resolve to a process- or kernel-state path',
+            )
+          }
+          if (error.exitCode === CONTAINER_NON_REGULAR_FILE_EXIT_CODE) {
+            throw new BrokerFault('bad-argument', 'path must resolve to a regular file')
+          }
         }
         throw error
       }
