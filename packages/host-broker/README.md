@@ -36,8 +36,7 @@ gcb.
 For example, give gcb a host-only socket directory such as
 `~/.local/state/idsh-host/gcb-socket` by mounting it at `/run/git-broker` in the gcb service, mount
 that directory **read-only** at `/run/git-broker` in dsh, set
-`GIT_BROKER_SOCKET=/run/git-broker/broker.sock` for dsh (leaving any `GIT_CONFIG_GLOBAL` such as
-`~/.dsh/git-broker/gitconfig` writable outside that directory), and start `idsh-host` with
+`GIT_BROKER_SOCKET=/run/git-broker/broker.sock` for dsh, and start `idsh-host` with
 `--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The dsh container can connect to
 that socket but cannot create, replace or unlink it. Pointing `--gcb-socket` at a socket inside
 the checkout, including `.dsh/git-broker`, is refused rather than trusted. Broker-driven Compose

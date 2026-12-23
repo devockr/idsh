@@ -7284,6 +7284,66 @@ void test('--gcb-socket resolution fails closed', async () => {
   await broker.close()
 })
 
+void test('a source-root build without --gcb-socket fails closed', async () => {
+  const host = await fakeHost()
+  const gitPath = path.join(host.root, 'git')
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(dockerPath, '#!/bin/sh\nexit 99\n', { mode: 0o755 })
+  await writeFile(
+    gitPath,
+    `#!/bin/sh
+case "$*" in
+  *"ls-remote origin refs/heads/*"*)
+    printf 'aaaaaaaa11111111111111111111111111111111 refs/heads/main\\n'
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/heads/feat\\n'
+    ;;
+  *"ls-remote origin refs/pull/82/head"*)
+    printf 'bbbbbbbb22222222222222222222222222222222 refs/pull/82/head\\n'
+    ;;
+  *"diff --name-only --no-renames"*) printf 'Dockerfile.dev\\0' ;;
+  *"remote get-url origin"*) echo 'https://github.com/devockr/idsh.git' ;;
+  *"ls-tree"*Dockerfile.dev*) printf '100644 blob\\n' ;;
+  *"ls-tree"*Dockerfile*) printf '100644 blob\\n' ;;
+  *" clone "*)
+    for last; do :; done
+    mkdir -p "$last"
+    ;;
+esac
+`,
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    gitPath,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({ op: 'deploy.source', args: { pr: 82 } })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    if (typeof previewId !== 'string') {
+      throw new Error('the preview did not return an identity')
+    }
+    const built = await connection.request({
+      op: 'deploy.build',
+      args: { pr: 82, root: 'source', rootIncludesBase: true, previewId },
+    })
+    assert.equal(built.ok, false)
+    assert.equal(built.error?.code, 'unavailable')
+    assert.match(built.error?.message ?? '', /requires --gcb-socket/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('deploy.main removes nothing when it cannot resolve the image it built', async () => {
   const host = await fakeHost()
   const dockerLog = path.join(host.root, 'docker.log')

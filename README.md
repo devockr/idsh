@@ -79,10 +79,10 @@ or a build's log there — a deployment that looks healthy until the first opera
    ```sh
    cp docker-compose.example.yml docker-compose.yml
    pnpm install --frozen-lockfile
-   mkdir -p .dsh/git-broker "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}" ~/.broker-host/log ~/.broker-host/user.refresh.lock
-   # .dsh/git-broker: writable git helper state; the socket directory is host-only and dedicated
-   # to the socket (dsh mounts it read-only). Export GCB_SOCKET_DIR before this line and repeat it
-   # in .env if you use a custom directory.
+   mkdir -p .dsh "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}" ~/.broker-host/log ~/.broker-host/user.refresh.lock
+   # .dsh: dsh state; the socket directory is host-only and dedicated to the socket (dsh mounts it
+   # read-only). Export GCB_SOCKET_DIR before this line and repeat it in .env if you use a custom
+   # directory.
    # the broker container needs its config and key in ~/.broker-host first:
    #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own
