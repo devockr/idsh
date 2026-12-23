@@ -8655,7 +8655,10 @@ void test('container.file reads one file inside the deployment container as app'
     assert.equal(file.ok, true, JSON.stringify(file.error))
     assert.equal(file.result, '{"name":"web"}\n')
     const recorded = await readFile(calls, 'utf8')
-    assert.match(recorded, /^exec --user app dsh timeout --kill-after=1s 9\.5s node -e /mu)
+    assert.match(
+      recorded,
+      /^exec --user 0:0 dsh setpriv --reuid=app --regid=app --clear-groups timeout --kill-after=1s 9\.5s node -e /mu,
+    )
     assert.match(recorded, / -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu)
 
     const big = await connection.request({

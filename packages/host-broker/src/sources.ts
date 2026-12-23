@@ -3809,6 +3809,8 @@ export const OPS: readonly OpDefinition[] = [
       // and reads one byte past the cap (so capOutput reports truncation, not a full file).
       // The deadline runs inside the container: killing only the host-side docker client leaves a
       // reader blocked on a FIFO behind.
+      // Drop privileges exactly like entrypoint.sh does, so supplementary groups (for example a
+      // deployment's group_add) cannot give this read more authority than dsh itself has.
       const deadlineSeconds = Math.max(
         CONTAINER_MIN_TIMEOUT_SECONDS,
         (ctx.execTimeoutMs - CONTAINER_TIMEOUT_MARGIN_MS) / 1000,
@@ -3821,8 +3823,12 @@ export const OPS: readonly OpDefinition[] = [
           [
             'exec',
             '--user',
-            'app',
+            '0:0',
             ctx.container,
+            'setpriv',
+            '--reuid=app',
+            '--regid=app',
+            '--clear-groups',
             'timeout',
             '--kill-after=1s',
             `${deadlineSeconds.toFixed(1)}s`,
