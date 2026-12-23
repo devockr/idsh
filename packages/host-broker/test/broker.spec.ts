@@ -112,6 +112,7 @@ const OUTPUT_CAP_BYTES = MAX_OUTPUT_BYTES
 const MODE_MASK = 0o777
 const SOCKET_MODE = 0o600
 const DIRECTORY_MODE = 0o700
+const GROUP_WRITABLE_DIRECTORY_MODE = 0o775
 
 interface FakeHost {
   root: string
@@ -7222,8 +7223,7 @@ void test('--gcb-socket directory must contain only the socket', async () => {
     gcbSocket: path.join(socketDir, 'broker.sock'),
   })
   await broker.close()
-  // oxlint-disable-next-line no-magic-numbers -- a group-writable directory mode
-  await chmod(socketDir, 0o775)
+  await chmod(socketDir, GROUP_WRITABLE_DIRECTORY_MODE)
   await assert.rejects(
     startBroker({
       socketPath: host.socketPath,
