@@ -174,8 +174,10 @@ async function resolvePath(
 async function assertSocketDirectory(socket: string): Promise<void> {
   const directory = path.dirname(socket)
   let entries: string[]
+  let directoryStats: Stats
   try {
     entries = await readdir(directory)
+    directoryStats = await stat(directory)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return
@@ -184,6 +186,9 @@ async function assertSocketDirectory(socket: string): Promise<void> {
       `--gcb-socket directory could not be read: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     )
+  }
+  if ((directoryStats.mode & FORBIDDEN_DIRECTORY_BITS) !== 0) {
+    throw new Error(`--gcb-socket directory ${directory} must not be group- or world-writable`)
   }
   const name = path.basename(socket)
   if (entries.some(entry => entry !== name)) {

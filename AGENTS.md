@@ -129,14 +129,16 @@ such a deployment keeps IPv4 or supplies its own. The socket directory is host-o
 `~/.local/state/idsh-host/gcb-socket` unless `GCB_SOCKET_DIR` says otherwise, mounted read-only
 into `dsh` and read-write into `gcb`; it must contain only the socket (dsh mounts the whole
 directory read-only). When `--gcb-socket` is set, startup refuses another entry, or a non-socket
-entry with that name; it cannot inspect Compose's own bind mount. With the overlay the socket file
+entry with that name, or group- or world-writable directory permissions; it cannot inspect
+Compose's own bind mount. With the overlay the socket file
 is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
 directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Compose reads `GCB_SOCKET_DIR`
 from `.env` or the environment; `--gcb-socket` does not set it.
 Moving the socket is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
-directory (`mkdir -p "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), make it writable
-by gcb's UID/GID, set it in `.env`, update or unset `GCB_SOCKET_DIR` in the environment or unit that
+directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
+owned and writable only by the user gcb runs as (not group- or world-writable), set it in `.env`,
+update or unset `GCB_SOCKET_DIR` in the environment or unit that
 starts the host broker (its environment is passed to Compose and overrides `.env`), restart it with
 the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
@@ -149,8 +151,9 @@ old topology, since image rollback does not move the socket directory.
 Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
 `--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
 is configured refuses a resolved path inside the deployment checkout. The startup check also
-refuses a socket directory with another entry, or a non-socket entry with that name, but it cannot
-inspect bind mounts, so the socket must sit outside every dsh-writable mount.
+refuses a socket directory with another entry, a non-socket entry with that name, or group- or
+world-writable permissions, but it cannot inspect bind mounts, so the socket must sit outside
+every dsh-writable mount.
 The deployment's gcb configuration must deny `pr:review` approve for the repository
 (nested YAML `actions` → `pr:review` → `denyApprove`, top-level or under `hosts.<host>`) on both
 the socket daemon and `gcb host`; otherwise an agent inside dsh can use a gcb person route to submit

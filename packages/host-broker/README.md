@@ -26,8 +26,9 @@ approvals. Keep that socket outside every dsh-writable mount, for example in a d
 subdirectory of the host-broker's state directory; run gcb with its socket in a host-only directory
 (mount it read-only into dsh if the container needs it for git or forge access) and pass the host
 path here. dsh mounts the whole socket directory read-only, so keep it dedicated to the socket:
-when `--gcb-socket` is set, startup refuses any other entry, or a non-socket entry with that name;
-Compose's own mount is not inspected by that check. When `--checkout` is configured, a path inside
+when `--gcb-socket` is set, startup refuses any other entry, a non-socket entry with that name, or
+group- or world-writable directory permissions; Compose's own mount is not inspected by that check.
+When `--checkout` is configured, a path inside
 the deployment checkout is refused at startup; the check compares resolved paths against `--checkout`
 and cannot inspect bind mounts, so the operator must keep the socket outside every dsh-writable
 mount. Source-root builds fail closed when the option is absent. Main-root builds do not require
@@ -47,9 +48,10 @@ socket name `broker.sock`, because the gcb sidecar configuration binds
 `/run/git-broker/broker.sock`; a host-supervised broker without the overlay may use any name, so
 point `GIT_BROKER_SOCKET` at that same in-container path (for example
 `/run/git-broker/approval.sock`) so `gcb setup` finds it. Moving the socket is a full-deployment
-migration: export `GCB_SOCKET_DIR` in the shell and create the new directory (`mkdir -p
-"$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), make it writable by gcb's UID/GID, put
-the same value in `.env`, update or unset `GCB_SOCKET_DIR` in the environment or unit that starts
+migration: export `GCB_SOCKET_DIR` in the shell and create the new directory (`install -d -m 700
+"$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it owned and writable only by the
+user gcb runs as (not group- or world-writable), put the same value in `.env`, update or unset
+`GCB_SOCKET_DIR` in the environment or unit that starts
 `idsh-host` (broker-driven Compose inherits that environment, which overrides `.env`), restart
 `idsh-host` with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's
 Compose files. Keep the host socket path within the Unix-socket pathname limit (about 107 bytes). In

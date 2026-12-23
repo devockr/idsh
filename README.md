@@ -79,10 +79,11 @@ or a build's log there — a deployment that looks healthy until the first opera
    ```sh
    cp docker-compose.example.yml docker-compose.yml
    pnpm install --frozen-lockfile
-   mkdir -p .dsh "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}" ~/.broker-host/log ~/.broker-host/user.refresh.lock
-   # .dsh: dsh state; the socket directory is host-only and dedicated to the socket (dsh mounts it
-   # read-only). Export GCB_SOCKET_DIR before this line and repeat it in .env if you use a custom
-   # directory.
+   mkdir -p .dsh ~/.broker-host/log ~/.broker-host/user.refresh.lock
+   install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"
+   # .dsh: dsh state; the socket directory is host-only, owner-only and dedicated to the socket
+   # (dsh mounts it read-only). Export GCB_SOCKET_DIR before this line and repeat it in .env if
+   # you use a custom directory.
    # the broker container needs its config and key in ~/.broker-host first:
    #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own
@@ -319,18 +320,21 @@ checkout here, or a pinned `sha-<commit>`/`<version>` for a long-lived deploymen
 in a host-only directory (`${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}`) that `gcb`
 mounts read-write and `dsh` mounts read-only at `/run/git-broker`. Keep it outside the checkout and
 every dsh-writable mount, and dedicated to the socket: dsh mounts the whole directory read-only.
-Create it by hand with `mkdir -p` using the exported
-`GCB_SOCKET_DIR` (a `.env` entry only feeds Compose); the pre-flight refuses to remove the
+Create it by hand with `install -d -m 700` using the exported
+`GCB_SOCKET_DIR` (a `.env` entry only feeds Compose); keep it writable only by the owner, not
+group- or world-writable. The pre-flight refuses to remove the
 deployment when the socket or log directory is missing. The shared overlay's socket name is always
 `broker.sock`, because the gcb sidecar binds `/run/git-broker/broker.sock`. Point the host broker's
 `--gcb-socket` at `<GCB_SOCKET_DIR>/broker.sock`, and put `GCB_SOCKET_DIR` in `.env` or the
 deployment environment for every Compose call. When the host broker is started with
 `--gcb-socket`, it refuses a directory holding anything other than the socket named by that flag,
-or an entry of that name that is not a socket; it cannot inspect Compose mounts, so a
+an entry of that name that is not a socket, or group- or world-writable permissions; it cannot
+inspect Compose mounts, so a
 Compose-only deployment must keep the directory dedicated itself.
 
 Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
-directory (`mkdir -p "$GCB_SOCKET_DIR"`, writable by gcb's UID/GID), put the same value in `.env`,
+directory (`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as),
+put the same value in `.env`,
 update or unset `GCB_SOCKET_DIR` in the environment or unit that starts the host broker (its
 environment is passed to Compose and overrides `.env`), restart it with the new `--gcb-socket`, and
 recreate `dsh` and `gcb` together. Keep the host socket path within the Unix-socket pathname limit

@@ -7222,6 +7222,19 @@ void test('--gcb-socket directory must contain only the socket', async () => {
     gcbSocket: path.join(socketDir, 'broker.sock'),
   })
   await broker.close()
+  // oxlint-disable-next-line no-magic-numbers -- a group-writable directory mode
+  await chmod(socketDir, 0o775)
+  await assert.rejects(
+    startBroker({
+      socketPath: host.socketPath,
+      auditPath: host.auditPath,
+      logDir: host.logDir,
+      procDir: host.procDir,
+      gcbSocket: path.join(socketDir, 'broker.sock'),
+    }),
+    /--gcb-socket directory .* must not be group- or world-writable/u,
+  )
+  await chmod(socketDir, DIRECTORY_MODE)
   const targetDir = path.join(host.root, 'socket-target')
   await mkdir(targetDir)
   const targetSocket = path.join(targetDir, 'broker.sock')
