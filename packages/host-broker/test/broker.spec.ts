@@ -543,6 +543,7 @@ void test('the broker answers, audits, and keeps its socket private', async () =
         'docker.ps',
         'docker.inspect',
         'docker.logs',
+        'container.file',
         'run',
         'disk.usage',
       ],
@@ -8563,6 +8564,66 @@ void test('docker.ps and docker.inspect are read-only projections', async () => 
       args: { container: '-v' },
     })
     assert.equal(bad.error?.code, 'bad-argument')
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('container.file reads one file inside the deployment container as app', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const calls = path.join(host.root, 'docker-calls')
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      `printf '%s\n' "$*" >> ${JSON.stringify(calls)}`,
+      'case "$1:$9" in',
+      '  exec:/home/app/big) head -c 70000 /dev/zero ;;',
+      '  exec:*) printf \'{"name":"web"}\\n\' ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const file = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/.dsh/profiles/web/package.json' },
+    })
+    assert.equal(file.ok, true, JSON.stringify(file.error))
+    assert.equal(file.result, '{"name":"web"}\n')
+    assert.match(
+      await readFile(calls, 'utf8'),
+      /exec --user app dsh head -c 65537 -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu,
+    )
+
+    const big = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/big' },
+    })
+    assert.equal(big.ok, true, JSON.stringify(big.error))
+    assert.equal((big as { truncated?: unknown }).truncated, true)
+    assert.equal(Buffer.byteLength(big.result ?? ''), MAX_OUTPUT_BYTES)
+
+    const extra = await connection.request({
+      op: 'container.file',
+      args: { path: '/etc/hostname', container: 'gcb' },
+    })
+    assert.equal(extra.error?.code, 'bad-argument')
+    for (const args of [{}, { path: 'etc/passwd' }, { path: '/etc/passwd\0' }]) {
+      const bad = await connection.request({ op: 'container.file', args })
+      assert.equal(bad.error?.code, 'bad-argument')
+    }
   } finally {
     connection.close()
     await broker.close()

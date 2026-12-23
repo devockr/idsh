@@ -150,6 +150,7 @@ request.
 | `docker.ps`       | the host's containers: names, image, state and status; `all` includes stopped ones                                                                                                                                                                          |
 | `docker.inspect`  | one host container's state, health, restart count, exit, OOM and image, projected to fixed fields                                                                                                                                                           |
 | `docker.logs`     | the last `lines` of a host container's stdout and stderr, read with `docker logs`                                                                                                                                                                           |
+| `container.file`  | reads one file inside the deployment container as the app user, with no shell or arbitrary exec, via `docker exec --user app <container> head -c <cap> -- <path>`                                                                                           |
 | `net.status`      | the host's addresses, routes and neighbours, read with `ip`; `what` picks `addr`, `route` (IPv4 and IPv6), `neigh` or `all`                                                                                                                                 |
 | `net.sockets`     | the host's listening sockets and connections, read with `ss`; `what` picks `listen`, `connections` or `all` (the default)                                                                                                                                   |
 | `disk.usage`      | `df -h`                                                                                                                                                                                                                                                     |
@@ -198,8 +199,9 @@ inherited one, and `dryRun: true` answers the policy verdict without executing.
 `pnpm --filter @idsh/host-broker build`; under an npm prefix it installs the published package
 there instead.
 
-`deploy.versions` uses fixed probes — the broker deliberately exposes no arbitrary exec — which
-is why it answers versions rather than arbitrary paths inside the image. The sidecar probe goes
+`deploy.versions` uses fixed probes — the broker deliberately exposes no arbitrary exec, only the
+fixed `container.file` read — which is why it answers versions rather than arbitrary paths inside
+the image. The sidecar probe goes
 through the configured compose files (`compose ps -q <service>` then `exec <id> gcb --version`), so
 it names the running broker, not the staged tree.
 

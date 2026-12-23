@@ -49,6 +49,7 @@ import {
   GCB_PULL_TIMEOUT_MS,
   MAX_ERROR_CHARS,
   MAX_EXEC_BUFFER_BYTES,
+  MAX_OUTPUT_BYTES,
   MAX_PATTERN_CHARS,
   PREVIEW_DATA_MAX_BYTES,
   RECREATE_POLL_MS,
@@ -591,6 +592,7 @@ function diskUsage(ctx: OpContext): Promise<string> {
 /** The most lines one log answer may ask for, and the default. */
 const MAX_LOG_LINES = 1000
 const DEFAULT_LOG_LINES = 100
+const MAX_CONTAINER_PATH_CHARS = 4096
 
 /** Docker names are not allowed to start with an option dash. */
 const DOCKER_CONTAINER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u
@@ -3673,6 +3675,54 @@ export const OPS: readonly OpDefinition[] = [
       const lines = integer(args, 'lines', 1, MAX_LOG_LINES, DEFAULT_LOG_LINES)
       // No `stdoutOnly`: the container's stderr is part of its log, and runFixed merges it.
       return docker(ctx, ['logs', '--tail', String(lines), container], 'tail')
+    },
+  },
+  {
+    name: 'container.file',
+    summary:
+      'Read one file inside the deployment container as the app user, without a shell or arbitrary exec.',
+    input: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Absolute path of the file inside the deployment container.',
+        },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      rejectUnknown(args, ['path'])
+      const file = text(args, 'path', MAX_CONTAINER_PATH_CHARS)
+      if (file === undefined) {
+        throw new BrokerFault('bad-argument', 'path is required')
+      }
+      if (file.includes('\0')) {
+        throw new BrokerFault('bad-argument', 'path must not contain NUL')
+      }
+      if (!path.posix.isAbsolute(file)) {
+        throw new BrokerFault('bad-argument', 'path must be absolute')
+      }
+      // `head -c` stops at the answer bound, so a large file cannot stream through the broker.
+      // Reading one byte past the cap lets capOutput report the truncation rather than presenting
+      // a file that exactly fills the cap as complete.
+      return docker(
+        ctx,
+        [
+          'exec',
+          '--user',
+          'app',
+          ctx.container,
+          'head',
+          '-c',
+          String(MAX_OUTPUT_BYTES + 1),
+          '--',
+          file,
+        ],
+        'head',
+        { stdoutOnly: true },
+      )
     },
   },
   {
