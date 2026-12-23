@@ -8744,6 +8744,14 @@ void test('container.file reads one file inside the deployment container as app'
       args: { path: '/etc/hostname', container: 'gcb' },
     })
     assert.equal(extra.error?.code, 'bad-argument')
+    const callsBeforeSurrogate = (await readFile(calls, 'utf8')).trimEnd().split('\n').length
+    const surrogate = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/\uD800' },
+    })
+    assert.equal(surrogate.error?.code, 'bad-argument')
+    assert.match(surrogate.error?.message ?? '', /encodable as UTF-8/u)
+    assert.equal((await readFile(calls, 'utf8')).trimEnd().split('\n').length, callsBeforeSurrogate)
     for (const args of [{}, { path: 'etc/passwd' }, { path: '/etc/passwd\0' }]) {
       const bad = await connection.request({ op: 'container.file', args })
       assert.equal(bad.error?.code, 'bad-argument')

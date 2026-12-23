@@ -3798,6 +3798,9 @@ export const OPS: readonly OpDefinition[] = [
       if (file.includes('\0')) {
         throw new BrokerFault('bad-argument', 'path must not contain NUL')
       }
+      if (Buffer.from(file, 'utf8').toString('utf8') !== file) {
+        throw new BrokerFault('bad-argument', 'path must be encodable as UTF-8 without replacement')
+      }
       if (!path.posix.isAbsolute(file)) {
         throw new BrokerFault('bad-argument', 'path must be absolute')
       }
