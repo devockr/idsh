@@ -7,7 +7,17 @@
  * validates.
  */
 import { randomUUID } from 'node:crypto'
-import { chmod, chown, type FileHandle, lstat, open, readFile, rename, rm } from 'node:fs/promises'
+import {
+  chmod,
+  chown,
+  type FileHandle,
+  open,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+} from 'node:fs/promises'
 import path from 'node:path'
 
 import { parseDocument, type Document } from 'yaml'
@@ -284,10 +294,9 @@ export function hostConfigToBrokerOptions(config: HostConfig): Partial<BrokerOpt
 }
 
 /**
- * Set `gcb.socket` while keeping comments, every unrelated key and the spacing of an ordinary
- * inline scalar. A block scalar is replaced through document serialization so its following comment
- * stays separated; the edited text is parsed again before it is returned, so a config the broker
- * cannot load is never written.
+ * Set `gcb.socket` through document serialization, keeping comments and every unrelated key; the
+ * edited text is parsed again before it is returned, so a config the broker cannot load is never
+ * written.
  */
 export function editHostConfigGcbSocket(text: string, file: string, socket: string): string {
   const document = parseDocument(text, { schema: 'core', uniqueKeys: true, prettyErrors: true })
@@ -303,31 +312,9 @@ export function editHostConfigGcbSocket(text: string, file: string, socket: stri
   if (crlf && bareLf) {
     throw new Error(`${file} uses mixed line endings`)
   }
-  const node: unknown = document.getIn(['gcb', 'socket'], true)
-  let edited: string | undefined
-  if (node !== null && typeof node === 'object') {
-    const scalar = node as { type?: unknown; range?: unknown }
-    const rawRange: unknown = scalar.range
-    const range: unknown[] = Array.isArray(rawRange) ? rawRange : []
-    const start: unknown = range[0]
-    const end: unknown = range[1]
-    const inline =
-      scalar.type === 'PLAIN' || scalar.type === 'QUOTE_DOUBLE' || scalar.type === 'QUOTE_SINGLE'
-    if (
-      inline &&
-      typeof start === 'number' &&
-      typeof end === 'number' &&
-      start >= 0 &&
-      end >= start
-    ) {
-      edited = `${text.slice(0, start)}${JSON.stringify(socket)}${text.slice(end)}`
-    }
-  }
-  if (edited === undefined) {
-    document.setIn(['gcb', 'socket'], socket)
-    const next = document.toString()
-    edited = crlf ? next.replace(/\n/gu, '\r\n') : next
-  }
+  document.setIn(['gcb', 'socket'], socket)
+  const next = document.toString()
+  const edited = crlf ? next.replace(/\n/gu, '\r\n') : next
   parseHostConfig(edited, file)
   return edited
 }
@@ -352,17 +339,18 @@ async function writeNewFile(temp: string, text: string, mode: number): Promise<v
 
 /** Atomically replace one host-only file, keeping its mode and ownership. */
 export async function writeHostFileAtomic(file: string, text: string): Promise<void> {
-  const existing = await lstat(file)
-  if (existing.isSymbolicLink() || !existing.isFile()) {
-    throw new Error(`${file} is not a regular file`)
+  const target = await realpath(file)
+  const existing = await stat(target)
+  if (!existing.isFile()) {
+    throw new Error(`${target} is not a regular file`)
   }
-  const temp = tempPathFor(file)
+  const temp = tempPathFor(target)
   try {
     const mode = existing.mode & FILE_MODE_MASK
     await writeNewFile(temp, text, mode)
     await chmod(temp, mode)
     await chown(temp, existing.uid, existing.gid)
-    await rename(temp, file)
+    await rename(temp, target)
   } catch (error) {
     await rm(temp, { force: true }).catch(() => null)
     throw error
