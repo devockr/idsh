@@ -284,9 +284,10 @@ export function hostConfigToBrokerOptions(config: HostConfig): Partial<BrokerOpt
 }
 
 /**
- * Set `gcb.socket` while keeping comments and every unrelated key. The YAML document is serialized
- * so flow and block scalar contexts stay valid; the edited text is parsed again before it is
- * returned, so a config the broker cannot load is never written.
+ * Set `gcb.socket` while keeping comments, every unrelated key and the spacing of an ordinary
+ * inline scalar. A block scalar is replaced through document serialization so its following comment
+ * stays separated; the edited text is parsed again before it is returned, so a config the broker
+ * cannot load is never written.
  */
 export function editHostConfigGcbSocket(text: string, file: string, socket: string): string {
   const document = parseDocument(text, { schema: 'core', uniqueKeys: true, prettyErrors: true })
@@ -302,9 +303,31 @@ export function editHostConfigGcbSocket(text: string, file: string, socket: stri
   if (crlf && bareLf) {
     throw new Error(`${file} uses mixed line endings`)
   }
-  document.setIn(['gcb', 'socket'], socket)
-  const next = document.toString()
-  const edited = crlf ? next.replace(/\n/gu, '\r\n') : next
+  const node: unknown = document.getIn(['gcb', 'socket'], true)
+  let edited: string | undefined
+  if (node !== null && typeof node === 'object') {
+    const scalar = node as { type?: unknown; range?: unknown }
+    const rawRange: unknown = scalar.range
+    const range: unknown[] = Array.isArray(rawRange) ? rawRange : []
+    const start: unknown = range[0]
+    const end: unknown = range[1]
+    const inline =
+      scalar.type === 'PLAIN' || scalar.type === 'QUOTE_DOUBLE' || scalar.type === 'QUOTE_SINGLE'
+    if (
+      inline &&
+      typeof start === 'number' &&
+      typeof end === 'number' &&
+      start >= 0 &&
+      end >= start
+    ) {
+      edited = `${text.slice(0, start)}${JSON.stringify(socket)}${text.slice(end)}`
+    }
+  }
+  if (edited === undefined) {
+    document.setIn(['gcb', 'socket'], socket)
+    const next = document.toString()
+    edited = crlf ? next.replace(/\n/gu, '\r\n') : next
+  }
   parseHostConfig(edited, file)
   return edited
 }
