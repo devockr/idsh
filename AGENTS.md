@@ -145,12 +145,14 @@ is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, set it in `.env`,
-update or unset `GCB_SOCKET_DIR` in the environment or unit that
-starts the host broker (its environment is passed to Compose and overrides `.env`), restart it with
+keep it out of the environment or unit that starts the host broker (the broker removes keys named
+in the deployment env file from its inherited environment, while manual Compose lets an exported
+value override the file), restart it with
 the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
 production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
-overlay); in dev keep `GCB_IMAGE` set in the broker environment or `.env`
+overlay; a manual recreate must pass `--env-file <deployment.envFile>` so Compose and the broker
+read the same layout values); in dev keep `GCB_IMAGE` set in the broker environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only
 `gcb.update` or a service-filtered recreate for a migration: `gcb.update` refuses when the running
@@ -318,11 +320,13 @@ Observe the running thing; do not reason from source.
   `Dockerfile`, `link:` copies from `packages/` in `Dockerfile.dev`. `pnpm run version` writes the
   `Dockerfile` versions from the manifests, and the second custom manager in `renovate.json` still
   tracks those lines, for a version published outside this flow.
-- No `dependencies`. `@deepseek-ai/dsh-*` appear as `peerDependencies`, which says which dsh line a
+- No plugin `dependencies`. `@deepseek-ai/dsh-*` appear as `peerDependencies`, which says which dsh line a
   plugin is built against without pinning one into the profile: `dsh plugin --profile web add` on a
   peers-only manifest installs the plugin alone (`Packages: +1`) and only warns that the peers are
   unmet, so nothing of dsh's lands in the profile. A `devDependency` pin instead fights the version
-  the container actually runs.
+  the container actually runs. The host program (`packages/host-broker`) is the exception: its own
+  runtime dependencies, such as the YAML parser for its host config, are installed with the host
+  CLI and never enter the dsh profile.
 - **The `@deepseek-ai/*` peer ranges carry one clause per dsh line, and a new line needs its own.** npm
   lets a prerelease satisfy a range only when a comparator has a prerelease on the same
   `major.minor.patch`, so no static range covers a line whose patch position is still open:

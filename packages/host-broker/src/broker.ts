@@ -43,7 +43,7 @@ import {
   TIMEOUT_SLACK_MS,
 } from './constants.ts'
 import { DeployLock } from './deploy-lock.ts'
-import { readDeploymentEnvKeys } from './host-config.ts'
+import { readDeploymentEnvKeys, recoverHostLayout } from './host-config.ts'
 import { capOutput, RateLimiter, type Capped } from './limits.ts'
 import {
   BrokerFault,
@@ -266,17 +266,26 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
       ['--config', configPath],
       ['deployment.envFile', deploymentEnvPath],
     ] as const) {
-      if (candidate !== undefined && checkoutRoots.some(root => pathInside(root, candidate))) {
-        throw new Error(
-          `${label} must not be inside the deployment checkout, which the dev container can write`,
-        )
+      if (candidate !== undefined) {
+        const candidates = [candidate, await realOrResolved(candidate)]
+        if (
+          checkoutRoots.some(root =>
+            candidates.some(candidatePath => pathInside(root, candidatePath)),
+          )
+        ) {
+          throw new Error(
+            `${label} must not be inside the deployment checkout, which the dev container can write`,
+          )
+        }
       }
     }
   }
-  let deploymentEnvKeys: readonly string[] | undefined
+  if (configPath !== undefined) {
+    await recoverHostLayout(configPath)
+  }
   if (deploymentEnvPath !== undefined) {
     try {
-      deploymentEnvKeys = readDeploymentEnvKeys(await readFile(deploymentEnvPath, 'utf8'))
+      readDeploymentEnvKeys(await readFile(deploymentEnvPath, 'utf8'))
     } catch (error) {
       throw new Error(
         `deployment env file ${deploymentEnvPath} could not be read: ${Error.isError(error) ? error.message : String(error)}`,
@@ -376,7 +385,6 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     ...(gcbSocket === undefined ? {} : { gcbSocket }),
     ...(configPath === undefined ? {} : { configPath }),
     ...(deploymentEnvPath === undefined ? {} : { deploymentEnvPath }),
-    ...(deploymentEnvKeys === undefined ? {} : { deploymentEnvKeys }),
   }
   const limiter = new RateLimiter(rateLimitPerMinute)
   const sockets = new Set<net.Socket>()

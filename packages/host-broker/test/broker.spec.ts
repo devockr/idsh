@@ -3,6 +3,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmod,
+  lstat,
   mkdtemp,
   mkdir,
   symlink,
@@ -120,6 +121,7 @@ const SOCKET_MODE = 0o600
 const DIRECTORY_MODE = 0o700
 const GROUP_WRITABLE_DIRECTORY_MODE = 0o775
 const STICKY_GROUP_WRITABLE_DIRECTORY_MODE = 0o1775
+const WORLD_WRITABLE_DIRECTORY_MODE = 0o777
 const LARGE_FILE_BYTES = 70_000
 const ASCII_A = 0x61
 const ASCII_B = 0x62
@@ -9113,6 +9115,58 @@ void test('host config edits preserve comments and reject unknown keys', () => {
   const envEdited = setDeploymentEnvValue(env, 'GCB_SOCKET_DIR', '/new')
   assert.equal(envEdited, '# keep me\nexport GCB_SOCKET_DIR=/new\nOTHER=1\n')
   assert.deepEqual(readDeploymentEnvKeys(env), ['GCB_SOCKET_DIR', 'OTHER'])
+
+  const composed = [
+    '# dotenv forms Compose accepts',
+    'PLAIN=one',
+    'COLON: two',
+    'export EXPORTED=three',
+    'SPACED = four   # trailing comment',
+    "MULTILINE='line one",
+    'GCB_SOCKET_DIR=not-an-assignment',
+    "line three'",
+    'BARE_KEY',
+    '',
+  ].join('\n')
+  assert.deepEqual(readDeploymentEnvKeys(composed), [
+    'COLON',
+    'EXPORTED',
+    'MULTILINE',
+    'PLAIN',
+    'SPACED',
+  ])
+  assert.equal(
+    setDeploymentEnvValue(composed, 'GCB_SOCKET_DIR', '/safe/socket #1'),
+    [
+      '# dotenv forms Compose accepts',
+      'PLAIN=one',
+      'COLON: two',
+      'export EXPORTED=three',
+      'SPACED = four   # trailing comment',
+      "MULTILINE='line one",
+      'GCB_SOCKET_DIR=not-an-assignment',
+      "line three'",
+      'BARE_KEY',
+      "GCB_SOCKET_DIR='/safe/socket #1'",
+      '',
+    ].join('\n'),
+  )
+  assert.equal(
+    setDeploymentEnvValue('GCB_SOCKET_DIR: /old # keep\nOTHER=$value\n', 'GCB_SOCKET_DIR', '/new'),
+    'GCB_SOCKET_DIR=/new # keep\nOTHER=$value\n',
+  )
+  assert.equal(
+    setDeploymentEnvValue('', 'GCB_SOCKET_DIR', '/with $dollar'),
+    "GCB_SOCKET_DIR='/with $dollar'\n",
+  )
+  assert.throws(
+    () => setDeploymentEnvValue('GCB_SOCKET_DIR=/old\n', 'GCB_SOCKET_DIR', "/has 'quote"),
+    /cannot be written literally/u,
+  )
+  assert.throws(
+    () => readDeploymentEnvKeys("GCB_SOCKET_DIR='unterminated\n"),
+    /unterminated quoted/u,
+  )
 })
 
 void test('host.layout previews and applies a comment-preserving socket layout change', async () => {
@@ -9254,6 +9308,194 @@ void test('host.layout previews and applies a comment-preserving socket layout c
   }
 })
 
+void test('host.layout validates the resolved socket path and mount targets', async () => {
+  const host = await fakeHost()
+  const state = path.join(host.root, 'state')
+  const shared = path.join(host.root, 'shared')
+  const socketTarget = path.join(shared, 'socket')
+  const socketLink = path.join(host.root, 'socket-link')
+  const mounted = path.join(host.root, 'mounted')
+  const mountLink = path.join(host.root, 'mount-link')
+  await mkdir(state, { mode: 0o700 })
+  await mkdir(shared, { mode: 0o700 })
+  await mkdir(socketTarget, { mode: 0o700 })
+  await chmod(shared, WORLD_WRITABLE_DIRECTORY_MODE)
+  await symlink(socketTarget, socketLink)
+  await mkdir(mounted)
+  await symlink(mounted, mountLink)
+  const configPath = path.join(state, 'host.yaml')
+  const envPath = path.join(state, 'deployment.env')
+  await writeFile(configPath, 'gcb:\n  socket: /old/broker.sock\n')
+  await writeFile(envPath, 'GCB_SOCKET_DIR=/old\n')
+  const dockerPath = path.join(host.root, 'docker')
+  const mounts = JSON.stringify([
+    { Type: 'bind', Source: mountLink, Destination: '/home/app/Workspaces/idsh', RW: true },
+  ])
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      'case "$*" in',
+      `  *"inspect --type container --format {{json .Mounts}}"*) echo '${mounts}' ;;`,
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    container: 'dsh',
+    dockerPath,
+    configPath,
+    deploymentEnvPath: envPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const resolvedParent = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: socketLink },
+    })
+    assert.equal(resolvedParent.ok, false)
+    assert.match(JSON.stringify(resolvedParent.error), /must not be group- or world-writable/u)
+
+    const resolvedMount = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: path.join(mountLink, 'gcb-socket') },
+    })
+    assert.equal(resolvedMount.ok, false)
+    assert.match(JSON.stringify(resolvedMount.error), /overlap/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('host.layout refuses symlinked layout files and checkout-resolved config', async () => {
+  const host = await fakeHost()
+  const state = path.join(host.root, 'state')
+  await mkdir(state, { mode: 0o700 })
+  const configPath = path.join(state, 'host.yaml')
+  const envPath = path.join(state, 'deployment.env')
+  const configLink = path.join(state, 'host-link.yaml')
+  const configText = 'gcb:\n  socket: /old/broker.sock\n'
+  const envText = 'GCB_SOCKET_DIR=/old\n'
+  await writeFile(configPath, configText)
+  await writeFile(envPath, envText)
+  await symlink(configPath, configLink)
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  *"inspect --type container --format {{json .Mounts}}"*) echo \'[{"Type":"bind","Source":"/safe","Destination":"/x","RW":true}]\' ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    container: 'dsh',
+    dockerPath,
+    configPath: configLink,
+    deploymentEnvPath: envPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const target = path.join(state, 'gcb-socket')
+    const preview = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: target },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    const applied = await connection.request({
+      op: 'host.layout.apply',
+      args: { gcbSocketDirectory: target, previewId },
+    })
+    assert.equal(applied.ok, false)
+    assert.match(JSON.stringify(applied.error), /is not a regular file/u)
+    assert.equal((await lstat(configLink)).isSymbolicLink(), true)
+    assert.equal(await readFile(configPath, 'utf8'), configText)
+    assert.equal(await readFile(envPath, 'utf8'), envText)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+
+  const second = await fakeHost()
+  const checkout = path.join(second.root, 'checkout')
+  const checkoutConfig = path.join(checkout, 'host.yaml')
+  const outsideConfig = path.join(second.root, 'host-link.yaml')
+  await mkdir(checkout)
+  await writeFile(checkoutConfig, configText)
+  await symlink(checkoutConfig, outsideConfig)
+  await assert.rejects(
+    startBroker({
+      socketPath: second.socketPath,
+      auditPath: second.auditPath,
+      logDir: second.logDir,
+      procDir: second.procDir,
+      checkout,
+      configPath: outsideConfig,
+    }),
+    /--config must not be inside the deployment checkout/u,
+  )
+})
+
+void test('host layout recovery restores an interrupted two-file edit at startup', async () => {
+  const host = await fakeHost()
+  const state = path.join(host.root, 'state')
+  await mkdir(state, { mode: 0o700 })
+  const configPath = path.join(state, 'host.yaml')
+  const envPath = path.join(state, 'deployment.env')
+  const configBackup = path.join(state, 'host.yaml.backup')
+  const envBackup = path.join(state, 'deployment.env.backup')
+  const journalPath = path.join(state, '.host.yaml.layout-journal')
+  const originalConfig = 'gcb:\n  socket: /original/broker.sock\n'
+  const originalEnv = 'GCB_SOCKET_DIR=/original\n'
+  await writeFile(configPath, 'gcb:\n  socket: /interrupted/broker.sock\n')
+  await writeFile(envPath, 'GCB_SOCKET_DIR=/interrupted\n')
+  await writeFile(configBackup, originalConfig)
+  await writeFile(envBackup, originalEnv)
+  await writeFile(
+    journalPath,
+    JSON.stringify({
+      files: [
+        { file: configPath, backup: configBackup },
+        { file: envPath, backup: envBackup },
+      ],
+    }),
+  )
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(dockerPath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    configPath,
+    deploymentEnvPath: envPath,
+  })
+  try {
+    assert.equal(await readFile(configPath, 'utf8'), originalConfig)
+    assert.equal(await readFile(envPath, 'utf8'), originalEnv)
+    await assert.rejects(stat(journalPath))
+    await assert.rejects(stat(configBackup))
+    await assert.rejects(stat(envBackup))
+  } finally {
+    await broker.close()
+  }
+})
+
 void test('compose reads the deployment env file and ignores inherited deployment keys', async () => {
   const host = await fakeHost()
   const composePath = path.join(host.root, 'compose.yml')
@@ -9275,7 +9517,7 @@ void test('compose reads the deployment env file and ignores inherited deploymen
       '  *"exec abc dsh --version"*) echo "dsh 0.3.0" ;;',
       '  *"exec abc gcb --version"*) echo "gcb 0.12.3" ;;',
       '  *"compose --env-file"*"ps -q gcb"*)',
-      `    printf 'GCB_SOCKET_DIR=%s\\n' "\${GCB_SOCKET_DIR-unset}" >> ${JSON.stringify(envRecord)}`,
+      `    printf 'GCB_SOCKET_DIR=%s OTHER=%s THIRD=%s\\n' "\${GCB_SOCKET_DIR-unset}" "\${OTHER-unset}" "\${THIRD-unset}" >> ${JSON.stringify(envRecord)}`,
       '    echo gcbcontainer',
       '    ;;',
       '  *"exec gcbcontainer gcb --version"*) echo "gcb 0.12.3" ;;',
@@ -9286,8 +9528,10 @@ void test('compose reads the deployment env file and ignores inherited deploymen
   )
   const previousSocket = process.env['GCB_SOCKET_DIR']
   const previousOther = process.env['OTHER']
+  const previousThird = process.env['THIRD']
   process.env['GCB_SOCKET_DIR'] = 'ambient'
   process.env['OTHER'] = 'ambient-other'
+  process.env['THIRD'] = 'ambient-third'
   const broker = await startBroker({
     socketPath: host.socketPath,
     auditPath: host.auditPath,
@@ -9302,6 +9546,9 @@ void test('compose reads the deployment env file and ignores inherited deploymen
   })
   const connection = client(host.socketPath)
   try {
+    // The broker reads the deployment env file again for every Compose call, so a key added
+    // after startup is still removed from the inherited environment.
+    await writeFile(envPath, 'GCB_SOCKET_DIR=/from-file\nOTHER=1\nTHIRD=late\n')
     const answer = await connection.request({ op: 'deploy.versions', args: {} })
     assert.equal(answer.ok, true, JSON.stringify(answer.error))
     assert.match(answer.result ?? '', /gcb-host: gcb 0\.12\.3/u)
@@ -9310,13 +9557,17 @@ void test('compose reads the deployment env file and ignores inherited deploymen
       calls,
       new RegExp(`compose --env-file ${envPath.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} -f `, 'u'),
     )
-    assert.equal(await readFile(envRecord, 'utf8'), 'GCB_SOCKET_DIR=unset\n')
+    assert.equal(
+      await readFile(envRecord, 'utf8'),
+      'GCB_SOCKET_DIR=unset OTHER=unset THIRD=unset\n',
+    )
   } finally {
     connection.close()
     await broker.close()
     for (const [name, value] of [
       ['GCB_SOCKET_DIR', previousSocket],
       ['OTHER', previousOther],
+      ['THIRD', previousThird],
     ] as const) {
       if (value === undefined) {
         delete process.env[name]

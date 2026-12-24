@@ -7,13 +7,24 @@
  * replaced file only after the result validates.
  */
 import { randomUUID } from 'node:crypto'
-import { chmod, chown, type FileHandle, open, readFile, rename, rm, stat } from 'node:fs/promises'
+import type { Stats } from 'node:fs'
+import {
+  chmod,
+  chown,
+  type FileHandle,
+  link,
+  lstat,
+  open,
+  readFile,
+  rename,
+  rm,
+} from 'node:fs/promises'
 import path from 'node:path'
 
 import { parseDocument, type Document } from 'yaml'
 
 import type { BrokerOptions } from './broker.ts'
-import { MAX_TIMER_MS, TIMEOUT_SLACK_MS } from './constants.ts'
+import { FILE_MODE, MAX_TIMER_MS, TIMEOUT_SLACK_MS } from './constants.ts'
 
 export interface HostConfigGcb {
   readonly checkout?: string
@@ -86,6 +97,172 @@ const FILE_MODE_MASK = 0o777
 
 function messageOf(error: unknown): string {
   return Error.isError(error) ? error.message : String(error)
+}
+
+function isEnvSpace(char: string): boolean {
+  return char !== '\n' && /\s/u.test(char)
+}
+
+function lineNumberAt(text: string, index: number): number {
+  let line = 1
+  for (let i = 0; i < index; i += 1) {
+    if (text.charAt(i) === '\n') {
+      line += 1
+    }
+  }
+  return line
+}
+
+const ENV_KEY_CHAR = /^[A-Za-z0-9_.\-[\]]$/u
+
+interface EnvAssignment {
+  readonly key: string
+  readonly start: number
+  readonly end: number
+  readonly prefix: string
+}
+
+/**
+ * The assignments in a deployment env file, using Compose's dotenv forms: comments, optional
+ * `export`, `=` or `:` separators, and quoted values that may span lines. Bare inherited keys are
+ * not assignments. Unsupported text fails instead of being guessed at.
+ */
+function scanDeploymentEnv(text: string, file: string): EnvAssignment[] {
+  const assignments: EnvAssignment[] = []
+  const length = text.length
+  let i = 0
+  while (i < length) {
+    while (i < length) {
+      const char = text.charAt(i)
+      if (char === '\n' || isEnvSpace(char)) {
+        i += 1
+        continue
+      }
+      if (char === '#') {
+        while (i < length && text.charAt(i) !== '\n') {
+          i += 1
+        }
+        continue
+      }
+      break
+    }
+    if (i >= length) {
+      break
+    }
+    const start = i
+    let keyStart = i
+    if (text.startsWith('export', i)) {
+      let next = i + 'export'.length
+      if (next < length && isEnvSpace(text.charAt(next))) {
+        while (next < length && isEnvSpace(text.charAt(next))) {
+          next += 1
+        }
+        keyStart = next
+        i = next
+      }
+    }
+    let keyEnd = i
+    let separator = ''
+    while (i < length) {
+      const char = text.charAt(i)
+      if (char === '=' || char === ':') {
+        separator = char
+        keyEnd = i
+        break
+      }
+      if (char === '\n') {
+        keyEnd = i
+        break
+      }
+      if (isEnvSpace(char)) {
+        i += 1
+        continue
+      }
+      if (!ENV_KEY_CHAR.test(char)) {
+        throw new Error(
+          `${file}: unsupported deployment env syntax at line ${String(lineNumberAt(text, i))}`,
+        )
+      }
+      i += 1
+    }
+    if (separator === '') {
+      const key = text.slice(keyStart, keyEnd).trim()
+      if (key !== '' && /\s/u.test(key)) {
+        throw new Error(
+          `${file}: invalid deployment env variable at line ${String(lineNumberAt(text, start))}`,
+        )
+      }
+      while (i < length && text.charAt(i) !== '\n') {
+        i += 1
+      }
+      continue
+    }
+    const key = text.slice(keyStart, keyEnd).trim()
+    if (key === '' || /\s/u.test(key)) {
+      throw new Error(
+        `${file}: invalid deployment env variable at line ${String(lineNumberAt(text, start))}`,
+      )
+    }
+    i += 1
+    while (i < length && isEnvSpace(text.charAt(i))) {
+      i += 1
+    }
+    let end: number
+    const first = text.charAt(i)
+    if (first === "'" || first === '"') {
+      i += 1
+      let escaped = false
+      while (i < length) {
+        const current = text.charAt(i)
+        if (current !== first) {
+          if (!escaped && current === '\\') {
+            escaped = true
+            i += 1
+            continue
+          }
+          escaped = false
+          i += 1
+          continue
+        }
+        if (escaped) {
+          escaped = false
+          i += 1
+          continue
+        }
+        break
+      }
+      if (i >= length) {
+        throw new Error(
+          `${file}: unterminated quoted deployment env value at line ${String(lineNumberAt(text, start))}`,
+        )
+      }
+      i += 1
+      end = i
+    } else {
+      let lineEnd = text.indexOf('\n', i)
+      if (lineEnd === -1) {
+        lineEnd = length
+      }
+      let valueEnd = lineEnd
+      if (valueEnd > i && text.charAt(valueEnd - 1) === '\r') {
+        valueEnd -= 1
+      }
+      for (let j = i; j < valueEnd; j += 1) {
+        if (text.charAt(j) === '#' && j > i && isEnvSpace(text.charAt(j - 1))) {
+          let commentStart = j - 1
+          while (commentStart > i && isEnvSpace(text.charAt(commentStart - 1))) {
+            commentStart -= 1
+          }
+          valueEnd = commentStart
+          break
+        }
+      }
+      end = valueEnd
+      i = lineEnd
+    }
+    assignments.push({ key, start, end, prefix: text.slice(start, keyStart) })
+  }
+  return assignments
 }
 
 function asRecord(value: unknown, where: string): RecordValue {
@@ -260,6 +437,7 @@ export function parseHostConfig(text: string, file = 'host config'): HostConfig 
 
 /** Read a host config file; a missing or invalid file is a startup error, never a silent default. */
 export async function loadHostConfig(file: string): Promise<HostConfig> {
+  await recoverHostLayout(file)
   let text: string
   try {
     text = await readFile(file, 'utf8')
@@ -308,11 +486,8 @@ export function hostConfigToBrokerOptions(config: HostConfig): Partial<BrokerOpt
  */
 export function readDeploymentEnvKeys(text: string): string[] {
   const keys = new Set<string>()
-  for (const line of text.split('\n')) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/u.exec(line)
-    if (match?.[1] !== undefined) {
-      keys.add(match[1])
-    }
+  for (const assignment of scanDeploymentEnv(text, 'deployment env file')) {
+    keys.add(assignment.key)
   }
   return [...keys].toSorted()
 }
@@ -352,65 +527,240 @@ export function setDeploymentEnvValue(text: string, key: string, value: string):
   if (/\r|\n/u.test(value)) {
     throw new Error('deployment env value must be one line')
   }
-  const newline = lineEnding(text, 'deployment env file')
-  const pattern = new RegExp(`^(\\s*(?:export\\s+)?)${key}\\s*=`, 'u')
-  let found = false
-  const lines = text.split(/\r?\n/u)
-  const edited = lines.map(line => {
-    const match = pattern.exec(line)
-    if (match === null) {
-      return line
-    }
-    found = true
-    return `${match[1] ?? ''}${key}=${value}`
-  })
-  if (!found) {
-    if (edited.at(-1) === '') {
-      edited.splice(-1, 0, `${key}=${value}`)
-    } else {
-      edited.push(`${key}=${value}`)
-      edited.push('')
-    }
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/u.test(key)) {
+    throw new Error(`invalid deployment env key: ${key}`)
   }
-  return edited.join(newline)
+  const newline = lineEnding(text, 'deployment env file')
+  const encoded = encodeDeploymentEnvValue(value)
+  const assignments = scanDeploymentEnv(text, 'deployment env file').filter(
+    assignment => assignment.key === key,
+  )
+  if (assignments.length === 0) {
+    if (text === '') {
+      return `${key}=${encoded}${newline}`
+    }
+    return text.endsWith('\n')
+      ? `${text}${key}=${encoded}${newline}`
+      : `${text}${newline}${key}=${encoded}${newline}`
+  }
+  let edited = text
+  for (const assignment of assignments.toReversed()) {
+    edited = `${edited.slice(0, assignment.start)}${assignment.prefix}${key}=${encoded}${edited.slice(assignment.end)}`
+  }
+  return edited
 }
 
-/** Atomically replace host-only files, keeping each file's mode and ownership. */
+/**
+ * A dotenv value Compose parses literally: bare when every character is safe, single-quoted when
+ * needed. Values that cannot be represented literally on one line are refused instead of escaped
+ * differently from Compose.
+ */
+function encodeDeploymentEnvValue(value: string): string {
+  if (/^[A-Za-z0-9_./:@%+=,[\]-]+$/u.test(value)) {
+    return value
+  }
+  // oxlint-disable-next-line no-control-regex -- control characters cannot be written in one line
+  if (/[\r\n'\\\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value)) {
+    throw new Error('deployment env value cannot be written literally on one line')
+  }
+  return `'${value}'`
+}
+
+interface HostLayoutJournalEntry {
+  readonly file: string
+  readonly backup: string
+}
+
+interface HostLayoutJournal {
+  readonly files: readonly HostLayoutJournalEntry[]
+}
+
+/** The sidecar file that makes an interrupted two-file layout edit recoverable at the next start. */
+export function hostLayoutJournalPath(configFile: string): string {
+  return path.join(path.dirname(configFile), `.${path.basename(configFile)}.layout-journal`)
+}
+
+function parseHostLayoutJournal(text: string, file: string): HostLayoutJournal {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch (error) {
+    throw new Error(`${file} is not valid JSON: ${messageOf(error)}`, { cause: error })
+  }
+  if (
+    raw == null ||
+    typeof raw !== 'object' ||
+    !Array.isArray((raw as { files?: unknown }).files)
+  ) {
+    throw new Error(`${file} is not a host layout journal`)
+  }
+  const files = (raw as { files: unknown[] }).files
+  const entries: HostLayoutJournalEntry[] = []
+  for (const value of files) {
+    if (
+      value == null ||
+      typeof value !== 'object' ||
+      typeof (value as { file?: unknown }).file !== 'string' ||
+      typeof (value as { backup?: unknown }).backup !== 'string'
+    ) {
+      throw new Error(`${file} has an invalid host layout journal entry`)
+    }
+    entries.push({
+      file: (value as { file: string }).file,
+      backup: (value as { backup: string }).backup,
+    })
+  }
+  return { files: entries }
+}
+
+function tempPathFor(file: string, suffix: string): string {
+  return path.join(
+    path.dirname(file),
+    `.${path.basename(file)}.${String(process.pid)}.${randomUUID()}.${suffix}`,
+  )
+}
+
+async function writeNewFile(temp: string, text: string, mode: number): Promise<void> {
+  let handle: FileHandle | undefined
+  try {
+    handle = await open(temp, 'wx', mode)
+    await handle.writeFile(text, 'utf8')
+    await handle.sync()
+  } finally {
+    await handle?.close().catch(() => null)
+  }
+}
+
+/**
+ * Put every original file back from its backup, then remove the journal. Backups use hard links so
+ * restoring is another rename and the journaled state is idempotent if recovery is interrupted.
+ */
+async function restoreHostLayoutJournal(
+  journalPath: string,
+  journal: HostLayoutJournal,
+): Promise<void> {
+  for (const entry of journal.files) {
+    let backup: Stats
+    try {
+      backup = await lstat(entry.backup)
+    } catch (error) {
+      if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+        continue
+      }
+      throw error
+    }
+    if (!backup.isFile()) {
+      throw new Error(`host layout backup ${entry.backup} is not a regular file`)
+    }
+    const restore = tempPathFor(entry.file, 'restore')
+    await link(entry.backup, restore)
+    try {
+      await rename(restore, entry.file)
+    } catch (error) {
+      await rm(restore, { force: true }).catch(() => null)
+      throw error
+    }
+  }
+  await rm(journalPath, { force: true })
+  await Promise.all(journal.files.map(entry => rm(entry.backup, { force: true }).catch(() => null)))
+}
+
+/**
+ * Finish or undo a layout edit a previous broker process left between its two renames. Called at
+ * startup before the mode is read, so the split state is never served.
+ */
+export async function recoverHostLayout(configFile: string): Promise<void> {
+  const journalPath = hostLayoutJournalPath(configFile)
+  let text: string
+  try {
+    text = await readFile(journalPath, 'utf8')
+  } catch (error) {
+    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+      return
+    }
+    throw new Error(`host layout journal ${journalPath} could not be read: ${messageOf(error)}`, {
+      cause: error,
+    })
+  }
+  await restoreHostLayoutJournal(journalPath, parseHostLayoutJournal(text, journalPath))
+}
+
+/**
+ * Atomically replace host-only files, keeping each file's mode and ownership. The two layout files
+ * are backed up behind a journal first, so a crash between renames is repaired at the next start.
+ */
 export async function writeHostFilesAtomic(
   files: readonly { readonly file: string; readonly text: string }[],
 ): Promise<void> {
-  const staged: { temp: string; file: string }[] = []
+  const first = files[0]
+  if (first === undefined) {
+    return
+  }
+  const journalPath = hostLayoutJournalPath(first.file)
+  const staged: {
+    temp: string
+    file: string
+    backup: string
+  }[] = []
   try {
     for (const entry of files) {
-      const existing = await stat(entry.file)
-      if (!existing.isFile()) {
+      const existing = await lstat(entry.file)
+      if (existing.isSymbolicLink() || !existing.isFile()) {
         throw new Error(`${entry.file} is not a regular file`)
       }
-      const temp = path.join(
-        path.dirname(entry.file),
-        `.${path.basename(entry.file)}.${String(process.pid)}.${randomUUID()}.tmp`,
-      )
-      let handle: FileHandle | undefined
+      const temp = tempPathFor(entry.file, 'tmp')
+      const backup = tempPathFor(entry.file, 'bak')
       try {
-        handle = await open(temp, 'wx', existing.mode & FILE_MODE_MASK)
-        await handle.writeFile(entry.text, 'utf8')
-        await handle.sync()
-        await handle.close()
-        handle = undefined
+        await writeNewFile(temp, entry.text, existing.mode & FILE_MODE_MASK)
         await chmod(temp, existing.mode & FILE_MODE_MASK)
-        await chown(temp, existing.uid, existing.gid).catch(() => null)
+        await chown(temp, existing.uid, existing.gid)
+        await link(entry.file, backup)
       } catch (error) {
-        await handle?.close().catch(() => null)
         await rm(temp, { force: true }).catch(() => null)
+        await rm(backup, { force: true }).catch(() => null)
         throw error
       }
-      staged.push({ temp, file: entry.file })
+      staged.push({ temp, file: entry.file, backup })
+    }
+    const journal: HostLayoutJournal = {
+      files: staged.map(entry => ({ file: entry.file, backup: entry.backup })),
+    }
+    const journalTemp = tempPathFor(journalPath, 'tmp')
+    try {
+      await writeNewFile(journalTemp, `${JSON.stringify(journal, null, 2)}\n`, FILE_MODE)
+      await chmod(journalTemp, FILE_MODE)
+      await rename(journalTemp, journalPath)
+    } catch (error) {
+      await rm(journalTemp, { force: true }).catch(() => null)
+      throw error
     }
     for (const entry of staged) {
       await rename(entry.temp, entry.file)
     }
+    await rm(journalPath, { force: true })
+    await Promise.all(staged.map(entry => rm(entry.backup, { force: true }).catch(() => null)))
   } catch (error) {
-    await Promise.all(staged.map(entry => rm(entry.temp, { force: true }).catch(() => null)))
+    const journalPresent = (await lstat(journalPath).catch(() => null)) !== null
+    if (journalPresent && staged.length > 0) {
+      try {
+        await recoverHostLayout(first.file)
+      } catch (recoveryError) {
+        throw new Error(
+          `${messageOf(error)}; the host layout could not be rolled back: ${messageOf(recoveryError)}`,
+          { cause: recoveryError },
+        )
+      }
+    }
+    await Promise.all(
+      staged.flatMap(entry =>
+        journalPresent
+          ? [rm(entry.temp, { force: true }).catch(() => null)]
+          : [
+              rm(entry.temp, { force: true }).catch(() => null),
+              rm(entry.backup, { force: true }).catch(() => null),
+            ],
+      ),
+    )
     throw error
   }
 }

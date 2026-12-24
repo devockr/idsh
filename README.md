@@ -349,9 +349,11 @@ Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as,
 with every parent component host-controlled and outside every dsh-writable mount),
 put the same value in `.env`,
-update or unset `GCB_SOCKET_DIR` in the environment or unit that starts the host broker (its
-environment is passed to Compose and overrides `.env`), restart it with the new `--gcb-socket`, and
-recreate `dsh` and `gcb` together. Keep the host socket path within the Unix-socket pathname limit
+keep `GCB_SOCKET_DIR` out of the environment or unit that starts the host broker (broker-driven
+Compose removes keys named in the deployment env file from its inherited environment, while manual
+Compose lets an exported value override the file), restart it with the new `--gcb-socket`, and
+recreate `dsh` and `gcb` together; a manual recreate must pass `--env-file <deployment.envFile>`
+so Compose and the broker read the same layout values. Keep the host socket path within the Unix-socket pathname limit
 (about 107 bytes). In the dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and
 recreates the whole project); keep `GCB_IMAGE` set in the broker's environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout), or Compose cannot resolve the gcb image. In

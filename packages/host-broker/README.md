@@ -79,9 +79,12 @@ creates the directory `0700`; restart `idsh-host` to load the new config, then r
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, put the same value in `.env`,
-update or unset `GCB_SOCKET_DIR` in the environment or unit that starts `idsh-host` (broker-driven
-Compose inherits that environment, which overrides `.env`), and restart `idsh-host` with the new
-`--gcb-socket`. Recreate `dsh` and `gcb` together from the channel's Compose files. Keep the host
+keep `GCB_SOCKET_DIR` out of the environment or unit that starts `idsh-host` (broker-driven Compose
+removes keys named in the deployment env file from its inherited environment, but a value set
+outside that file still overrides `.env`; manual Compose lets an exported value override it too),
+and restart `idsh-host` with the new `--gcb-socket`. Recreate `dsh` and `gcb` together from the
+channel's Compose files; a manual recreate must pass `--env-file <deployment.envFile>` so Compose
+and the broker read the same layout values. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). In
 dev, `deploy.recreate` does that, with `GCB_IMAGE` set in the broker's environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image; in production,
