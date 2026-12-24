@@ -3,7 +3,7 @@
   "extends": "@1stg/tsconfig/nodenext",
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "ESNext.Error"],
     "types": ["node"],
     "importHelpers": false
   }

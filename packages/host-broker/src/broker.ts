@@ -279,7 +279,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
       deploymentEnvKeys = readDeploymentEnvKeys(await readFile(deploymentEnvPath, 'utf8'))
     } catch (error) {
       throw new Error(
-        `deployment env file ${deploymentEnvPath} could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        `deployment env file ${deploymentEnvPath} could not be read: ${Error.isError(error) ? error.message : String(error)}`,
         { cause: error },
       )
     }
@@ -294,7 +294,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
       gcbSocket = await resolveSocketPath(requestedSocket)
     } catch (error) {
       throw new Error(
-        `--gcb-socket could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
+        `--gcb-socket could not be resolved: ${Error.isError(error) ? error.message : String(error)}`,
         { cause: error },
       )
     }
@@ -625,7 +625,7 @@ async function answer(
         try {
           message += `; ${await auditFailureNote()}`
         } catch (error) {
-          message += `; reporting the build tag state failed: ${error instanceof Error ? error.message : String(error)}`
+          message += `; reporting the build tag state failed: ${Error.isError(error) ? error.message : String(error)}`
         }
       }
       await deliver({
@@ -717,7 +717,7 @@ async function answer(
     if (error instanceof BrokerFault) {
       fault = error
     } else {
-      const message = error instanceof Error ? error.message : 'the operation failed'
+      const message = Error.isError(error) ? error.message : 'the operation failed'
       fault = new BrokerFault('internal', message)
     }
     await finish(faultAnswer(fault, requestId), {

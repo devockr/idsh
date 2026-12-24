@@ -24,7 +24,7 @@ export async function assertSocketDirectory(
       return false
     }
     throw new Error(
-      `${label} directory could not be read: ${error instanceof Error ? error.message : String(error)}`,
+      `${label} directory could not be read: ${Error.isError(error) ? error.message : String(error)}`,
       { cause: error },
     )
   }
@@ -52,7 +52,7 @@ export async function assertSocketDirectory(
       return true
     }
     throw new Error(
-      `${label} could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
+      `${label} could not be inspected: ${Error.isError(error) ? error.message : String(error)}`,
       { cause: error },
     )
   }
@@ -85,7 +85,7 @@ export async function assertSocketPathParents(
         continue
       }
       throw new Error(
-        `${label} path component could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
+        `${label} path component could not be inspected: ${Error.isError(error) ? error.message : String(error)}`,
         { cause: error },
       )
     }

@@ -85,7 +85,7 @@ const DEPLOYMENT_KEYS = ['envFile'] as const
 const FILE_MODE_MASK = 0o777
 
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return Error.isError(error) ? error.message : String(error)
 }
 
 function asRecord(value: unknown, where: string): RecordValue {

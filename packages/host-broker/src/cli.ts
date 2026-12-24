@@ -202,6 +202,6 @@ async function main(): Promise<void> {
 }
 
 await main().catch((error: unknown) => {
-  process.stderr.write(`idsh-host: ${error instanceof Error ? error.message : String(error)}\n`)
+  process.stderr.write(`idsh-host: ${Error.isError(error) ? error.message : String(error)}\n`)
   process.exitCode = 1
 })

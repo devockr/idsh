@@ -1341,7 +1341,7 @@ function noteFailure(logPath: string, error: Error): void {
 
 /** What an unknown value says when it is turned into a message. */
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return Error.isError(error) ? error.message : String(error)
 }
 
 /** What is left of one operation's budget. */
@@ -5063,7 +5063,7 @@ async function changedRootSurface(
       throw error
     }
     return unavailableRootChanges(
-      `root-change inventory unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      `root-change inventory unavailable: ${Error.isError(error) ? error.message : String(error)}`,
     )
   } finally {
     if (preview !== undefined) {
@@ -5333,7 +5333,7 @@ function gcbPrView(
         }
         finish(view)
       } catch (error) {
-        fail(error instanceof Error ? error : new Error(String(error)))
+        fail(Error.isError(error) ? error : new Error(String(error)))
       }
     })
     socket.on('error', error => {
@@ -5635,7 +5635,7 @@ async function pendingRollbackState(
   try {
     raw = await readFile(pendingRollbackPath(ctx), 'utf8')
   } catch (error) {
-    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (Error.isError(error) && (error as NodeJS.ErrnoException).code === 'ENOENT') {
       return null
     }
     throw error
