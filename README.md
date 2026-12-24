@@ -350,10 +350,12 @@ directory (`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the
 with every parent component host-controlled and outside every dsh-writable mount),
 put the same value in `.env`,
 keep `GCB_SOCKET_DIR` out of the environment or unit that starts the host broker (broker-driven
-Compose removes keys named in the deployment env file from its inherited environment, while manual
-Compose lets an exported value override the file), restart it with the new `--gcb-socket`, and
-recreate `dsh` and `gcb` together; a manual recreate must pass `--env-file <deployment.envFile>`
-so Compose and the broker read the same layout values. Keep the host socket path within the Unix-socket pathname limit
+Compose removes keys named in the deployment env file from its inherited environment), restart it
+with the new `--gcb-socket`, and recreate `dsh` and `gcb` together. A manual recreate with a host
+config must pass `--env-file <deployment.envFile>` so Compose and the broker read the same layout
+values; because Compose gives exported variables precedence over `--env-file`, unset every key the
+file names (for example `GCB_SOCKET_DIR`) from the shell first, or the containers can keep the old
+mounts. Keep the host socket path within the Unix-socket pathname limit
 (about 107 bytes). In the dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and
 recreates the whole project); keep `GCB_IMAGE` set in the broker's environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout), or Compose cannot resolve the gcb image. In
@@ -362,6 +364,14 @@ production recreate the full project with `docker-compose.prod.yml`
 runs `:dev`:
 
 ```sh
+# With a host config, pass its deployment env file and unset every key it names first
+# (for example GCB_SOCKET_DIR); exported values override --env-file:
+env -u GCB_SOCKET_DIR UID="$(id -u)" GID="$(id -g)" docker compose \
+  --env-file <deployment.envFile> \
+  -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
+  up -d --no-build --force-recreate --remove-orphans
+
+# Without a host config, Compose reads .env by default:
 env UID="$(id -u)" GID="$(id -g)" docker compose \
   -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
   up -d --no-build --force-recreate --remove-orphans

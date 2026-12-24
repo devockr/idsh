@@ -80,11 +80,12 @@ directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies C
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, put the same value in `.env`,
 keep `GCB_SOCKET_DIR` out of the environment or unit that starts `idsh-host` (broker-driven Compose
-removes keys named in the deployment env file from its inherited environment, but a value set
-outside that file still overrides `.env`; manual Compose lets an exported value override it too),
-and restart `idsh-host` with the new `--gcb-socket`. Recreate `dsh` and `gcb` together from the
-channel's Compose files; a manual recreate must pass `--env-file <deployment.envFile>` so Compose
-and the broker read the same layout values. Keep the host
+removes keys named in the deployment env file from its inherited environment, though a value set
+outside that file still overrides `.env`), and restart `idsh-host` with the new `--gcb-socket`.
+Recreate `dsh` and `gcb` together from the channel's Compose files. A manual recreate with a host
+config must pass `--env-file <deployment.envFile>` so Compose and the broker read the same layout
+values, and must first unset every key that file names from the shell: exported variables take
+precedence over `--env-file` and can otherwise keep the old mounts. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). In
 dev, `deploy.recreate` does that, with `GCB_IMAGE` set in the broker's environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image; in production,

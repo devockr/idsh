@@ -151,8 +151,9 @@ value override the file), restart it with
 the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
 production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
-overlay; a manual recreate must pass `--env-file <deployment.envFile>` so Compose and the broker
-read the same layout values); in dev keep `GCB_IMAGE` set in the broker environment or `.env`
+overlay; a manual recreate with a host config must pass `--env-file <deployment.envFile>`, after
+unsetting every key that file names from the shell, because exported variables override
+`--env-file`); in dev keep `GCB_IMAGE` set in the broker environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only
 `gcb.update` or a service-filtered recreate for a migration: `gcb.update` refuses when the running
