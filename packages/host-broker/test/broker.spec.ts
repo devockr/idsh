@@ -2420,6 +2420,64 @@ esac`,
   }
 })
 
+void test('a failed recreate that moved gcb to another socket directory reports the split', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const calls = path.join(host.root, 'calls.log')
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      `case "$*" in
+  *"up -d --no-build"*) echo "compose up" >> "${calls}"; exit 1 ;;
+  *"--format status="*) echo "status=running health=healthy image=${ROLLBACK_TARGET}" ;;
+  *"{{.Id}}"*) echo "same-id" ;;
+  *"{{.State.Running}} {{json .Mounts}}"*)
+    case "$*" in
+      *"gcb-id"*) echo 'true [{"Type":"bind","Source":"/run/new-socket","Destination":"/run/git-broker"}]' ;;
+      *) echo 'true [{"Type":"bind","Source":"/run/old-socket","Destination":"/run/git-broker"}]' ;;
+    esac ;;
+  "compose -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.dev.yml ps -q gcb")
+    echo gcb-id ;;
+  "tag "*) echo "tag $*" >> "${calls}" ;;
+esac`,
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const checkout = path.join(host.root, 'checkout')
+  await mkdir(checkout)
+  await writeFile(path.join(checkout, 'docker-compose.broker.yml'), 'services: {}\n')
+  await writeFile(path.join(host.root, 'rollback'), `${ROLLBACK_TARGET}\n`)
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const answer = await connection.request({ op: 'deploy.recreate', args: {} })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+    const logPath = path.join(host.root, 'compose.log')
+    await waitFor(async () =>
+      (await readFile(logPath, 'utf8').catch(() => '')).includes('socket migration is incomplete'),
+    )
+    const log = await readFile(logPath, 'utf8')
+    assert.match(
+      log,
+      /dsh is unchanged and healthy after compose exited with 1, but gcb mounts \/run\/new-socket at \/run\/git-broker while dsh mounts \/run\/old-socket there; the socket migration is incomplete and broker-backed Git is unavailable in dsh — rerun the full recreate to converge both containers/u,
+    )
+    assert.doesNotMatch(log, /nothing is rolled back/u)
+    assert.doesNotMatch(await readFile(calls, 'utf8').catch(() => ''), /tag /u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('a recreate restores the image that was running, not the older recorded one', async () => {
   const host = await fakeHost()
   const dockerPath = path.join(host.root, 'docker')
@@ -6303,6 +6361,8 @@ async function gcbRig(
     clientBuild?: string
     /** What the running service's image id is read as, for the restore path. */
     previousImage?: string
+    /** How the running dsh container's socket-mount inspect answers; defaults to `true []`. */
+    dshMounts?: string
     /** How the restore's `docker tag` ends, e.g. `exit 1` to make the restore fail. */
     tag?: string
     /** How the update checkout ends; e.g. a sleep slower than `execTimeoutMs`. */
@@ -6343,6 +6403,7 @@ async function gcbRig(
       arm('gcb probe', stub.probe, 'exit 0'),
       arm('inspect --format {{.Image}}', stub.previousImage, 'echo oldimage'),
       arm('tag ', stub.tag, 'exit 0'),
+      arm('inspect --type container --format', stub.dshMounts, 'echo "true []"'),
       arm('inspect', stub.inspect, 'echo "running healthy"'),
       'esac',
       '',
@@ -7083,6 +7144,41 @@ void test('gcb.update refuses a service that declares replicas', async () => {
     // Refused before either side effect: no build, no recreate.
     const recorded = await rig.calls()
     assert.doesNotMatch(recorded, /(?:^build |compose -f .*gcb-compose-0\.yml up )/mu)
+  } finally {
+    await rig.close()
+  }
+})
+
+void test('gcb.update refuses a broker socket directory dsh does not mount', async () => {
+  const rig = await gcbRig({
+    config: `echo '{"services":{"gcb":{"volumes":[{"type":"bind","source":"/run/next-socket","target":"/run/git-broker"}]}}}'`,
+    dshMounts: `echo 'true [{"Type":"bind","Source":"/run/current-socket","Destination":"/run/git-broker"}]'`,
+  })
+  try {
+    const answer = await rig.connection.request({ op: 'gcb.update', args: {} })
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, 'unavailable')
+    assert.match(
+      answer.error?.message ?? '',
+      /the broker's compose mounts \/run\/git-broker from \/run\/next-socket but dsh mounts \/run\/current-socket there; a GCB-only update would leave dsh and gcb on different socket directories — recreate dsh and gcb together with the full Compose project/u,
+    )
+    // Refused before the build: the completed list ends at the image the compose names.
+    assert.match(answer.error?.message ?? '', /completed: fetch: origin\/main.*; image: /u)
+    const recorded = await rig.calls()
+    assert.doesNotMatch(recorded, /(?:^build |compose -f .*gcb-compose-0\.yml up )/mu)
+  } finally {
+    await rig.close()
+  }
+})
+
+void test('gcb.update allows a broker socket directory dsh already mounts', async () => {
+  const rig = await gcbRig({
+    config: `echo '{"services":{"gcb":{"volumes":[{"type":"bind","source":"/run/socket","target":"/run/git-broker"}]}}}'`,
+    dshMounts: `echo 'true [{"Type":"bind","Source":"/run/socket","Destination":"/run/git-broker"}]'`,
+  })
+  try {
+    const answer = await rig.connection.request({ op: 'gcb.update', args: {} })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
   } finally {
     await rig.close()
   }

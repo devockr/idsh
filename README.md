@@ -363,9 +363,12 @@ With a host-supervised broker (no `docker-compose.broker.yml` in the checkout), 
 new socket and recreate `dsh`; a custom socket basename is allowed there. Set `GIT_BROKER_SOCKET` to
 that same in-container path (for example `/run/git-broker/approval.sock`) before recreating `dsh`,
 or `gcb setup` will skip the missing socket. Never migrate with `gcb.update` or another
-service-filtered recreate: it leaves `dsh` and `gcb` on different socket directories. If a full
-recreate fails or is interrupted after `gcb` moved, rerun it (or restore the old directory and
-topology); an image rollback does not move the socket directory back. One broker serves the host,
+service-filtered recreate: it leaves `dsh` and `gcb` on different socket directories. The broker
+refuses a `gcb.update` when the running `dsh` mounts a different directory at `/run/git-broker`, and
+a failed full recreate reports when the two containers ended up on different socket directories so
+the recreate can be rerun. If a full recreate fails or is interrupted after `gcb` moved, rerun it (or
+restore the old directory and topology); an image rollback does not move the socket directory back.
+One broker serves the host,
 so it replaces a standalone deployment rather than being added next to one; when the broker is
 supervised elsewhere, drop the service **and `dsh`'s `depends_on` entry** — compose refuses a
 dependency on a service that is not defined. `dsh` otherwise waits for the containerized broker's

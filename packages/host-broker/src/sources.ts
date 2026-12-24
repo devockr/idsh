@@ -703,6 +703,8 @@ function decodeContainerFile(bytes: Buffer): Execution {
 
 /** Docker names are not allowed to start with an option dash. */
 const DOCKER_CONTAINER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u
+/** The container path where both dsh and gcb see the credential-broker socket. */
+const GCB_SOCKET_TARGET = '/run/git-broker'
 
 /** Systemd unit names; no leading dash/slash, with validated literal \xNN escapes. */
 const SERVICE_UNIT_PATTERN = /^(?:[A-Za-z0-9_.@:-]|\\x[0-9A-Fa-f]{2})+$/u
@@ -761,13 +763,7 @@ async function composeDetached(
     // necessarily export (a user unit starts it without a login shell): pass its ids explicitly.
     const uid = process.getuid?.()
     const gid = process.getgid?.()
-    // Deployments that keep the broker in its own tracked overlay get it here; one that supervises
-    // the broker elsewhere simply has no such file, and keeps the base + dev pair.
-    const composeArgs = ['compose', '-f', 'docker-compose.yml']
-    if (existsSync(path.join(checkout, 'docker-compose.broker.yml'))) {
-      composeArgs.push('-f', 'docker-compose.broker.yml')
-    }
-    composeArgs.push('-f', 'docker-compose.dev.yml', ...args)
+    const composeArgs = ['compose', ...deployComposeFileArgs(checkout), ...args]
     const child = spawn(ctx.dockerPath, composeArgs, {
       detached: true,
       cwd: checkout,
@@ -935,6 +931,134 @@ async function recreatedContainerId(
   }
 }
 
+/**
+ * The compose files a recreate uses: the deployment base, the broker overlay when present, and the
+ * channel overlay.
+ */
+function deployComposeFileArgs(checkout: string): string[] {
+  const args = ['-f', 'docker-compose.yml']
+  if (existsSync(path.join(checkout, 'docker-compose.broker.yml'))) {
+    args.push('-f', 'docker-compose.broker.yml')
+  }
+  args.push('-f', 'docker-compose.dev.yml')
+  return args
+}
+
+/**
+ * The bind source mounted at the credential-broker socket path, from compose config or docker
+ * inspect JSON.
+ */
+function socketBindSource(
+  entries: unknown,
+  targetKey: string,
+  typeKey: string,
+  sourceKey: string,
+): string | undefined {
+  if (!Array.isArray(entries)) {
+    return undefined
+  }
+  const mounts = entries as readonly unknown[]
+  for (const entry of mounts) {
+    if (field(entry, targetKey) !== GCB_SOCKET_TARGET || field(entry, typeKey) !== 'bind') {
+      continue
+    }
+    const source = field(entry, sourceKey)
+    if (typeof source === 'string' && source !== '') {
+      return path.resolve(source)
+    }
+  }
+  return undefined
+}
+
+/** Whether a container is running and which host directory it mounts at the socket path. */
+async function containerSocketMount(
+  ctx: OpContext,
+  container: string,
+): Promise<{ readonly running: boolean; readonly source: string | undefined } | undefined> {
+  try {
+    const output = (
+      await docker(
+        ctx,
+        [
+          'inspect',
+          '--type',
+          'container',
+          '--format',
+          '{{.State.Running}} {{json .Mounts}}',
+          container,
+        ],
+        'head',
+        { stdoutOnly: true },
+      )
+    ).trim()
+    const separator = output.indexOf(' ')
+    if (separator <= 0) {
+      return undefined
+    }
+    const mounts: unknown = JSON.parse(output.slice(separator + 1))
+    return {
+      running: output.slice(0, separator) === 'true',
+      source: socketBindSource(mounts, 'Destination', 'Type', 'Source'),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/** The running container compose names for the credential-broker sidecar, when the overlay is used. */
+async function composeServiceContainerId(
+  ctx: OpContext,
+  checkout: string,
+  service: string,
+): Promise<string | undefined> {
+  if (!existsSync(path.join(checkout, 'docker-compose.broker.yml'))) {
+    return undefined
+  }
+  const uid = process.getuid?.()
+  const gid = process.getgid?.()
+  try {
+    const output = await docker(
+      ctx,
+      ['compose', ...deployComposeFileArgs(checkout), 'ps', '-q', service],
+      'head',
+      {
+        cwd: checkout,
+        stdoutOnly: true,
+        env: {
+          ...(uid === undefined ? {} : { UID: String(uid) }),
+          ...(gid === undefined ? {} : { GID: String(gid) }),
+        },
+        timeoutMs: COMPOSE_TIMEOUT_MS,
+      },
+    )
+    const ids = linesOf(output)
+    return ids.length === 1 ? ids[0] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Describe how gcb and dsh disagree about the socket mount after a failed recreate. */
+async function socketSplit(
+  ctx: OpContext,
+  checkout: string,
+  dshId: string,
+): Promise<string | undefined> {
+  const dsh = await containerSocketMount(ctx, dshId)
+  if (dsh?.running !== true) {
+    return undefined
+  }
+  const gcbId = await composeServiceContainerId(ctx, checkout, ctx.gcbService)
+  if (gcbId === undefined) {
+    return undefined
+  }
+  const gcb = await containerSocketMount(ctx, gcbId)
+  if (gcb?.running !== true || gcb.source === dsh.source) {
+    return undefined
+  }
+  return `gcb mounts ${gcb.source ?? 'no directory'} at ${GCB_SOCKET_TARGET} while ${ctx.container} mounts ${dsh.source ?? 'no directory'} there`
+}
+
 /** Poll one container until it is healthy, terminal, or out of time. */
 async function waitForState(
   ctx: OpContext,
@@ -1042,6 +1166,13 @@ async function verifyRecreate(
     id !== undefined &&
     id === before
   ) {
+    const split = await socketSplit(ctx, checkout, id)
+    if (split !== undefined) {
+      await note(
+        `${ctx.container} is unchanged and healthy after ${why}, but ${split}; the socket migration is incomplete and broker-backed Git is unavailable in ${ctx.container} — rerun the full recreate to converge both containers`,
+      )
+      return
+    }
     await note(
       `${ctx.container} is unchanged and healthy after ${why}; restoring the image already running would change nothing, so nothing is rolled back`,
     )
@@ -2180,22 +2311,41 @@ async function updateBroker(
   }
   // The broker is one container, so a service that asks for replicas is a configuration this cannot
   // verify: `ps -q` lists only running containers, and one stopped replica among two would pass.
-  const replicas = await step('read the replica count', async () => {
+  const serviceEntry = await step('read the service config', async () => {
     const configText = await compose(['config', '--format', 'json'])
     const parsed: unknown = JSON.parse(configText)
-    const entry = fieldOf(parsed, 'services', service)
-    // `scale` at the service's top level is the short form of `deploy.replicas`; either one asks
-    // for more than the single container this operation can verify.
-    return [field(entry, 'scale'), fieldOf(entry, 'deploy', 'replicas')].find(
-      (value): value is number => typeof value === 'number' && value !== 1,
-    )
+    return fieldOf(parsed, 'services', service)
   })
+  // `scale` at the service's top level is the short form of `deploy.replicas`; either one asks
+  // for more than the single container this operation can verify.
+  const replicas = [field(serviceEntry, 'scale'), fieldOf(serviceEntry, 'deploy', 'replicas')].find(
+    (value): value is number => typeof value === 'number' && value !== 1,
+  )
   // `find` only returns a count that is not one, so its presence is the refusal.
   if (replicas !== undefined) {
     throw new BrokerFault(
       'unavailable',
       withCompleted(
         `the broker's service declares ${String(replicas)} replicas; gcb.update expects one container`,
+        done,
+      ),
+    )
+  }
+  // A full socket migration changes both services together. Updating only gcb against the new
+  // socket would leave dsh mounting the old directory while gcb serves the new one; refuse until
+  // the full project recreates both.
+  const intendedSocket = socketBindSource(
+    field(serviceEntry, 'volumes'),
+    'target',
+    'type',
+    'source',
+  )
+  const dshMount = await containerSocketMount(ctx, ctx.container)
+  if (dshMount?.running === true && dshMount.source !== intendedSocket) {
+    throw new BrokerFault(
+      'unavailable',
+      withCompleted(
+        `the broker's compose mounts ${GCB_SOCKET_TARGET} from ${intendedSocket ?? 'no directory'} but ${ctx.container} mounts ${dshMount.source ?? 'no directory'} there; a GCB-only update would leave dsh and gcb on different socket directories — recreate dsh and gcb together with the full Compose project`,
         done,
       ),
     )
