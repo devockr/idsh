@@ -60,6 +60,7 @@ import {
 } from './constants.ts'
 import type { DeployLock } from './deploy-lock.ts'
 import {
+  assertNoPendingHostLayout,
   editHostConfigGcbSocket,
   readDeploymentEnvKeys,
   setDeploymentEnvValue,
@@ -2959,6 +2960,11 @@ async function planHostLayout(
       'unavailable',
       'host.layout needs --config with deployment.envFile in the host config',
     )
+  }
+  try {
+    await assertNoPendingHostLayout(ctx.configPath)
+  } catch (error) {
+    throw new BrokerFault('unavailable', messageOf(error))
   }
   const rawDirectory = text(args, 'gcbSocketDirectory', MAX_PATH_CHARS)
   if (rawDirectory === undefined) {

@@ -208,7 +208,10 @@ without editing the host-only YAML or deployment env by hand: apply binds its ed
 (10 minutes, and to the exact target and file contents) and refuses if either file changed or the
 target is inside the checkout or overlaps a bind mount of `--container`. Apply updates files only;
 restarting `idsh-host` and recreating `dsh` and `gcb` together remain explicit steps, because the
-broker cannot restart itself and a GCB-only update is not a migration.
+broker cannot restart itself and a GCB-only update is not a migration. If a two-file edit fails and
+its rollback cannot restore both files, startup recovery restores the pair from the journal;
+`host.layout` and `host.layout.apply` refuse another edit until the broker restarts and recovers
+that journal.
 
 `gcb.allow` writes the configuration through gcb's own typed command — `config allow add|remove
 <host> <owner/name> --config <file>` — run from the staged tree

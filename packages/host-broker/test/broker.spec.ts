@@ -9496,6 +9496,93 @@ void test('host layout recovery restores an interrupted two-file edit at startup
   }
 })
 
+void test('host.layout refuses a retry while an unfinished layout edit awaits recovery', async () => {
+  const host = await fakeHost()
+  const state = path.join(host.root, 'state')
+  await mkdir(state, { mode: 0o700 })
+  const configPath = path.join(state, 'host.yaml')
+  const envPath = path.join(state, 'deployment.env')
+  const configBackup = path.join(state, 'host.yaml.backup')
+  const envBackup = path.join(state, 'deployment.env.backup')
+  const journalPath = path.join(state, '.host.yaml.layout-journal')
+  const originalConfig = 'gcb:\n  socket: /original/broker.sock\n'
+  const originalEnv = 'GCB_SOCKET_DIR=/original\n'
+  await writeFile(configPath, originalConfig)
+  await writeFile(envPath, originalEnv)
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  *"inspect --type container --format"*) echo \'[{"Type":"bind","Source":"/safe","Destination":"/home/app/Workspaces/idsh","RW":true}]\' ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const brokerOptions = {
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    configPath,
+    deploymentEnvPath: envPath,
+  }
+  const broker = await startBroker(brokerOptions)
+  const connection = client(host.socketPath)
+  try {
+    // A failed rollback left split files and the first operation's journal in place.
+    await writeFile(configPath, 'gcb:\n  socket: /interrupted/broker.sock\n')
+    await writeFile(envPath, 'GCB_SOCKET_DIR=/interrupted\n')
+    await writeFile(configBackup, originalConfig)
+    await writeFile(envBackup, originalEnv)
+    await writeFile(
+      journalPath,
+      JSON.stringify({
+        files: [
+          { file: configPath, backup: configBackup },
+          { file: envPath, backup: envBackup },
+        ],
+      }),
+    )
+
+    const preview = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: path.join(host.root, 'gcb-socket') },
+    })
+    assert.equal(preview.ok, false)
+    assert.equal(preview.error?.code, 'unavailable')
+    assert.match(JSON.stringify(preview.error), /previous host layout edit did not finish/u)
+    assert.equal(await readFile(configPath, 'utf8'), 'gcb:\n  socket: /interrupted/broker.sock\n')
+    assert.equal(await readFile(envPath, 'utf8'), 'GCB_SOCKET_DIR=/interrupted\n')
+    assert.equal(
+      await readFile(journalPath, 'utf8'),
+      JSON.stringify({
+        files: [
+          { file: configPath, backup: configBackup },
+          { file: envPath, backup: envBackup },
+        ],
+      }),
+    )
+  } finally {
+    await connection.close()
+    await broker.close()
+  }
+
+  const recovered = await startBroker(brokerOptions)
+  try {
+    assert.equal(await readFile(configPath, 'utf8'), originalConfig)
+    assert.equal(await readFile(envPath, 'utf8'), originalEnv)
+    await assert.rejects(stat(journalPath))
+    await assert.rejects(stat(configBackup))
+    await assert.rejects(stat(envBackup))
+  } finally {
+    await recovered.close()
+  }
+})
+
 void test('compose reads the deployment env file and ignores inherited deployment keys', async () => {
   const host = await fakeHost()
   const composePath = path.join(host.root, 'compose.yml')

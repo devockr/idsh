@@ -580,6 +580,27 @@ export function hostLayoutJournalPath(configFile: string): string {
   return path.join(path.dirname(configFile), `.${path.basename(configFile)}.layout-journal`)
 }
 
+/** Refuse another layout edit while a previous one is still awaiting recovery. */
+export async function assertNoPendingHostLayout(configFile: string): Promise<void> {
+  const journalPath = hostLayoutJournalPath(configFile)
+  try {
+    await lstat(journalPath)
+  } catch (error) {
+    if (Error.isError(error) && 'code' in error && error.code === 'ENOENT') {
+      return
+    }
+    throw new Error(
+      `host layout journal ${journalPath} could not be inspected: ${messageOf(error)}`,
+      {
+        cause: error,
+      },
+    )
+  }
+  throw new Error(
+    `a previous host layout edit did not finish; restart the host broker to recover ${journalPath} before previewing or applying another`,
+  )
+}
+
 function parseHostLayoutJournal(text: string, file: string): HostLayoutJournal {
   let raw: unknown
   try {
@@ -696,6 +717,7 @@ export async function writeHostFilesAtomic(
   if (first === undefined) {
     return
   }
+  await assertNoPendingHostLayout(first.file)
   const journalPath = hostLayoutJournalPath(first.file)
   const staged: {
     temp: string
