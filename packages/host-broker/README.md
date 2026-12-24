@@ -28,7 +28,8 @@ alive:
 `checkout`, `rateLimit`, `execTimeout`, and nested `gcb` (`checkout`, `deployDir`, `host`, `compose`,
 `service`, `probeRepo`, `socket`, `clientImage`). Explicit flags override the file; private paths
 (socket, audit, state and checkout paths) must be absolute, unknown keys and wrong types are
-refused, and `gcb.compose` accepts a list or a comma-separated string. Keep the config outside
+refused, `gcb.compose` accepts a list or a comma-separated string, and a list entry must not contain a
+comma. Keep the config outside
 every dsh-writable mount; with `--checkout` configured, startup refuses the file inside that
 checkout.
 
@@ -75,7 +76,9 @@ socket name `broker.sock`, because the gcb sidecar configuration binds
 point `GIT_BROKER_SOCKET` at that same in-container path (for example
 `/run/git-broker/approval.sock`) so `gcb setup` finds it. Moving the socket is a full-deployment
 migration. With a host config, `host.layout` previews and `host.layout.apply` writes the
-comment-preserving `gcb.socket` edit and creates the directory `0700`; restart `idsh-host` to load
+comment-preserving `gcb.socket` edit and creates the directory `0700`; the socket keeps its
+configured filename (defaulting to `broker.sock` when unset), so a host-supervised deployment using
+another name keeps that name. Restart `idsh-host` to load
 the new config, then recreate `dsh` and `gcb` together. Explicit CLI flags override the config, so
 if the broker is started with `--gcb-socket`, remove or update that flag before restarting;
 `host.layout.apply` only edits the YAML file. A manual Compose recreate must set

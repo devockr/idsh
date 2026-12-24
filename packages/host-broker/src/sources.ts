@@ -59,7 +59,7 @@ import {
   VERSIONS_TIMEOUT_MS,
 } from './constants.ts'
 import type { DeployLock } from './deploy-lock.ts'
-import { editHostConfigGcbSocket, writeHostFileAtomic } from './host-config.ts'
+import { editHostConfigGcbSocket, parseHostConfig, writeHostFileAtomic } from './host-config.ts'
 import type { Keep } from './limits.ts'
 import { BrokerFault } from './protocol.ts'
 import { assertSocketDirectory, assertSocketPathParents } from './socket-path.ts'
@@ -1023,6 +1023,19 @@ async function containerSocketMount(
   }
 }
 
+async function sameSocketSource(
+  first: string | undefined,
+  second: string | undefined,
+): Promise<boolean> {
+  if (first === second) {
+    return true
+  }
+  if (first === undefined || second === undefined) {
+    return false
+  }
+  return (await realOrResolved(first)) === (await realOrResolved(second))
+}
+
 /** The running container compose names for the credential-broker sidecar, when the overlay is used. */
 async function composeServiceContainerId(
   ctx: OpContext,
@@ -1066,7 +1079,7 @@ async function socketSplit(
     return undefined
   }
   const gcb = await containerSocketMount(ctx, gcbId)
-  if (gcb?.running !== true || gcb.source === dsh.source) {
+  if (gcb?.running !== true || (await sameSocketSource(gcb.source, dsh.source))) {
     return undefined
   }
   return `gcb mounts ${gcb.source ?? 'no directory'} at ${GCB_SOCKET_TARGET} while ${ctx.container} mounts ${dsh.source ?? 'no directory'} there`
@@ -2360,7 +2373,7 @@ async function updateBroker(
       ),
     )
   }
-  if (dshMount.running && dshMount.source !== intendedSocket) {
+  if (dshMount.running && !(await sameSocketSource(dshMount.source, intendedSocket))) {
     throw new BrokerFault(
       'unavailable',
       withCompleted(
@@ -2909,7 +2922,25 @@ async function planHostLayout(
   if (socketDirectory === path.parse(socketDirectory).root) {
     throw new BrokerFault('bad-argument', 'gcbSocketDirectory must not be the filesystem root')
   }
-  const socketPath = path.join(socketDirectory, 'broker.sock')
+  let configBefore: string
+  try {
+    configBefore = await readFile(ctx.configPath, 'utf8')
+  } catch (error) {
+    throw new BrokerFault(
+      'unavailable',
+      `could not read the host layout config: ${messageOf(error)}`,
+    )
+  }
+  let socketName = 'broker.sock'
+  try {
+    const existing = parseHostConfig(configBefore, ctx.configPath)
+    if (existing.gcb?.socket !== undefined) {
+      socketName = path.basename(existing.gcb.socket)
+    }
+  } catch (error) {
+    throw new BrokerFault('bad-argument', messageOf(error))
+  }
+  const socketPath = path.join(socketDirectory, socketName)
   let resolvedSocketPath: string
   let resolvedDirectory: string
   try {
@@ -2976,15 +3007,6 @@ async function planHostLayout(
     }
   } catch (error) {
     throw new BrokerFault('bad-argument', messageOf(error))
-  }
-  let configBefore: string
-  try {
-    configBefore = await readFile(ctx.configPath, 'utf8')
-  } catch (error) {
-    throw new BrokerFault(
-      'unavailable',
-      `could not read the host layout config: ${messageOf(error)}`,
-    )
   }
   let configAfter: string
   try {
@@ -3818,7 +3840,7 @@ export const OPS: readonly OpDefinition[] = [
         gcbSocketDirectory: {
           type: 'string',
           description:
-            'Absolute host-only directory for the gcb socket, outside the deployment checkout and every dsh bind mount; the socket is broker.sock inside it.',
+            'Absolute host-only directory for the gcb socket, outside the deployment checkout and every dsh bind mount; the socket keeps its configured name (broker.sock when unset) inside it.',
         },
       },
       required: ['gcbSocketDirectory'],

@@ -220,9 +220,9 @@ must be reachable from a branch in the same repository; a fork's head is refused
 **Confirmation happens inside the tool call.** `deploy.build` and `deploy.main` resolve
 their source first and ask a question through the user question service — the request, the
 branch tip and the `main` it resolves to — and block until it is answered. The build
-resolves both again when it runs, so a branch that moves while the question is open is built
-at its new tip; the answer names the SHAs it built, so what was approved and what ran are
-both on the record. The model cannot answer the question, and it cannot deploy and then ask:
+uses the source and `main` SHAs pinned by the preview, and the answer names the SHAs it built,
+so what was approved and what ran are both on the record. The model cannot answer the question,
+and it cannot deploy and then ask:
 the deployment is inside the same call. Approval cannot do this job: under the `never`
 policy it is rejected before anyone is asked.
 
@@ -231,8 +231,8 @@ deployment's uid; anything executed before that drop is root, and it can write t
 the default build takes `entrypoint.sh`, the tools it runs, both Dockerfiles and both ignore files
 from main, never from the PR — `Dockerfile.dev` is included because one `RUN` in it could rewrite the
 tool the entrypoint runs as root. `main` is resolved with the source before the question and both
-SHAs are shown, and the build resolves `main` again when it runs — a `main` that advances is picked
-up and named in the answer rather than silently pinned to the preview. Everything
+SHAs are shown, and the build uses those pinned SHAs; a `main` that advances is not picked up
+silently. Everything
 else comes from the PR, including `packages/`: the dev image copies that directory whole and
 links every package that declares itself a plugin, so **a new plugin needs no Dockerfile change
 and can be verified before it is merged**. A PR that changes any root file (`Dockerfile`,

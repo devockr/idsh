@@ -76,7 +76,6 @@ const GCB_KEYS = [
   'clientImage',
 ] as const
 const FILE_MODE_MASK = 0o777
-const PLAIN_SCALAR_CHAR = /^[A-Za-z0-9_./:@%+=,[\]-]+$/u
 
 function messageOf(error: unknown): string {
   return Error.isError(error) ? error.message : String(error)
@@ -159,6 +158,9 @@ function optionalCompose(record: RecordValue, where: string): string[] | undefin
   return list.map((entry: unknown, index: number): string => {
     if (typeof entry !== 'string' || entry.trim() === '' || !path.isAbsolute(entry)) {
       throw new Error(`${where}.compose[${String(index)}] must be an absolute path`)
+    }
+    if (entry.includes(',')) {
+      throw new Error(`${where}.compose[${String(index)}] must not contain a comma`)
     }
     return entry
   })
@@ -282,9 +284,9 @@ export function hostConfigToBrokerOptions(config: HostConfig): Partial<BrokerOpt
 }
 
 /**
- * Set `gcb.socket` while keeping comments and every unrelated key. An existing scalar is replaced
- * in place so the spacing around adjacent comments is untouched; the edited text is parsed again
- * before it is returned, so a config the broker cannot load is never written.
+ * Set `gcb.socket` while keeping comments and every unrelated key. The YAML document is serialized
+ * so flow and block scalar contexts stay valid; the edited text is parsed again before it is
+ * returned, so a config the broker cannot load is never written.
  */
 export function editHostConfigGcbSocket(text: string, file: string, socket: string): string {
   const document = parseDocument(text, { schema: 'core', uniqueKeys: true, prettyErrors: true })
@@ -295,27 +297,14 @@ export function editHostConfigGcbSocket(text: string, file: string, socket: stri
   if (raw != null) {
     asRecord(raw, file)
   }
-  const node: unknown = document.getIn(['gcb', 'socket'], true)
-  let edited: string | undefined
-  if (node !== null && typeof node === 'object') {
-    const [start, end]: unknown[] = Array.isArray((node as { range?: unknown }).range)
-      ? ((node as { range: unknown[] }).range as unknown[])
-      : []
-    if (typeof start === 'number' && typeof end === 'number' && start >= 0 && end >= start) {
-      const replacement = PLAIN_SCALAR_CHAR.test(socket) ? socket : JSON.stringify(socket)
-      edited = `${text.slice(0, start)}${replacement}${text.slice(end)}`
-    }
+  const crlf = /\r\n/u.test(text)
+  const bareLf = /(^|[^\r])\n/u.test(text)
+  if (crlf && bareLf) {
+    throw new Error(`${file} uses mixed line endings`)
   }
-  if (edited === undefined) {
-    const crlf = /\r\n/u.test(text)
-    const bareLf = /(^|[^\r])\n/u.test(text)
-    if (crlf && bareLf) {
-      throw new Error(`${file} uses mixed line endings`)
-    }
-    document.setIn(['gcb', 'socket'], socket)
-    const next = document.toString()
-    edited = crlf ? next.replace(/\n/gu, '\r\n') : next
-  }
+  document.setIn(['gcb', 'socket'], socket)
+  const next = document.toString()
+  const edited = crlf ? next.replace(/\n/gu, '\r\n') : next
   parseHostConfig(edited, file)
   return edited
 }

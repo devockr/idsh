@@ -6369,6 +6369,8 @@ async function gcbRig(
     previousImage?: string
     /** How the running dsh container's socket-mount inspect answers; defaults to `true []`. */
     dshMounts?: string
+    /** Compose and dsh name the same socket directory through a symlink and its real path. */
+    aliasSocket?: boolean
     /** How the restore's `docker tag` ends, e.g. `exit 1` to make the restore fail. */
     tag?: string
     /** How the update checkout ends; e.g. a sleep slower than `execTimeoutMs`. */
@@ -6378,6 +6380,14 @@ async function gcbRig(
   } = {},
 ): Promise<GcbRig> {
   const host = await fakeHost()
+  if (stub.aliasSocket === true) {
+    const real = path.join(host.root, 'real-socket')
+    const link = path.join(host.root, 'alias-socket')
+    await mkdir(real)
+    await symlink(real, link)
+    stub.config = `echo '${JSON.stringify({ services: { gcb: { volumes: [{ type: 'bind', source: link, target: '/run/git-broker' }] } } })}'`
+    stub.dshMounts = `echo 'true ${JSON.stringify([{ Type: 'bind', Source: real, Destination: '/run/git-broker' }])}'`
+  }
   const recorded = path.join(host.root, 'calls.log')
   const replaced = path.join(host.root, 'replaced')
   const dockerPath = path.join(host.root, 'docker')
@@ -7182,6 +7192,16 @@ void test('gcb.update allows a broker socket directory dsh already mounts', asyn
     config: `echo '{"services":{"gcb":{"volumes":[{"type":"bind","source":"/run/socket","target":"/run/git-broker"}]}}}'`,
     dshMounts: `echo 'true [{"Type":"bind","Source":"/run/socket","Destination":"/run/git-broker"}]'`,
   })
+  try {
+    const answer = await rig.connection.request({ op: 'gcb.update', args: {} })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+  } finally {
+    await rig.close()
+  }
+})
+
+void test('gcb.update compares the socket mount directory by real path', async () => {
+  const rig = await gcbRig({ aliasSocket: true })
   try {
     const answer = await rig.connection.request({ op: 'gcb.update', args: {} })
     assert.equal(answer.ok, true, JSON.stringify(answer.error))
@@ -9098,7 +9118,7 @@ void test('host config edits preserve comments and reject unknown keys', async (
   const edited = editHostConfigGcbSocket(text, 'host.yml', '/new/broker.sock')
   assert.match(edited, /# host config/u)
   assert.match(edited, /# socket comment/u)
-  assert.match(edited, /socket: \/new\/broker\.sock {4}# keep this spacing/u)
+  assert.match(edited, /socket: \/new\/broker\.sock[ \t]+# keep this spacing/u)
   const config = parseHostConfig(edited, 'host.yml')
   assert.equal(config.gcb?.socket, '/new/broker.sock')
   assert.deepEqual(config.gcb?.compose, ['/tmp/a.yml', '/tmp/b.yml'])
@@ -9113,6 +9133,24 @@ void test('host config edits preserve comments and reject unknown keys', async (
   const crlfEdited = editHostConfigGcbSocket(crlf, 'host.yml', '/new/broker.sock')
   assert.ok(crlfEdited.endsWith('\r\n'))
   assert.match(crlfEdited, /# note\r\n/u)
+
+  const flow = editHostConfigGcbSocket(
+    'gcb: { socket: /old/broker.sock }\n',
+    'host.yml',
+    '/new,dir/broker.sock',
+  )
+  assert.equal(parseHostConfig(flow, 'host.yml').gcb?.socket, '/new,dir/broker.sock')
+  const block = editHostConfigGcbSocket(
+    'gcb:\n  socket: |\n    /old/broker.sock\n  # keep this comment\n',
+    'host.yml',
+    '/new/broker.sock',
+  )
+  assert.equal(parseHostConfig(block, 'host.yml').gcb?.socket, '/new/broker.sock')
+  assert.match(block, /# keep this comment/u)
+  assert.throws(
+    () => parseHostConfig('gcb:\n  compose:\n    - /tmp/a.yml,/tmp/b.yml\n'),
+    /must not contain a comma/u,
+  )
 
   const host = await fakeHost()
   const file = path.join(host.root, 'host.yml')
@@ -9249,6 +9287,68 @@ void test('host.layout previews and applies a comment-preserving socket layout c
     })
     assert.equal(staleApply.ok, false)
     assert.match(JSON.stringify(staleApply.error), /changed since the preview/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('host.layout keeps the configured socket filename', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  const state = path.join(host.root, 'state')
+  const target = path.join(host.root, 'gcb-socket')
+  await mkdir(checkout)
+  await mkdir(state, { mode: 0o700 })
+  const configPath = path.join(state, 'host.yaml')
+  await writeFile(
+    configPath,
+    `gcb:\n  socket: ${JSON.stringify(path.join(host.root, 'old', 'approval.sock'))}\n`,
+  )
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  *"inspect --type container --format"*) echo \'[{"Type":"bind","Source":"/safe","Destination":"/home/app/Workspaces/idsh","RW":true}]\' ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+    configPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: target },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    assert.equal(
+      (preview.data as { resolvedSocketPath?: unknown }).resolvedSocketPath,
+      path.join(target, 'approval.sock'),
+    )
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof previewId, 'string')
+    const applied = await connection.request({
+      op: 'host.layout.apply',
+      args: { gcbSocketDirectory: target, previewId },
+    })
+    assert.equal(applied.ok, true, JSON.stringify(applied.error))
+    const configAfter = await readFile(configPath, 'utf8')
+    assert.equal(
+      parseHostConfig(configAfter, configPath).gcb?.socket,
+      path.join(target, 'approval.sock'),
+    )
   } finally {
     connection.close()
     await broker.close()
