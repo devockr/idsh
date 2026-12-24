@@ -3822,6 +3822,8 @@ export const OPS: readonly OpDefinition[] = [
       // The helper drops from root to the container's PUID/PGID and clears supplementary groups
       // itself, matching entrypoint.sh (including PUID=0), so a deployment's group_add cannot give
       // this read more authority than dsh itself has.
+      // Clear NODE_OPTIONS in the exec environment so an inherited Node preload cannot run as root
+      // before the helper switches to PUID/PGID.
       const deadlineSeconds = Math.max(
         CONTAINER_MIN_TIMEOUT_SECONDS,
         (ctx.execTimeoutMs - CONTAINER_TIMEOUT_MARGIN_MS) / 1000,
@@ -3833,6 +3835,8 @@ export const OPS: readonly OpDefinition[] = [
           ctx.dockerPath,
           [
             'exec',
+            '--env',
+            'NODE_OPTIONS=',
             '--user',
             '0:0',
             ctx.container,
