@@ -117,8 +117,9 @@ the broker can open it. An existing directory is not narrowed — the read-only 
 
 The broker reads no host credentials: the operations are host-local, and the router hop (phase 3)
 will take its key from the same directory. `container.file` reads files inside the deployment
-container with dsh's own identity, so it can return any file dsh itself can read, including a
-dsh-readable credential file inside the container.
+container with dsh's own identity, so it can return any file dsh itself can read — for example
+`/home/app/.dsh/.credentials.yaml`, inside the `./.dsh:/home/app/.dsh` bind mount shown in
+`docker-compose.example.yml`.
 
 ## The protocol
 
