@@ -68,7 +68,9 @@ dev, `deploy.recreate` does that, with `GCB_IMAGE` set in the broker's environme
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image; in production,
 recreate the full project with `docker-compose.prod.yml` (the deployment README gives the command),
 because `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev overlay and
-runs `:dev`. Never use `gcb.update` or a service-filtered recreate for a migration. If the recreate
+runs `:dev`. Never use `gcb.update` or a service-filtered recreate for a migration: `gcb.update`
+refuses when the running `dsh` mounts a different directory at `/run/git-broker` or when its mount
+cannot be read, and a failed full recreate reports when the two containers ended up on different socket directories. If the recreate
 fails or is interrupted after `gcb` moved, rerun it (or restore the old directory and topology); an
 image rollback does not move the socket directory back.
 
@@ -365,10 +367,14 @@ With `--gcb-host` it pins the host-supervised broker (`--gcb-deploy-dir`, defaul
 `$HOME/.broker-host`) to the commit, restarts it and waits until it has staged that commit; then it
 recreates only `--gcb-service` (default `gcb`) with `--no-build --pull never --wait` and probes
 `--gcb-probe-repo` with `docker exec <--container> gcb probe`. `--gcb-compose` takes one or more
-files, comma-separated, so a base-plus-overlay deployment is handled. This operation changes only
-the broker service, never `dsh`; moving the socket directory requires recreating `dsh` and `gcb`
-together from the channel's Compose files after restarting `idsh-host` (dev `deploy.recreate`;
-production the full production project, not `pnpm deploy:prod`), not `gcb.update`.
+files, comma-separated, so a base-plus-overlay deployment is handled. If the running `dsh` mounts a
+different host directory at `/run/git-broker` than the broker service's compose config, it refuses
+before building: this operation changes only the broker service, never `dsh`. Moving the socket
+directory requires recreating `dsh` and `gcb` together from the channel's Compose files after
+restarting `idsh-host` (dev `deploy.recreate`; production the full production project, not
+`pnpm deploy:prod`), not `gcb.update`. If a full recreate fails after `gcb` moved and `dsh` was left
+unchanged and healthy, the result reports the split socket directories instead of treating it as a
+no-op that needs no rollback.
 
 `target` (`both` by default, or `container`/`host`) narrows the update to one half — the recovery
 path after a two-phase failure, without rebuilding the other. It still fetches the latest commit, so if
