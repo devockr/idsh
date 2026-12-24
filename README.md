@@ -342,10 +342,15 @@ Compose-only deployment must keep the directory dedicated itself.
 
 A host config (`idsh-host --config <file>`, YAML) may supply the broker options; with it,
 `host.layout` previews and `host.layout.apply` writes the comment-preserving `gcb.socket` edit and
-creates the directory `0700`, keeping the effective socket filename (`--gcb-socket` or `gcb.socket`;
-`broker.sock` when neither is set); remove or update an overriding `--gcb-socket` flag, restart the
+creates the directory `0700`, keeping the effective socket filename: the `--gcb-socket` filename
+when that flag is set, otherwise `gcb.socket`, otherwise `broker.sock`; remove or update an
+overriding `--gcb-socket` flag, restart the
 broker so it loads the config, and recreate `dsh` and `gcb` together. The
 manual steps below remain for deployments without a host config.
+
+Moving broker options from flags into `--config` also means container image rollback is not host
+startup rollback: keep or reconstruct the old flag-based `idsh-host` unit, and match
+`GCB_SOCKET_DIR` to the old socket directory before downgrading.
 
 Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as,

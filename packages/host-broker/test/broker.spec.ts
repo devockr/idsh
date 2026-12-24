@@ -6,6 +6,7 @@ import {
   lstat,
   mkdtemp,
   mkdir,
+  realpath,
   symlink,
   readFile,
   readdir,
@@ -9223,7 +9224,7 @@ void test('host.layout previews and applies a comment-preserving socket layout c
     assert.equal(typeof previewId, 'string')
     assert.equal(
       (preview.data as { resolvedSocketPath?: unknown }).resolvedSocketPath,
-      path.join(target, 'broker.sock'),
+      path.join(await realpath(host.root), 'gcb-socket', 'broker.sock'),
     )
     await assert.rejects(stat(target))
     assert.equal(await readFile(configPath, 'utf8'), configText)
@@ -9254,7 +9255,7 @@ void test('host.layout previews and applies a comment-preserving socket layout c
     assert.match(configAfter, /# socket comment/u)
     assert.equal(
       parseHostConfig(configAfter, configPath).gcb?.socket,
-      path.join(target, 'broker.sock'),
+      path.join(await realpath(host.root), 'gcb-socket', 'broker.sock'),
     )
     assert.match(configAfter, /# keep this spacing/u)
 
@@ -9322,7 +9323,7 @@ void test('host.layout keeps the configured socket filename', async () => {
     assert.equal(preview.ok, true, JSON.stringify(preview.error))
     assert.equal(
       (preview.data as { resolvedSocketPath?: unknown }).resolvedSocketPath,
-      path.join(target, 'approval.sock'),
+      path.join(await realpath(host.root), 'gcb-socket', 'approval.sock'),
     )
     const previewId = (preview.data as { previewId?: unknown }).previewId
     assert.equal(typeof previewId, 'string')
@@ -9334,7 +9335,7 @@ void test('host.layout keeps the configured socket filename', async () => {
     const configAfter = await readFile(configPath, 'utf8')
     assert.equal(
       parseHostConfig(configAfter, configPath).gcb?.socket,
-      path.join(target, 'approval.sock'),
+      path.join(await realpath(host.root), 'gcb-socket', 'approval.sock'),
     )
   } finally {
     connection.close()
@@ -9383,7 +9384,7 @@ void test('host.layout keeps the effective --gcb-socket filename when YAML omits
     assert.equal(preview.ok, true, JSON.stringify(preview.error))
     assert.equal(
       (preview.data as { resolvedSocketPath?: unknown }).resolvedSocketPath,
-      path.join(target, 'approval.sock'),
+      path.join(await realpath(host.root), 'gcb-socket', 'approval.sock'),
     )
     const previewId = (preview.data as { previewId?: unknown }).previewId
     assert.equal(typeof previewId, 'string')
@@ -9394,7 +9395,7 @@ void test('host.layout keeps the effective --gcb-socket filename when YAML omits
     assert.equal(applied.ok, true, JSON.stringify(applied.error))
     assert.equal(
       parseHostConfig(await readFile(configPath, 'utf8'), configPath).gcb?.socket,
-      path.join(target, 'approval.sock'),
+      path.join(await realpath(host.root), 'gcb-socket', 'approval.sock'),
     )
   } finally {
     connection.close()
@@ -9515,10 +9516,12 @@ void test('host.layout binds the preview to the resolved socket directory', asyn
     const previewId = (preview.data as { previewId?: unknown }).previewId
     assert.equal(
       (preview.data as { resolvedSocketPath?: unknown }).resolvedSocketPath,
-      path.join(first, 'broker.sock'),
+      path.join(await realpath(first), 'broker.sock'),
     )
     assert.ok(
-      String(preview.result).includes(`resolved socket path: ${path.join(first, 'broker.sock')}`),
+      String(preview.result).includes(
+        `resolved socket path: ${path.join(await realpath(first), 'broker.sock')}`,
+      ),
     )
     await unlink(socketLink)
     await symlink(second, socketLink)
@@ -9582,7 +9585,7 @@ void test('host.layout follows a symlinked config file and refuses checkout-reso
     assert.equal((await lstat(configLink)).isSymbolicLink(), true)
     assert.equal(
       parseHostConfig(await readFile(configPath, 'utf8'), configPath).gcb?.socket,
-      path.join(target, 'broker.sock'),
+      path.join(await realpath(state), 'gcb-socket', 'broker.sock'),
     )
   } finally {
     connection.close()
@@ -9670,7 +9673,7 @@ void test('compose uses the configured gcb socket directory and overrides inheri
     assert.doesNotMatch(calls, /--env-file/u)
     assert.equal(
       await readFile(envRecord, 'utf8'),
-      `GCB_SOCKET_DIR=${socketDirectory} OTHER=ambient-other THIRD=ambient-third\n`,
+      `GCB_SOCKET_DIR=${await realpath(socketDirectory)} OTHER=ambient-other THIRD=ambient-third\n`,
     )
   } finally {
     connection.close()

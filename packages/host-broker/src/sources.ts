@@ -3841,7 +3841,7 @@ export const OPS: readonly OpDefinition[] = [
         gcbSocketDirectory: {
           type: 'string',
           description:
-            'Absolute host-only directory for the gcb socket, outside the deployment checkout and every dsh bind mount; the socket keeps its effective name (--gcb-socket or gcb.socket; broker.sock when neither is set) inside it.',
+            'Absolute host-only directory for the gcb socket, outside the deployment checkout and every dsh bind mount; the socket keeps its effective name (--gcb-socket when set, otherwise gcb.socket, otherwise broker.sock) inside it.',
         },
       },
       required: ['gcbSocketDirectory'],
