@@ -2934,8 +2934,9 @@ async function planHostLayout(
   let socketName = 'broker.sock'
   try {
     const existing = parseHostConfig(configBefore, ctx.configPath)
-    if (existing.gcb?.socket !== undefined) {
-      socketName = path.basename(existing.gcb.socket)
+    const effectiveSocket = ctx.gcbSocket ?? existing.gcb?.socket
+    if (effectiveSocket !== undefined) {
+      socketName = path.basename(effectiveSocket)
     }
   } catch (error) {
     throw new BrokerFault('bad-argument', messageOf(error))
@@ -3840,7 +3841,7 @@ export const OPS: readonly OpDefinition[] = [
         gcbSocketDirectory: {
           type: 'string',
           description:
-            'Absolute host-only directory for the gcb socket, outside the deployment checkout and every dsh bind mount; the socket keeps its configured name (broker.sock when unset) inside it.',
+            'Absolute host-only directory for the gcb socket, outside the deployment checkout and every dsh bind mount; the socket keeps its effective name (--gcb-socket or gcb.socket; broker.sock when neither is set) inside it.',
         },
       },
       required: ['gcbSocketDirectory'],
@@ -3851,7 +3852,7 @@ export const OPS: readonly OpDefinition[] = [
       const plan = await planHostLayout(ctx, args)
       const previewId = rememberHostLayoutPin(plan)
       return {
-        text: `${describeHostLayout(plan)}\nrestart the host broker with this config and recreate dsh and gcb together after applying`,
+        text: `${describeHostLayout(plan)}\nrestart the host broker so it loads this config (remove or update any overriding --gcb-socket flag), then recreate dsh and gcb together after applying`,
         data: {
           previewId,
           gcbSocketDirectory: plan.socketDirectory,
@@ -3922,7 +3923,7 @@ export const OPS: readonly OpDefinition[] = [
         throw new BrokerFault('unavailable', `could not apply the host layout: ${messageOf(error)}`)
       }
       return {
-        text: `${describeHostLayout(plan)}\napplied; restart the host broker with this config, then recreate dsh and gcb together from the deployment Compose files`,
+        text: `${describeHostLayout(plan)}\napplied; restart the host broker so it loads this config (remove or update any overriding --gcb-socket flag), then recreate dsh and gcb together from the deployment Compose files`,
         auditFailureNote: () =>
           'the host layout config was already updated; restart the host broker and recreate dsh and gcb together',
       }

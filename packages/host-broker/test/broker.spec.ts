@@ -9342,6 +9342,66 @@ void test('host.layout keeps the configured socket filename', async () => {
   }
 })
 
+void test('host.layout keeps the effective --gcb-socket filename when YAML omits it', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  const state = path.join(host.root, 'state')
+  const target = path.join(host.root, 'gcb-socket')
+  const oldSocket = path.join(host.root, 'old', 'approval.sock')
+  await mkdir(checkout)
+  await mkdir(state, { mode: 0o700 })
+  const configPath = path.join(state, 'host.yaml')
+  await writeFile(configPath, 'gcb:\n  compose:\n    - /tmp/a.yml\n')
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      'case "$*" in',
+      '  *"inspect --type container --format"*) echo \'[{"Type":"bind","Source":"/safe","Destination":"/home/app/Workspaces/idsh","RW":true}]\' ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+    configPath,
+    gcbSocket: oldSocket,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const preview = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: target },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    assert.equal(
+      (preview.data as { resolvedSocketPath?: unknown }).resolvedSocketPath,
+      path.join(target, 'approval.sock'),
+    )
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof previewId, 'string')
+    const applied = await connection.request({
+      op: 'host.layout.apply',
+      args: { gcbSocketDirectory: target, previewId },
+    })
+    assert.equal(applied.ok, true, JSON.stringify(applied.error))
+    assert.equal(
+      parseHostConfig(await readFile(configPath, 'utf8'), configPath).gcb?.socket,
+      path.join(target, 'approval.sock'),
+    )
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
 void test('host.layout validates the resolved socket path and mount targets', async () => {
   const host = await fakeHost()
   const state = path.join(host.root, 'state')
