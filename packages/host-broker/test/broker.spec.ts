@@ -7184,6 +7184,37 @@ void test('gcb.update allows a broker socket directory dsh already mounts', asyn
   }
 })
 
+void test('gcb.update refuses when the dsh socket mount cannot be read', async () => {
+  const rig = await gcbRig({
+    dshMounts: 'echo "Error response from daemon: daemon unavailable" >&2; exit 1',
+  })
+  try {
+    const answer = await rig.connection.request({ op: 'gcb.update', args: {} })
+    assert.equal(answer.ok, false)
+    assert.equal(answer.error?.code, 'unavailable')
+    assert.match(
+      answer.error?.message ?? '',
+      /dsh socket mount could not be read; a GCB-only update cannot verify that dsh and gcb use the same \/run\/git-broker/u,
+    )
+    const recorded = await rig.calls()
+    assert.doesNotMatch(recorded, /(?:^build |compose -f .*gcb-compose-0\.yml up )/mu)
+  } finally {
+    await rig.close()
+  }
+})
+
+void test('gcb.update allows a broker socket directory when dsh does not exist', async () => {
+  const rig = await gcbRig({
+    dshMounts: 'echo "Error response from daemon: No such container: dsh" >&2; exit 1',
+  })
+  try {
+    const answer = await rig.connection.request({ op: 'gcb.update', args: {} })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+  } finally {
+    await rig.close()
+  }
+})
+
 void test('gcb.update stops at the step whose build failed', async () => {
   const rig = await gcbRig({ build: 'echo "no space left on device" >&2; exit 1' })
   try {

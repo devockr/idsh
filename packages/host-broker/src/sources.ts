@@ -1000,7 +1000,10 @@ async function containerSocketMount(
       running: output.slice(0, separator) === 'true',
       source: socketBindSource(mounts, 'Destination', 'Type', 'Source'),
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof BrokerFault && /no such (?:container|object)/iu.test(error.message)) {
+      return { running: false, source: undefined }
+    }
     return undefined
   }
 }
@@ -2341,7 +2344,16 @@ async function updateBroker(
     'source',
   )
   const dshMount = await containerSocketMount(ctx, ctx.container)
-  if (dshMount?.running === true && dshMount.source !== intendedSocket) {
+  if (dshMount === undefined) {
+    throw new BrokerFault(
+      'unavailable',
+      withCompleted(
+        `${ctx.container} socket mount could not be read; a GCB-only update cannot verify that dsh and gcb use the same ${GCB_SOCKET_TARGET} — recreate dsh and gcb together with the full Compose project`,
+        done,
+      ),
+    )
+  }
+  if (dshMount.running && dshMount.source !== intendedSocket) {
     throw new BrokerFault(
       'unavailable',
       withCompleted(

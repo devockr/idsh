@@ -69,8 +69,8 @@ dev, `deploy.recreate` does that, with `GCB_IMAGE` set in the broker's environme
 recreate the full project with `docker-compose.prod.yml` (the deployment README gives the command),
 because `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev overlay and
 runs `:dev`. Never use `gcb.update` or a service-filtered recreate for a migration: `gcb.update`
-refuses when the running `dsh` mounts a different directory at `/run/git-broker`, and a failed full
-recreate reports when the two containers ended up on different socket directories. If the recreate
+refuses when the running `dsh` mounts a different directory at `/run/git-broker` or when its mount
+cannot be read, and a failed full recreate reports when the two containers ended up on different socket directories. If the recreate
 fails or is interrupted after `gcb` moved, rerun it (or restore the old directory and topology); an
 image rollback does not move the socket directory back.
 

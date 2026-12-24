@@ -150,8 +150,8 @@ overlay); in dev keep `GCB_IMAGE` set in the broker environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only
 `gcb.update` or a service-filtered recreate for a migration: `gcb.update` refuses when the running
-`dsh` mounts a different directory at `/run/git-broker`, and a failed full recreate reports when
-`dsh` and `gcb` ended up on different socket directories. If interrupted, rerun the full recreate
+`dsh` mounts a different directory at `/run/git-broker` or when its mount cannot be read, and a failed
+full recreate reports when `dsh` and `gcb` ended up on different socket directories. If interrupted, rerun the full recreate
 or restore the old topology, since image rollback does not move the socket directory.
 Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
 `--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
