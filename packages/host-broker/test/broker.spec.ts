@@ -9255,7 +9255,7 @@ void test('host.layout previews and applies a comment-preserving socket layout c
     assert.match(configAfter, /# socket comment/u)
     assert.equal(
       parseHostConfig(configAfter, configPath).gcb?.socket,
-      path.join(await realpath(host.root), 'gcb-socket', 'broker.sock'),
+      path.join(target, 'broker.sock'),
     )
     assert.match(configAfter, /# keep this spacing/u)
 
@@ -9335,7 +9335,7 @@ void test('host.layout keeps the configured socket filename', async () => {
     const configAfter = await readFile(configPath, 'utf8')
     assert.equal(
       parseHostConfig(configAfter, configPath).gcb?.socket,
-      path.join(await realpath(host.root), 'gcb-socket', 'approval.sock'),
+      path.join(target, 'approval.sock'),
     )
   } finally {
     connection.close()
@@ -9395,7 +9395,7 @@ void test('host.layout keeps the effective --gcb-socket filename when YAML omits
     assert.equal(applied.ok, true, JSON.stringify(applied.error))
     assert.equal(
       parseHostConfig(await readFile(configPath, 'utf8'), configPath).gcb?.socket,
-      path.join(await realpath(host.root), 'gcb-socket', 'approval.sock'),
+      path.join(target, 'approval.sock'),
     )
   } finally {
     connection.close()
@@ -9585,7 +9585,7 @@ void test('host.layout follows a symlinked config file and refuses checkout-reso
     assert.equal((await lstat(configLink)).isSymbolicLink(), true)
     assert.equal(
       parseHostConfig(await readFile(configPath, 'utf8'), configPath).gcb?.socket,
-      path.join(await realpath(state), 'gcb-socket', 'broker.sock'),
+      path.join(target, 'broker.sock'),
     )
   } finally {
     connection.close()
