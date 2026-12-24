@@ -9311,6 +9311,13 @@ void test('host.layout validates the resolved socket path and mount targets', as
     })
     assert.equal(resolvedMount.ok, false)
     assert.match(JSON.stringify(resolvedMount.error), /overlap/u)
+
+    const mountTarget = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: path.join(mounted, 'gcb-socket') },
+    })
+    assert.equal(mountTarget.ok, false)
+    assert.match(JSON.stringify(mountTarget.error), /overlap/u)
   } finally {
     connection.close()
     await broker.close()
