@@ -3006,6 +3006,9 @@ async function planHostLayout(
 function describeHostLayout(plan: HostLayoutPlan): string {
   return [
     `gcb socket directory: ${plan.socketDirectory}${plan.directoryExists ? '' : ' (will be created 0700)'}`,
+    ...(plan.resolvedSocketPath === plan.socketPath
+      ? []
+      : [`resolved socket path: ${plan.resolvedSocketPath}`]),
     `config ${plan.configPath}: gcb.socket -> ${plan.socketPath}`,
     `manual Compose: export GCB_SOCKET_DIR=${plan.socketDirectory} to match`,
   ].join('\n')

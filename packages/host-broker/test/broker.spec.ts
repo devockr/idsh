@@ -9370,6 +9370,9 @@ void test('host.layout binds the preview to the resolved socket directory', asyn
       (preview.data as { resolvedSocketPath?: unknown }).resolvedSocketPath,
       path.join(first, 'broker.sock'),
     )
+    assert.ok(
+      String(preview.result).includes(`resolved socket path: ${path.join(first, 'broker.sock')}`),
+    )
     await unlink(socketLink)
     await symlink(second, socketLink)
     const applied = await connection.request({
