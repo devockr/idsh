@@ -109,11 +109,18 @@ after(async () => {
 const SMALL_LINE_LIMIT = 10
 const LONG_ROW_CHARS = 40_000
 const OUTPUT_CAP_BYTES = MAX_OUTPUT_BYTES
+const NEAR_CAP_PREFIX_LENGTH = OUTPUT_CAP_BYTES - 3
+const SPLIT_CHAR_PREFIX_LENGTH = OUTPUT_CAP_BYTES - 1
 const MODE_MASK = 0o777
 const SOCKET_MODE = 0o600
 const DIRECTORY_MODE = 0o700
 const GROUP_WRITABLE_DIRECTORY_MODE = 0o775
 const STICKY_GROUP_WRITABLE_DIRECTORY_MODE = 0o1775
+const LARGE_FILE_BYTES = 70_000
+const ASCII_A = 0x61
+const ASCII_B = 0x62
+const INVALID_UTF8_BYTE = 0xff
+const BOM_TEXT = '\uFEFFAB'
 
 interface FakeHost {
   root: string
@@ -543,6 +550,7 @@ void test('the broker answers, audits, and keeps its socket private', async () =
         'docker.ps',
         'docker.inspect',
         'docker.logs',
+        'container.file',
         'run',
         'disk.usage',
       ],
@@ -8563,6 +8571,233 @@ void test('docker.ps and docker.inspect are read-only projections', async () => 
       args: { container: '-v' },
     })
     assert.equal(bad.error?.code, 'bad-argument')
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('container.file reads one file inside the deployment container as dsh', async () => {
+  const host = await fakeHost()
+  const dockerPath = path.join(host.root, 'docker')
+  const calls = path.join(host.root, 'docker-calls')
+  const identityLog = path.join(host.root, 'identity-calls')
+  const identityPreload = path.join(host.root, 'identity-preload.cjs')
+  const appRoot = path.join(host.root, 'app')
+  await mkdir(path.join(appRoot, '.dsh/profiles/web'), { recursive: true })
+  await writeFile(path.join(appRoot, '.dsh/profiles/web/package.json'), '{"name":"web"}\n')
+  await writeFile(path.join(appRoot, 'root-mode'), 'root-mode\n')
+  await writeFile(path.join(appRoot, 'big'), Buffer.alloc(LARGE_FILE_BYTES, 0))
+  await writeFile(path.join(appRoot, 'bad'), Buffer.from([INVALID_UTF8_BYTE]))
+  await writeFile(path.join(appRoot, 'bad-big'), Buffer.alloc(OUTPUT_CAP_BYTES, INVALID_UTF8_BYTE))
+  await writeFile(
+    path.join(appRoot, 'bad-near-cap'),
+    Buffer.concat([
+      Buffer.alloc(NEAR_CAP_PREFIX_LENGTH, ASCII_A),
+      Buffer.from([INVALID_UTF8_BYTE]),
+      Buffer.from([ASCII_B, ASCII_B, ASCII_B]),
+    ]),
+  )
+  await writeFile(
+    path.join(appRoot, 'split-char'),
+    Buffer.concat([Buffer.alloc(SPLIT_CHAR_PREFIX_LENGTH, ASCII_A), Buffer.from('é')]),
+  )
+  await writeFile(path.join(appRoot, 'bom'), Buffer.from(BOM_TEXT))
+  const rawTargetDir = Buffer.concat([
+    Buffer.from(path.join(appRoot, 'raw-target-')),
+    Buffer.from([INVALID_UTF8_BYTE]),
+  ])
+  const replacementTargetDir = Buffer.from(path.join(appRoot, 'raw-target-\uFFFD'))
+  await mkdir(rawTargetDir)
+  await mkdir(replacementTargetDir)
+  await writeFile(Buffer.concat([rawTargetDir, Buffer.from('/file')]), 'raw-target')
+  await writeFile(Buffer.concat([replacementTargetDir, Buffer.from('/file')]), 'replacement-target')
+  await symlink(
+    Buffer.concat([Buffer.from('raw-target-'), Buffer.from([INVALID_UTF8_BYTE])]),
+    path.join(appRoot, 'raw-link'),
+  )
+  await symlink('/proc/self/environ', path.join(appRoot, 'link'))
+  await symlink('/sys/kernel/notes', path.join(appRoot, 'sys-link'))
+  execFileSync('mkfifo', [path.join(appRoot, 'wait.fifo')])
+  await writeFile(
+    identityPreload,
+    [
+      "const fs = require('node:fs')",
+      "const log = (line) => fs.appendFileSync(process.env.IDENTITY_LOG, line + '\\n')",
+      "process.setgroups = (next) => log('groups=' + next.join(','))",
+      "process.setgid = (next) => log('gid=' + next)",
+      "process.setuid = (next) => log('uid=' + next)",
+      '',
+    ].join('\n'),
+  )
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      `printf '%s\n' "$*" >> ${JSON.stringify(calls)}`,
+      'script=""',
+      'previous=""',
+      'last=""',
+      'for arg in "$@"; do',
+      '  if [ "$previous" = "-e" ]; then script=$arg; fi',
+      '  previous=$arg',
+      '  last=$arg',
+      'done',
+      'if [ "$last" = "/home/app/timeout" ]; then exit 124; fi',
+      'mapped=$last',
+      'case "$last" in',
+      `  /home/app|/home/app/*) mapped="${JSON.stringify(appRoot)}\${last#/home/app}" ;;`,
+      'esac',
+      'puid=1026',
+      'pgid=100',
+      'case "$last" in',
+      '  /home/app/root-mode) puid=0; pgid=0 ;;',
+      'esac',
+      `exec env NODE_OPTIONS="--require=${identityPreload}" IDENTITY_LOG=${JSON.stringify(identityLog)} PUID="$puid" PGID="$pgid" node -e "$script" -- "$mapped"`,
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const file = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/.dsh/profiles/web/package.json' },
+    })
+    assert.equal(file.ok, true, JSON.stringify(file.error))
+    assert.equal(file.result, '{"name":"web"}\n')
+    const recorded = await readFile(calls, 'utf8')
+    assert.match(
+      recorded,
+      /^exec --env NODE_OPTIONS= --user 0:0 dsh timeout --kill-after=1s 9\.5s node -e /mu,
+    )
+    assert.match(recorded, / -- \/home\/app\/\.dsh\/profiles\/web\/package\.json$/mu)
+    assert.deepEqual((await readFile(identityLog, 'utf8')).trim().split('\n'), [
+      'groups=',
+      'gid=100',
+      'uid=1026',
+    ])
+
+    const rootMode = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/root-mode' },
+    })
+    assert.equal(rootMode.ok, true, JSON.stringify(rootMode.error))
+    assert.equal(rootMode.result, 'root-mode\n')
+    assert.deepEqual((await readFile(identityLog, 'utf8')).trim().split('\n'), [
+      'groups=',
+      'gid=100',
+      'uid=1026',
+      'groups=',
+      'gid=0',
+      'uid=0',
+    ])
+
+    const big = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/big' },
+    })
+    assert.equal(big.ok, true, JSON.stringify(big.error))
+    assert.equal((big as { truncated?: unknown }).truncated, true)
+    assert.equal(Buffer.byteLength(big.result ?? ''), MAX_OUTPUT_BYTES)
+
+    for (const targetPath of [
+      '/proc/self/environ',
+      '/home/app/link',
+      '/sys/kernel/notes',
+      '/home/app/sys-link',
+    ]) {
+      const kernelState = await connection.request({
+        op: 'container.file',
+        args: { path: targetPath },
+      })
+      assert.equal(kernelState.error?.code, 'bad-argument')
+      assert.match(kernelState.error?.message ?? '', /process- or kernel-state/u)
+    }
+
+    const fifo = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/wait.fifo' },
+    })
+    assert.equal(fifo.error?.code, 'bad-argument')
+    assert.match(fifo.error?.message ?? '', /regular file/u)
+
+    const timedOut = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/timeout' },
+    })
+    assert.equal(timedOut.error?.code, 'timeout')
+    assert.match(timedOut.error?.message ?? '', /no answer within/u)
+
+    const invalid = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/bad' },
+    })
+    assert.equal(invalid.error?.code, 'unavailable')
+    assert.match(invalid.error?.message ?? '', /not valid UTF-8/u)
+
+    const invalidBig = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/bad-big' },
+    })
+    assert.equal(invalidBig.error?.code, 'unavailable')
+    assert.match(invalidBig.error?.message ?? '', /not valid UTF-8/u)
+
+    const invalidNearCap = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/bad-near-cap' },
+    })
+    assert.equal(invalidNearCap.ok, true, JSON.stringify(invalidNearCap.error))
+    assert.equal((invalidNearCap as { truncated?: unknown }).truncated, true)
+    assert.equal(invalidNearCap.result, 'a'.repeat(NEAR_CAP_PREFIX_LENGTH))
+
+    const splitChar = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/split-char' },
+    })
+    assert.equal(splitChar.ok, true, JSON.stringify(splitChar.error))
+    assert.equal((splitChar as { truncated?: unknown }).truncated, true)
+    assert.equal(splitChar.result, 'a'.repeat(SPLIT_CHAR_PREFIX_LENGTH))
+
+    const bom = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/bom' },
+    })
+    assert.equal(bom.ok, true, JSON.stringify(bom.error))
+    assert.equal(bom.result, BOM_TEXT)
+    assert.equal((bom as { truncated?: unknown }).truncated, undefined)
+
+    const rawBytes = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/raw-link/file' },
+    })
+    assert.equal(rawBytes.ok, true, JSON.stringify(rawBytes.error))
+    assert.equal(rawBytes.result, 'raw-target')
+
+    const extra = await connection.request({
+      op: 'container.file',
+      args: { path: '/etc/hostname', container: 'gcb' },
+    })
+    assert.equal(extra.error?.code, 'bad-argument')
+    const callsBeforeSurrogate = (await readFile(calls, 'utf8')).trimEnd().split('\n').length
+    const surrogate = await connection.request({
+      op: 'container.file',
+      args: { path: '/home/app/\uD800' },
+    })
+    assert.equal(surrogate.error?.code, 'bad-argument')
+    assert.match(surrogate.error?.message ?? '', /encodable as UTF-8/u)
+    assert.equal((await readFile(calls, 'utf8')).trimEnd().split('\n').length, callsBeforeSurrogate)
+    for (const args of [{}, { path: 'etc/passwd' }, { path: '/etc/passwd\0' }]) {
+      const bad = await connection.request({ op: 'container.file', args })
+      assert.equal(bad.error?.code, 'bad-argument')
+    }
   } finally {
     connection.close()
     await broker.close()

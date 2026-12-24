@@ -49,7 +49,9 @@ import {
   GCB_PULL_TIMEOUT_MS,
   MAX_ERROR_CHARS,
   MAX_EXEC_BUFFER_BYTES,
+  MAX_OUTPUT_BYTES,
   MAX_PATTERN_CHARS,
+  MAX_UTF8_SEQUENCE,
   PREVIEW_DATA_MAX_BYTES,
   RECREATE_POLL_MS,
   RECREATE_WAIT_MS,
@@ -123,6 +125,8 @@ export interface OpContext {
 /** An answer plus work that must not start until that answer has been written. */
 export interface Execution {
   readonly text: string
+  /** The operation's own bound already cut the source before this text was produced. */
+  readonly truncated?: boolean
   /** Structured preview data, carried beside the human-readable answer. */
   readonly data?: unknown
   /** Reports the tag state when the audit line for this execution cannot be written. */
@@ -179,6 +183,8 @@ interface RunOptions {
   readonly env?: NodeJS.ProcessEnv
   /** Answer with stdout only; a caller that parses the output must not see compose's warnings. */
   readonly stdoutOnly?: boolean
+  /** Return the raw stdout bytes; only a caller that must validate them before decoding. */
+  readonly raw?: boolean
   /** Called when the program wrote more than the retained window, so the answer is a prefix. */
   readonly onTruncated?: () => void
 }
@@ -214,14 +220,26 @@ function runFixed(
   ctx: OpContext,
   program: string,
   args: readonly string[],
+  options: RunOptions & { readonly raw: true },
+): Promise<Buffer>
+function runFixed(
+  ctx: OpContext,
+  program: string,
+  args: readonly string[],
+  options?: RunOptions,
+): Promise<string>
+function runFixed(
+  ctx: OpContext,
+  program: string,
+  args: readonly string[],
   options: RunOptions = {},
-): Promise<string> {
+): Promise<string | Buffer> {
   const keep = options.keep ?? 'head'
   const timeoutMs = options.timeoutMs ?? ctx.execTimeoutMs
   if (ctx.signal?.aborted === true) {
     return Promise.reject(new BrokerFault('timeout', 'the operation was cancelled'))
   }
-  return new Promise((resolve, reject) => {
+  return new Promise<string | Buffer>((resolve, reject) => {
     let logChain: Promise<unknown> = Promise.resolve()
     const child = spawn(program, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -250,7 +268,7 @@ function runFixed(
       // The answer waits for the log to be complete, so a reader never sees a torn tail.
       void logChain.finally(() => {
         if (failure === undefined) {
-          resolve(buffer.toString('utf8'))
+          resolve(options.raw === true ? buffer : buffer.toString('utf8'))
         } else {
           reject(failure)
         }
@@ -591,6 +609,97 @@ function diskUsage(ctx: OpContext): Promise<string> {
 /** The most lines one log answer may ask for, and the default. */
 const MAX_LOG_LINES = 1000
 const DEFAULT_LOG_LINES = 100
+const MAX_CONTAINER_PATH_CHARS = 4096
+const CONTAINER_TIMEOUT_MARGIN_MS = 500
+const CONTAINER_MIN_TIMEOUT_SECONDS = 0.1
+const CONTAINER_TIMEOUT_EXIT_CODE = 124
+const CONTAINER_KILLED_EXIT_CODE = 137
+const CONTAINER_FORBIDDEN_PATH_EXIT_CODE = 2
+const CONTAINER_NON_REGULAR_FILE_EXIT_CODE = 3
+
+/**
+ * The fixed in-container reader for `container.file`: resolving, checking and reading in one
+ * invocation keeps the container, the pathname bytes and the opened file the same objects.
+ */
+const CONTAINER_FILE_READER = `
+const fs = require('node:fs')
+const limit = ${String(MAX_OUTPUT_BYTES + 1)}
+const file = process.argv[1]
+const fail = (code, message) => {
+  process.stderr.write(message + '\\n')
+  process.exit(code)
+}
+const inside = (target, root) => {
+  const prefix = Buffer.from(root)
+  return target.length === prefix.length
+    ? target.equals(prefix)
+    : target.length > prefix.length &&
+        target.subarray(0, prefix.length).equals(prefix) &&
+        target[prefix.length] === 0x2f
+}
+try {
+  // Match entrypoint.sh's own drop to PUID/PGID, including clearing supplementary groups and
+  // keeping uid 0 when PUID=0. Running as root here lets the helper perform that transition.
+  const uid = Number(process.env.PUID || '1000')
+  const gid = Number(process.env.PGID || '1000')
+  if (!Number.isSafeInteger(uid) || uid < 0 || !Number.isSafeInteger(gid) || gid < 0) {
+    fail(1, 'PUID and PGID must be non-negative integers')
+  }
+  process.setgroups([])
+  process.setgid(gid)
+  process.setuid(uid)
+  // The JS realpath implementation decodes symlink targets as UTF-8; native keeps their bytes.
+  const target = fs.realpathSync.native(file, { encoding: 'buffer' })
+  if (inside(target, '/proc') || inside(target, '/sys')) {
+    fail(${String(CONTAINER_FORBIDDEN_PATH_EXIT_CODE)}, 'path must not resolve to a process- or kernel-state path')
+  }
+  const fd = fs.openSync(
+    target,
+    fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW,
+  )
+  try {
+    if (!fs.fstatSync(fd).isFile()) {
+      fail(${String(CONTAINER_NON_REGULAR_FILE_EXIT_CODE)}, 'path must resolve to a regular file')
+    }
+    const buffer = Buffer.alloc(limit)
+    let total = 0
+    while (total < limit) {
+      const read = fs.readSync(fd, buffer, total, limit - total, null)
+      if (read === 0) {
+        break
+      }
+      total += read
+    }
+    fs.writeSync(1, buffer.subarray(0, total))
+  } finally {
+    fs.closeSync(fd)
+  }
+} catch (error) {
+  process.stderr.write((error && error.message ? error.message : String(error)) + '\\n')
+  process.exit(1)
+}
+`.trim()
+
+/** Validate the bytes that survive the bound; carry raw truncation separately. */
+function decodeContainerFile(bytes: Buffer): Execution {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  if (bytes.length <= MAX_OUTPUT_BYTES) {
+    try {
+      return { text: decoder.decode(bytes) }
+    } catch {
+      throw new BrokerFault('unavailable', 'file is not valid UTF-8')
+    }
+  }
+  const lowest = Math.max(0, MAX_OUTPUT_BYTES - MAX_UTF8_SEQUENCE)
+  for (let end = MAX_OUTPUT_BYTES; end > lowest; end -= 1) {
+    try {
+      return { text: decoder.decode(bytes.subarray(0, end)), truncated: true }
+    } catch {
+      // The output cap may have landed inside a character; try one byte shorter.
+    }
+  }
+  throw new BrokerFault('unavailable', 'file is not valid UTF-8')
+}
 
 /** Docker names are not allowed to start with an option dash. */
 const DOCKER_CONTAINER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u
@@ -3673,6 +3782,96 @@ export const OPS: readonly OpDefinition[] = [
       const lines = integer(args, 'lines', 1, MAX_LOG_LINES, DEFAULT_LOG_LINES)
       // No `stdoutOnly`: the container's stderr is part of its log, and runFixed merges it.
       return docker(ctx, ['logs', '--tail', String(lines), container], 'tail')
+    },
+  },
+  {
+    name: 'container.file',
+    summary:
+      'Read one file inside the deployment container as the user dsh runs as, without a shell or arbitrary exec.',
+    input: {
+      type: 'object',
+      properties: {
+        path: {
+          type: 'string',
+          description: 'Absolute path of the file inside the deployment container.',
+        },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      rejectUnknown(args, ['path'])
+      const file = text(args, 'path', MAX_CONTAINER_PATH_CHARS)
+      if (file === undefined) {
+        throw new BrokerFault('bad-argument', 'path is required')
+      }
+      if (file.includes('\0')) {
+        throw new BrokerFault('bad-argument', 'path must not contain NUL')
+      }
+      if (Buffer.from(file, 'utf8').toString('utf8') !== file) {
+        throw new BrokerFault('bad-argument', 'path must be encodable as UTF-8 without replacement')
+      }
+      if (!path.posix.isAbsolute(file)) {
+        throw new BrokerFault('bad-argument', 'path must be absolute')
+      }
+      // One fixed reader resolves, refuses process- and kernel-state targets, opens the resolved
+      // bytes without following a final symlink, checks the opened descriptor is a regular file
+      // and reads one byte past the cap (so capOutput reports truncation, not a full file).
+      // The deadline runs inside the container: killing only the host-side docker client leaves a
+      // reader blocked on a FIFO behind.
+      // The helper drops from root to the container's PUID/PGID and clears supplementary groups
+      // itself, matching entrypoint.sh (including PUID=0), so a deployment's group_add cannot give
+      // this read more authority than dsh itself has.
+      // Clear NODE_OPTIONS in the exec environment so an inherited Node preload cannot run as root
+      // before the helper switches to PUID/PGID.
+      const deadlineSeconds = Math.max(
+        CONTAINER_MIN_TIMEOUT_SECONDS,
+        (ctx.execTimeoutMs - CONTAINER_TIMEOUT_MARGIN_MS) / 1000,
+      )
+      let raw: Buffer
+      try {
+        raw = await runFixed(
+          ctx,
+          ctx.dockerPath,
+          [
+            'exec',
+            '--env',
+            'NODE_OPTIONS=',
+            '--user',
+            '0:0',
+            ctx.container,
+            'timeout',
+            '--kill-after=1s',
+            `${deadlineSeconds.toFixed(1)}s`,
+            'node',
+            '-e',
+            CONTAINER_FILE_READER,
+            '--',
+            file,
+          ],
+          { stdoutOnly: true, raw: true },
+        )
+      } catch (error) {
+        if (error instanceof BrokerFault) {
+          if (
+            error.exitCode === CONTAINER_TIMEOUT_EXIT_CODE ||
+            error.exitCode === CONTAINER_KILLED_EXIT_CODE
+          ) {
+            throw new BrokerFault('timeout', `no answer within ${String(ctx.execTimeoutMs)} ms`)
+          }
+          if (error.exitCode === CONTAINER_FORBIDDEN_PATH_EXIT_CODE) {
+            throw new BrokerFault(
+              'bad-argument',
+              'path must not resolve to a process- or kernel-state path',
+            )
+          }
+          if (error.exitCode === CONTAINER_NON_REGULAR_FILE_EXIT_CODE) {
+            throw new BrokerFault('bad-argument', 'path must resolve to a regular file')
+          }
+        }
+        throw error
+      }
+      return decodeContainerFile(raw)
     },
   },
   {
