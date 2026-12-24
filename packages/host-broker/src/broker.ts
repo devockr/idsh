@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto'
 import { constants as fsConstants } from 'node:fs'
-import { access, chmod, lstat, mkdir, readFile, rm, stat, unlink } from 'node:fs/promises'
+import { access, chmod, lstat, mkdir, rm, stat, unlink } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 
@@ -43,7 +43,6 @@ import {
   TIMEOUT_SLACK_MS,
 } from './constants.ts'
 import { DeployLock } from './deploy-lock.ts'
-import { readDeploymentEnvKeys, recoverHostLayout } from './host-config.ts'
 import { capOutput, RateLimiter, type Capped } from './limits.ts'
 import {
   BrokerFault,
@@ -131,8 +130,6 @@ export interface BrokerOptions {
   readonly execTimeoutMs?: number
   /** The host-only YAML config the broker started with; `host.layout` edits its `gcb.socket`. */
   readonly configPath?: string
-  /** The deployment env file shared by manual Compose and broker-driven Compose. */
-  readonly deploymentEnvPath?: string
   /** Injectable clock, so the rate limiter is testable without sleeping. */
   readonly now?: () => number
 }
@@ -255,41 +252,14 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     throw new Error(`--gcb-probe-repo must be owner/name, got ${JSON.stringify(gcbProbeRepo)}`)
   }
   const configPath = await optionalPath(options.configPath, '--config', 'file')
-  const deploymentEnvPath = await optionalPath(
-    options.deploymentEnvPath,
-    'deployment.envFile',
-    'file',
-  )
-  if (checkout !== undefined && (configPath !== undefined || deploymentEnvPath !== undefined)) {
+  if (checkout !== undefined && configPath !== undefined) {
     const checkoutRoots = [path.resolve(checkout), await realOrResolved(checkout)]
-    for (const [label, candidate] of [
-      ['--config', configPath],
-      ['deployment.envFile', deploymentEnvPath],
-    ] as const) {
-      if (candidate !== undefined) {
-        const candidates = [candidate, await realOrResolved(candidate)]
-        if (
-          checkoutRoots.some(root =>
-            candidates.some(candidatePath => pathInside(root, candidatePath)),
-          )
-        ) {
-          throw new Error(
-            `${label} must not be inside the deployment checkout, which the dev container can write`,
-          )
-        }
-      }
-    }
-  }
-  if (configPath !== undefined) {
-    await recoverHostLayout(configPath)
-  }
-  if (deploymentEnvPath !== undefined) {
-    try {
-      readDeploymentEnvKeys(await readFile(deploymentEnvPath, 'utf8'))
-    } catch (error) {
+    const candidates = [configPath, await realOrResolved(configPath)]
+    if (
+      checkoutRoots.some(root => candidates.some(candidatePath => pathInside(root, candidatePath)))
+    ) {
       throw new Error(
-        `deployment env file ${deploymentEnvPath} could not be read: ${Error.isError(error) ? error.message : String(error)}`,
-        { cause: error },
+        '--config must not be inside the deployment checkout, which the dev container can write',
       )
     }
   }
@@ -384,7 +354,6 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     ...(gcbProbeRepo === undefined ? {} : { gcbProbeRepo }),
     ...(gcbSocket === undefined ? {} : { gcbSocket }),
     ...(configPath === undefined ? {} : { configPath }),
-    ...(deploymentEnvPath === undefined ? {} : { deploymentEnvPath }),
   }
   const limiter = new RateLimiter(rateLimitPerMinute)
   const sockets = new Set<net.Socket>()

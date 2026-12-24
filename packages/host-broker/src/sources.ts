@@ -59,13 +59,7 @@ import {
   VERSIONS_TIMEOUT_MS,
 } from './constants.ts'
 import type { DeployLock } from './deploy-lock.ts'
-import {
-  assertNoPendingHostLayout,
-  editHostConfigGcbSocket,
-  readDeploymentEnvKeys,
-  setDeploymentEnvValue,
-  writeHostFilesAtomic,
-} from './host-config.ts'
+import { editHostConfigGcbSocket, writeHostFileAtomic } from './host-config.ts'
 import type { Keep } from './limits.ts'
 import { BrokerFault } from './protocol.ts'
 import { assertSocketDirectory, assertSocketPathParents } from './socket-path.ts'
@@ -130,8 +124,6 @@ export interface OpContext {
   readonly signal?: AbortSignal
   /** The host-only YAML config, when `--config` supplied it. */
   readonly configPath?: string
-  /** The host-only deployment env file shared with manual Compose. */
-  readonly deploymentEnvPath?: string
 }
 
 /** An answer plus work that must not start until that answer has been written. */
@@ -754,25 +746,10 @@ function git(
   })
 }
 
-/** The keys the broker's deployment env owns; inherited process values must not override them. */
-async function deploymentEnvKeys(ctx: OpContext): Promise<readonly string[]> {
-  if (ctx.deploymentEnvPath === undefined) {
-    return []
-  }
-  try {
-    return readDeploymentEnvKeys(await readFile(ctx.deploymentEnvPath, 'utf8'))
-  } catch (error) {
-    throw new BrokerFault(
-      'unavailable',
-      `deployment env file ${ctx.deploymentEnvPath} could not be read: ${messageOf(error)}`,
-    )
-  }
-}
-
 async function composeEnvOverrides(ctx: OpContext): Promise<NodeJS.ProcessEnv> {
   const env: NodeJS.ProcessEnv = {}
-  for (const key of await deploymentEnvKeys(ctx)) {
-    env[key] = undefined
+  if (ctx.gcbSocket !== undefined) {
+    env.GCB_SOCKET_DIR = path.dirname(ctx.gcbSocket)
   }
   const uid = process.getuid?.()
   const gid = process.getgid?.()
@@ -783,11 +760,6 @@ async function composeEnvOverrides(ctx: OpContext): Promise<NodeJS.ProcessEnv> {
     env.GID = String(gid)
   }
   return env
-}
-
-/** The deployment env's path, passed to Compose, when the broker was configured with one. */
-function composeEnvFileArgs(ctx: OpContext): string[] {
-  return ctx.deploymentEnvPath === undefined ? [] : ['--env-file', ctx.deploymentEnvPath]
 }
 
 /**
@@ -809,24 +781,8 @@ async function composeDetached(
     await log.chmod(FILE_MODE)
     // The real compose interpolates UID/GID, which the broker's own environment does not
     // necessarily export (a user unit starts it without a login shell): pass its ids explicitly.
-    const env: NodeJS.ProcessEnv = { ...process.env }
-    for (const key of await deploymentEnvKeys(ctx)) {
-      delete env[key]
-    }
-    const uid = process.getuid?.()
-    const gid = process.getgid?.()
-    if (uid !== undefined) {
-      env.UID = String(uid)
-    }
-    if (gid !== undefined) {
-      env.GID = String(gid)
-    }
-    const composeArgs = [
-      'compose',
-      ...composeEnvFileArgs(ctx),
-      ...deployComposeFileArgs(checkout),
-      ...args,
-    ]
+    const env: NodeJS.ProcessEnv = { ...process.env, ...(await composeEnvOverrides(ctx)) }
+    const composeArgs = ['compose', ...deployComposeFileArgs(checkout), ...args]
     const child = spawn(ctx.dockerPath, composeArgs, {
       detached: true,
       cwd: checkout,
@@ -1079,14 +1035,7 @@ async function composeServiceContainerId(
   try {
     const output = await docker(
       ctx,
-      [
-        'compose',
-        ...composeEnvFileArgs(ctx),
-        ...deployComposeFileArgs(checkout),
-        'ps',
-        '-q',
-        service,
-      ],
+      ['compose', ...deployComposeFileArgs(checkout), 'ps', '-q', service],
       'head',
       {
         cwd: checkout,
@@ -2188,11 +2137,7 @@ async function updateBroker(
   // One prefix for every `compose` call: a deployment that renders a base file plus an overlay is
   // the same set of files everywhere here. Compose interpolates UID and GID, and the broker's own
   // environment may not carry them.
-  const composeArgs = [
-    'compose',
-    ...composeEnvFileArgs(ctx),
-    ...(composeFiles ?? []).flatMap(file => ['-f', file]),
-  ]
+  const composeArgs = ['compose', ...(composeFiles ?? []).flatMap(file => ['-f', file])]
   const queryOptions = {
     cwd: checkout,
     stdoutOnly: true,
@@ -2878,12 +2823,10 @@ async function pinHostBroker(ctx: OpContext, deployDir: string, sha: string): Pr
 interface HostLayoutPlan {
   readonly socketDirectory: string
   readonly socketPath: string
+  readonly resolvedSocketPath: string
   readonly configPath: string
-  readonly deploymentEnvPath: string
   readonly configBefore: string
   readonly configAfter: string
-  readonly deploymentEnvBefore: string
-  readonly deploymentEnvAfter: string
   readonly directoryExists: boolean
 }
 
@@ -2938,33 +2881,22 @@ async function containerBindMounts(ctx: OpContext): Promise<readonly string[] | 
 function hostLayoutPinKey(plan: HostLayoutPlan): string {
   return JSON.stringify([
     plan.socketDirectory,
+    plan.socketPath,
+    plan.resolvedSocketPath,
     path.resolve(plan.configPath),
-    path.resolve(plan.deploymentEnvPath),
   ])
 }
 
 function hostLayoutHash(plan: HostLayoutPlan): string {
-  return createHash('sha256')
-    .update(plan.configBefore)
-    .update('\0')
-    .update(plan.deploymentEnvBefore)
-    .digest('hex')
+  return createHash('sha256').update(plan.configBefore).digest('hex')
 }
 
 async function planHostLayout(
   ctx: OpContext,
   args: Record<string, unknown>,
 ): Promise<HostLayoutPlan> {
-  if (ctx.configPath === undefined || ctx.deploymentEnvPath === undefined) {
-    throw new BrokerFault(
-      'unavailable',
-      'host.layout needs --config with deployment.envFile in the host config',
-    )
-  }
-  try {
-    await assertNoPendingHostLayout(ctx.configPath)
-  } catch (error) {
-    throw new BrokerFault('unavailable', messageOf(error))
+  if (ctx.configPath === undefined) {
+    throw new BrokerFault('unavailable', 'host.layout needs --config')
   }
   const rawDirectory = text(args, 'gcbSocketDirectory', MAX_PATH_CHARS)
   if (rawDirectory === undefined) {
@@ -3046,39 +2978,27 @@ async function planHostLayout(
     throw new BrokerFault('bad-argument', messageOf(error))
   }
   let configBefore: string
-  let deploymentEnvBefore: string
   try {
-    ;[configBefore, deploymentEnvBefore] = await Promise.all([
-      readFile(ctx.configPath, 'utf8'),
-      readFile(ctx.deploymentEnvPath, 'utf8'),
-    ])
+    configBefore = await readFile(ctx.configPath, 'utf8')
   } catch (error) {
     throw new BrokerFault(
       'unavailable',
-      `could not read the host layout files: ${messageOf(error)}`,
+      `could not read the host layout config: ${messageOf(error)}`,
     )
   }
   let configAfter: string
-  let deploymentEnvAfter: string
   try {
     configAfter = editHostConfigGcbSocket(configBefore, ctx.configPath, socketPath)
-    deploymentEnvAfter = setDeploymentEnvValue(
-      deploymentEnvBefore,
-      'GCB_SOCKET_DIR',
-      socketDirectory,
-    )
   } catch (error) {
     throw new BrokerFault('bad-argument', messageOf(error))
   }
   return {
     socketDirectory,
     socketPath,
+    resolvedSocketPath,
     configPath: ctx.configPath,
-    deploymentEnvPath: ctx.deploymentEnvPath,
     configBefore,
     configAfter,
-    deploymentEnvBefore,
-    deploymentEnvAfter,
     directoryExists,
   }
 }
@@ -3087,7 +3007,7 @@ function describeHostLayout(plan: HostLayoutPlan): string {
   return [
     `gcb socket directory: ${plan.socketDirectory}${plan.directoryExists ? '' : ' (will be created 0700)'}`,
     `config ${plan.configPath}: gcb.socket -> ${plan.socketPath}`,
-    `deployment env ${plan.deploymentEnvPath}: GCB_SOCKET_DIR -> ${plan.socketDirectory}`,
+    `manual Compose: export GCB_SOCKET_DIR=${plan.socketDirectory} to match`,
   ].join('\n')
 }
 
@@ -3311,11 +3231,7 @@ export const OPS: readonly OpDefinition[] = [
       // The sidecar is the other half: ask the container that compose runs, not the staged tree.
       if (ctx.gcbCompose !== undefined && ctx.gcbCheckout !== undefined) {
         try {
-          const compose = [
-            'compose',
-            ...composeEnvFileArgs(ctx),
-            ...ctx.gcbCompose.flatMap(file => ['-f', file]),
-          ]
+          const compose = ['compose', ...ctx.gcbCompose.flatMap(file => ['-f', file])]
           const env = await composeEnvOverrides(ctx)
           const container = (
             await docker(ctx, [...compose, 'ps', '-q', ctx.gcbService], 'head', {
@@ -3891,8 +3807,8 @@ export const OPS: readonly OpDefinition[] = [
   {
     name: 'host.layout',
     summary:
-      'Resolve the gcb socket directory a host-layout change would write to the host YAML config and deployment env, without changing anything.',
-    requires: ['configPath', 'deploymentEnvPath'],
+      'Resolve the gcb socket directory a host-layout change would write to the host YAML config, without changing anything.',
+    requires: ['configPath'],
     input: {
       type: 'object',
       properties: {
@@ -3915,6 +3831,7 @@ export const OPS: readonly OpDefinition[] = [
           previewId,
           gcbSocketDirectory: plan.socketDirectory,
           socketPath: plan.socketPath,
+          resolvedSocketPath: plan.resolvedSocketPath,
         },
       }
     },
@@ -3922,11 +3839,11 @@ export const OPS: readonly OpDefinition[] = [
   {
     name: 'host.layout.apply',
     summary:
-      'Apply the previewed host layout to the YAML config and deployment env, preserving comments; restart the host broker and recreate dsh and gcb together afterwards.',
+      'Apply the previewed host layout to the YAML config, preserving comments; restart the host broker and recreate dsh and gcb together afterwards.',
     confirm: true,
     preview: 'host.layout',
     serial: true,
-    requires: ['configPath', 'deploymentEnvPath'],
+    requires: ['configPath'],
     input: {
       type: 'object',
       properties: {
@@ -3964,7 +3881,7 @@ export const OPS: readonly OpDefinition[] = [
       if (pin.before !== hostLayoutHash(plan)) {
         throw new BrokerFault(
           'unavailable',
-          'the host config or deployment env changed since the preview; preview again before applying the host layout',
+          'the host config changed since the preview; preview again before applying the host layout',
         )
       }
       if (ctx.signal?.aborted === true) {
@@ -3975,17 +3892,14 @@ export const OPS: readonly OpDefinition[] = [
           await mkdir(plan.socketDirectory, { recursive: true, mode: DIRECTORY_MODE })
           await chmod(plan.socketDirectory, DIRECTORY_MODE)
         }
-        await writeHostFilesAtomic([
-          { file: plan.configPath, text: plan.configAfter },
-          { file: plan.deploymentEnvPath, text: plan.deploymentEnvAfter },
-        ])
+        await writeHostFileAtomic(plan.configPath, plan.configAfter)
       } catch (error) {
         throw new BrokerFault('unavailable', `could not apply the host layout: ${messageOf(error)}`)
       }
       return {
         text: `${describeHostLayout(plan)}\napplied; restart the host broker with this config, then recreate dsh and gcb together from the deployment Compose files`,
         auditFailureNote: () =>
-          'the host layout files were already updated; restart the host broker and recreate dsh and gcb together',
+          'the host layout config was already updated; restart the host broker and recreate dsh and gcb together',
       }
     },
   },

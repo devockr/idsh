@@ -135,25 +135,24 @@ world-writable parent; it cannot inspect Compose's own bind mount.
 With the overlay the socket file
 is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
-directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Compose reads `GCB_SOCKET_DIR`
-from `.env` or the environment; `--gcb-socket` does not set it.
-With a host config (`idsh-host --config <file>`, YAML) and `deployment.envFile`, `host.layout`
-previews and `host.layout.apply` writes the comment-preserving `gcb.socket` and `GCB_SOCKET_DIR`
-edits and creates the directory `0700`; restart the broker to load the new config, then recreate
-`dsh` and `gcb` together. Without a host config, this manual migration applies. Moving the socket
+directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Broker-driven Compose calls
+set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or `--gcb-socket`; a manual
+Compose command must set the same value in its environment or `.env`.
+With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews and
+`host.layout.apply` writes the comment-preserving `gcb.socket` edit and creates the directory
+`0700`; restart the broker to load the new config, then recreate `dsh` and `gcb` together. Without
+a host config, this manual migration applies. Moving the socket
 is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
-path component host-controlled and outside every dsh-writable mount, set it in `.env`,
-keep it out of the environment or unit that starts the host broker (the broker removes keys named
-in the deployment env file from its inherited environment, while manual Compose lets an exported
-value override the file), restart it with
+path component host-controlled and outside every dsh-writable mount, set it in `.env`, restart it
+with
 the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
 production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
-overlay; a manual recreate with a host config must pass `--env-file <deployment.envFile>`, after
-unsetting every key that file names from the shell, because exported variables override
-`--env-file`); in dev keep `GCB_IMAGE` set in the broker environment or `.env`
+overlay; a manual recreate must set `GCB_SOCKET_DIR` to the same directory from the shell or
+`.env`, and exported variables take precedence over `.env`); in dev keep `GCB_IMAGE` set in the
+broker environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only
 `gcb.update` or a service-filtered recreate for a migration: `gcb.update` refuses when the running
@@ -440,7 +439,7 @@ holds the broker's first slice — the read sources (`log.tail`, `proc.read`, `p
 operations (`deploy.status`, `deploy.log`, `deploy.versions`, `deploy.build` (whose `target: base`
 rebuilds `devockr/idsh:base` from main),
 `deploy.main`, `deploy.recreate`, `deploy.rollback`, and `host.layout`/`host.layout.apply` for the
-YAML host config and deployment env) — plus `run`, the one operation that takes an
+YAML host config) — plus `run`, the one operation that takes an
 argv: a declared, read-only binary, its flags and positional shape checked against the declaration,
 `dryRun` answering the verdict first — `broker.status`/`broker.update`, so the
 broker can replace itself under its supervisor, and `gcb.update`, which fetches the credential

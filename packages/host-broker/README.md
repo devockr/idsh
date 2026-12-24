@@ -26,16 +26,17 @@ alive:
 `--config <file>` reads a host-only YAML file with the same options in camelCase: `socket`, `audit`,
 `logDir`, `procDir`, `container`, `docker`, `git`, `ip`, `ss`, `systemctl`, `pnpm`, `npm`,
 `checkout`, `rateLimit`, `execTimeout`, and nested `gcb` (`checkout`, `deployDir`, `host`, `compose`,
-`service`, `probeRepo`, `socket`, `clientImage`) and `deployment` (`envFile`). Explicit flags override
-the file; private paths (socket, audit, state and checkout paths, `deployment.envFile`) must be
-absolute, unknown keys and wrong types are refused, and `gcb.compose` accepts a list or a
-comma-separated string. Keep the config and deployment env outside every dsh-writable mount; with
-`--checkout` configured, startup refuses either file inside that checkout.
+`service`, `probeRepo`, `socket`, `clientImage`). Explicit flags override the file; private paths
+(socket, audit, state and checkout paths) must be absolute, unknown keys and wrong types are
+refused, and `gcb.compose` accepts a list or a comma-separated string. Keep the config outside
+every dsh-writable mount; with `--checkout` configured, startup refuses the file inside that
+checkout.
 
-When `deployment.envFile` is configured, every Compose call gets `--env-file <file>` and the keys
-that file defines are removed from the broker's inherited environment, so the deployment file,
-not an inherited shell value or unit `Environment=` line, controls those variables. Without it,
-Compose inherits the broker's environment as before.
+When a host config names `gcb.socket` (or `--gcb-socket` is passed), broker-driven Compose calls
+set `GCB_SOCKET_DIR` to that socket's directory, so the deployment mounts the same directory the
+broker validates. Without either, Compose inherits the broker's environment and `.env` as before;
+a manual Compose command is not run by the broker and must set `GCB_SOCKET_DIR` to the same
+directory itself.
 
 A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
 approvals. Keep that socket outside every dsh-writable mount, for example in a dedicated
@@ -65,27 +66,28 @@ that socket but cannot create, replace or unlink it. Keep every parent directory
 owned by the gcb user or root, not group- or world-writable unless sticky and already containing
 the socket directory, and outside every dsh-writable mount. Pointing `--gcb-socket` at a socket inside
 the checkout, including `.dsh/git-broker`, is refused rather than trusted. Broker-driven Compose
-operations and manual Compose calls read `GCB_SOCKET_DIR` from the deployment's `.env` or
-environment; `--gcb-socket` does not set it. Keep that value on the same directory instead of
-mounting a second socket directory through a separate override. The shared overlay always uses the
+operations set `GCB_SOCKET_DIR` to the directory of the validated `--gcb-socket` or configured
+`gcb.socket`; a manual Compose command must set the same value in its environment or `.env`.
+Keep that value on the same directory instead of mounting a second socket directory through a
+separate override. The shared overlay always uses the
 socket name `broker.sock`, because the gcb sidecar configuration binds
 `/run/git-broker/broker.sock`; a host-supervised broker without the overlay may use any name, so
 point `GIT_BROKER_SOCKET` at that same in-container path (for example
 `/run/git-broker/approval.sock`) so `gcb setup` finds it. Moving the socket is a full-deployment
-migration. With a host config naming `deployment.envFile`, `host.layout` previews and
-`host.layout.apply` writes the `gcb.socket` and `GCB_SOCKET_DIR` edits with comments preserved and
-creates the directory `0700`; restart `idsh-host` to load the new config, then recreate `dsh` and
-`gcb` together. Without that config, export `GCB_SOCKET_DIR` in the shell and create the new
+migration. With a host config, `host.layout` previews and `host.layout.apply` writes the
+comment-preserving `gcb.socket` edit and creates the directory `0700`; restart `idsh-host` to load
+the new config, then recreate `dsh` and `gcb` together. A manual Compose recreate must set
+`GCB_SOCKET_DIR` to that same directory in its environment or `.env`. Without a host config,
+create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, put the same value in `.env`,
-keep `GCB_SOCKET_DIR` out of the environment or unit that starts `idsh-host` (broker-driven Compose
-removes keys named in the deployment env file from its inherited environment, though a value set
-outside that file still overrides `.env`), and restart `idsh-host` with the new `--gcb-socket`.
+and restart `idsh-host` with the new `--gcb-socket`. Broker-driven Compose derives
+`GCB_SOCKET_DIR` from that flag; a manual command must use the same value in its environment or
+`.env`.
 Recreate `dsh` and `gcb` together from the channel's Compose files. A manual recreate with a host
-config must pass `--env-file <deployment.envFile>` so Compose and the broker read the same layout
-values, and must first unset every key that file names from the shell: exported variables take
-precedence over `--env-file` and can otherwise keep the old mounts. Keep the host
+config must set `GCB_SOCKET_DIR` to the same directory from the shell or `.env`; exported variables
+take precedence over `.env`, so keep them consistent. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). In
 dev, `deploy.recreate` does that, with `GCB_IMAGE` set in the broker's environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image; in production,
@@ -194,8 +196,8 @@ request.
 | `deploy.image`      | resolves the image `deploy.recreate` or `deploy.rollback` would use, with its image id and build provenance labels, without changing anything; their confirmation preview                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `deploy.rollback`   | retags `:dev` to the image recorded before the last build and recreates from it; refuses a previewed target that moved                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `deploy.recreate`   | runs fixed `docker compose up -d --no-build` in `--checkout`; refuses a previewed `:dev` image that moved                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `host.layout`       | previews moving the gcb socket to a chosen host-only directory: validates the path against `--checkout` and the deployment container's bind mounts, validates permissions and parent components, and shows the comment-preserving `gcb.socket` and `GCB_SOCKET_DIR` edits without changing anything; offered when `--config` names `deployment.envFile`                                                                                                                                                                                                                                                                  |
-| `host.layout.apply` | applies the previewed layout: creates the directory `0700` when missing and atomically edits the YAML config and deployment env while keeping comments and modes; confirmation required. It does not restart the broker or recreate containers: restart `idsh-host` to load the new config, then recreate `dsh` and `gcb` together                                                                                                                                                                                                                                                                                       |
+| `host.layout`       | previews moving the gcb socket to a chosen host-only directory: validates the path against `--checkout` and the deployment container's bind mounts, validates permissions and parent components, and shows the comment-preserving `gcb.socket` edit without changing anything; offered when `--config` is configured                                                                                                                                                                                                                                                                                                     |
+| `host.layout.apply` | applies the previewed layout: creates the directory `0700` when missing and atomically edits the YAML config while keeping comments and modes; confirmation required. It does not restart the broker or recreate containers: restart `idsh-host` to load the new config, then recreate `dsh` and `gcb` together                                                                                                                                                                                                                                                                                                          |
 | `gcb.allow`         | adds or removes one allowlist entry through the staged gcb host CLI (host defaults to github.com); confirmation required                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `gcb.update`        | updates both credential-broker halves from one commit (`--gcb-host`, `--gcb-client-image`, `target`) and stages the built client under the deployment state; confirmation required                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `gcb.authorize`     | runs `gcb authorize --broker-container` on the host and streams the device-flow code into a followable job log; confirmation required. gcb-host 0.9.0+ serializes the replacement with the daemon through `user.refresh.lock`, so the sidecar needs no stop                                                                                                                                                                                                                                                                                                                                                              |
@@ -204,14 +206,11 @@ request.
 ### Operation notes
 
 `host.layout` and `host.layout.apply` are the supported way to change the gcb socket directory
-without editing the host-only YAML or deployment env by hand: apply binds its edit to the preview
-(10 minutes, and to the exact target and file contents) and refuses if either file changed or the
-target is inside the checkout or overlaps a bind mount of `--container`. Apply updates files only;
+without editing the host-only YAML by hand: apply binds its edit to the preview (10 minutes, and to
+the exact target and file contents) and refuses if the YAML changed or the target is inside the
+checkout or overlaps a bind mount of `--container`. Apply updates the YAML config only;
 restarting `idsh-host` and recreating `dsh` and `gcb` together remain explicit steps, because the
-broker cannot restart itself and a GCB-only update is not a migration. If a two-file edit fails and
-its rollback cannot restore both files, startup recovery restores the pair from the journal;
-`host.layout` and `host.layout.apply` refuse another edit until the broker restarts and recovers
-that journal.
+broker cannot restart itself and a GCB-only update is not a migration.
 
 `gcb.allow` writes the configuration through gcb's own typed command — `config allow add|remove
 <host> <owner/name> --config <file>` — run from the staged tree
@@ -391,7 +390,7 @@ when it started) and `up -d --no-deps --no-build --pull never <--gcb-service>`,
 run from `--gcb-checkout`, where `gcb.update` runs compose, so a relative `COMPOSE_ENV_FILES`
 resolves the same (`.env` comes from the first `-f` file's directory either way) — and with the
 environment it used (the compose file needs `GCB_IMAGE`, `UID`/`GID` for the broker's user, and
-`GCB_SOCKET_DIR` in the environment or deployment `.env` when the overlay is used). That
+`GCB_SOCKET_DIR` in the environment or `.env` when the overlay is used). That
 single-service recovery assumes the mount topology did not change: moving the socket directory still
 requires recreating both `dsh` and `gcb` from the channel's Compose files. A retry rebuilds the
 daemon image and replaces the tag again.
