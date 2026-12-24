@@ -21,6 +21,13 @@ export {
   MAX_PATTERN_CHARS,
 } from './constants.ts'
 export { capOutput, type Capped, RateLimiter } from './limits.ts'
+/** @internal Host-layout configuration parsing and comment-preserving edits, asserted by tests. */
+export {
+  editHostConfigGcbSocket,
+  parseHostConfig,
+  readDeploymentEnvKeys,
+  setDeploymentEnvValue,
+} from './host-config.ts'
 export {
   type BrokerError,
   type BrokerErrorCode,

@@ -137,7 +137,11 @@ is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a 
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
 directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Compose reads `GCB_SOCKET_DIR`
 from `.env` or the environment; `--gcb-socket` does not set it.
-Moving the socket is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
+With a host config (`idsh-host --config <file>`, YAML) and `deployment.envFile`, `host.layout`
+previews and `host.layout.apply` writes the comment-preserving `gcb.socket` and `GCB_SOCKET_DIR`
+edits and creates the directory `0700`; restart the broker to load the new config, then recreate
+`dsh` and `gcb` together. Without a host config, this manual migration applies. Moving the socket
+is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, set it in `.env`,
@@ -430,7 +434,8 @@ holds the broker's first slice — the read sources (`log.tail`, `proc.read`, `p
 `disk.usage`, `net.status`, `net.sockets`, `docker.ps`, `docker.inspect`, `docker.logs`, `container.file`, `service.status`) and the deploy
 operations (`deploy.status`, `deploy.log`, `deploy.versions`, `deploy.build` (whose `target: base`
 rebuilds `devockr/idsh:base` from main),
-`deploy.main`, `deploy.recreate`, `deploy.rollback`) — plus `run`, the one operation that takes an
+`deploy.main`, `deploy.recreate`, `deploy.rollback`, and `host.layout`/`host.layout.apply` for the
+YAML host config and deployment env) — plus `run`, the one operation that takes an
 argv: a declared, read-only binary, its flags and positional shape checked against the declaration,
 `dryRun` answering the verdict first — `broker.status`/`broker.update`, so the
 broker can replace itself under its supervisor, and `gcb.update`, which fetches the credential

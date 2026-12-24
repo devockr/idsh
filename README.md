@@ -339,6 +339,12 @@ group- or world-writable permissions on the directory or a non-sticky parent, or
 component beneath a group- or world-writable parent; it cannot inspect Compose mounts, so a
 Compose-only deployment must keep the directory dedicated itself.
 
+A host config (`idsh-host --config <file>`, YAML) may supply the broker options and a
+`deployment.envFile`; with it, `host.layout` previews and `host.layout.apply` writes the
+comment-preserving `gcb.socket` and `GCB_SOCKET_DIR` edits and creates the directory `0700`, then
+restart the broker and recreate `dsh` and `gcb` together. The manual steps below remain for
+deployments without a host config.
+
 Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as,
 with every parent component host-controlled and outside every dsh-writable mount),

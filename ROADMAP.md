@@ -17,6 +17,9 @@ question carries the branch tip and main sha before anything is built; build, ma
 and rollback are serialized by one deployment lock; and `broker.update` lets the broker
 replace itself under a supervisor instead of a shell, while `gcb.update` does the same for
 the credential broker — its checkout, the image its compose names, and only its container.
+A host config in YAML (`--config`) supplies the broker options and a deployment env file, and
+`host.layout` previews and `host.layout.apply` edits the gcb socket location in that config and
+env with comments preserved, creating the host-only directory.
 `gcb.authorize` runs the broker's device flow on the host, streams the code into a followable
 job log, and relies on gcb 0.9.0's `user.refresh.lock` instead of stopping the sidecar. A
 build retires the labelled images it makes unnecessary — every `idsh.keep=1` image that is

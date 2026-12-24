@@ -25,6 +25,7 @@ import {
   BUILD_MARGIN_MS,
   BUILD_TIMEOUT_MS,
   DEFAULT_PROC_LINES,
+  editHostConfigGcbSocket,
   legacySourcePinStateForTest,
   MAX_ERROR_CHARS,
   MAX_LINE_BYTES,
@@ -32,8 +33,11 @@ import {
   MAX_PROC_LINES,
   MAX_OUTPUT_BYTES,
   parseRequest,
+  parseHostConfig,
   previewPinHasSourceForTest,
   RateLimiter,
+  readDeploymentEnvKeys,
+  setDeploymentEnvValue,
   startBroker,
   TAIL_WINDOW_BYTES,
   type BrokerResponse,
@@ -9074,5 +9078,251 @@ esac
     t.mock.restoreAll()
     connection.close()
     await broker.close()
+  }
+})
+
+void test('host config edits preserve comments and reject unknown keys', () => {
+  const text = [
+    '# host config',
+    'socket: /tmp/host.sock',
+    'gcb:',
+    '  # socket comment',
+    '  socket: /old/broker.sock',
+    '  compose:',
+    '    - /tmp/a.yml',
+    '    - /tmp/b.yml',
+    'deployment:',
+    '  envFile: /tmp/deploy.env',
+    '',
+  ].join('\n')
+  const edited = editHostConfigGcbSocket(text, 'host.yml', '/new/broker.sock')
+  assert.match(edited, /# host config/u)
+  assert.match(edited, /# socket comment/u)
+  const config = parseHostConfig(edited, 'host.yml')
+  assert.equal(config.gcb?.socket, '/new/broker.sock')
+  assert.deepEqual(config.gcb?.compose, ['/tmp/a.yml', '/tmp/b.yml'])
+  assert.throws(() => parseHostConfig('unknown: true\n'), /unknown key "unknown"/u)
+  assert.throws(() => parseHostConfig('gcb:\n  socket: relative\n'), /must be an absolute path/u)
+
+  const crlf = 'gcb:\r\n  socket: /old/broker.sock\r\n# note\r\n'
+  const crlfEdited = editHostConfigGcbSocket(crlf, 'host.yml', '/new/broker.sock')
+  assert.ok(crlfEdited.endsWith('\r\n'))
+  assert.match(crlfEdited, /# note\r\n/u)
+
+  const env = '# keep me\nexport GCB_SOCKET_DIR=/old\nOTHER=1\n'
+  const envEdited = setDeploymentEnvValue(env, 'GCB_SOCKET_DIR', '/new')
+  assert.equal(envEdited, '# keep me\nexport GCB_SOCKET_DIR=/new\nOTHER=1\n')
+  assert.deepEqual(readDeploymentEnvKeys(env), ['GCB_SOCKET_DIR', 'OTHER'])
+})
+
+void test('host.layout previews and applies a comment-preserving socket layout change', async () => {
+  const host = await fakeHost()
+  const checkout = path.join(host.root, 'checkout')
+  const state = path.join(host.root, 'state')
+  const target = path.join(host.root, 'gcb-socket')
+  await mkdir(checkout)
+  await mkdir(state, { mode: 0o700 })
+  const configPath = path.join(state, 'host.yaml')
+  const envPath = path.join(state, 'deployment.env')
+  const oldSocket = path.join(host.root, 'old', 'broker.sock')
+  const configText = [
+    '# host config',
+    'socket: /tmp/host.sock',
+    'gcb:',
+    '  # socket comment',
+    `  socket: ${JSON.stringify(oldSocket)}`,
+    'deployment:',
+    `  envFile: ${JSON.stringify(envPath)}`,
+    '',
+  ].join('\n')
+  const envText = '# deployment env\nGCB_SOCKET_DIR=/old/socket\nOTHER=1\n'
+  await writeFile(configPath, configText)
+  await writeFile(envPath, envText)
+  const dockerPath = path.join(host.root, 'docker')
+  const recorded = path.join(host.root, 'calls.log')
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      `printf '%s\\n' "$*" >> ${JSON.stringify(recorded)}`,
+      'case "$*" in',
+      '  *"inspect --type container --format"*) echo \'[{"Type":"bind","Source":"/safe","Destination":"/home/app/Workspaces/idsh","RW":true}]\' ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    dockerPath,
+    checkout,
+    configPath,
+    deploymentEnvPath: envPath,
+  })
+  const connection = client(host.socketPath)
+  try {
+    const described = await connection.request({ op: 'ops.describe', args: { protocol: 1 } })
+    const names = new Set(describedTable(described.result).ops.map(op => op.name))
+    assert.ok(names.has('host.layout'))
+    assert.ok(names.has('host.layout.apply'))
+
+    const relative = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: 'relative' },
+    })
+    assert.equal(relative.ok, false)
+    assert.equal(relative.error?.code, 'bad-argument')
+    const insideCheckout = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: path.join(checkout, 'gcb-socket') },
+    })
+    assert.equal(insideCheckout.ok, false)
+    assert.match(JSON.stringify(insideCheckout.error), /inside the deployment checkout/u)
+    const overlap = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: '/safe/gcb-socket' },
+    })
+    assert.equal(overlap.ok, false)
+    assert.match(JSON.stringify(overlap.error), /overlap/u)
+
+    const preview = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: target },
+    })
+    assert.equal(preview.ok, true, JSON.stringify(preview.error))
+    const previewId = (preview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof previewId, 'string')
+    await assert.rejects(stat(target))
+    assert.equal(await readFile(configPath, 'utf8'), configText)
+    assert.equal(await readFile(envPath, 'utf8'), envText)
+
+    const missingPreview = await connection.request({
+      op: 'host.layout.apply',
+      args: { gcbSocketDirectory: target },
+    })
+    assert.equal(missingPreview.ok, false)
+    assert.match(JSON.stringify(missingPreview.error), /preview is no longer available/u)
+    const freshPreview = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: target },
+    })
+    assert.equal(freshPreview.ok, true, JSON.stringify(freshPreview.error))
+    const freshPreviewId = (freshPreview.data as { previewId?: unknown }).previewId
+    assert.equal(typeof freshPreviewId, 'string')
+    const applied = await connection.request({
+      op: 'host.layout.apply',
+      args: { gcbSocketDirectory: target, previewId: freshPreviewId },
+    })
+    assert.equal(applied.ok, true, JSON.stringify(applied.error))
+    const targetStats = await stat(target)
+    assert.equal(targetStats.isDirectory(), true)
+    assert.equal(targetStats.mode & MODE_MASK, DIRECTORY_MODE)
+    const configAfter = await readFile(configPath, 'utf8')
+    assert.match(configAfter, /# host config/u)
+    assert.match(configAfter, /# socket comment/u)
+    assert.equal(
+      parseHostConfig(configAfter, configPath).gcb?.socket,
+      path.join(target, 'broker.sock'),
+    )
+    const envAfter = await readFile(envPath, 'utf8')
+    assert.match(envAfter, /# deployment env/u)
+    assert.match(envAfter, /GCB_SOCKET_DIR=/u)
+    assert.match(envAfter, /OTHER=1/u)
+
+    const stalePreview = await connection.request({
+      op: 'host.layout',
+      args: { gcbSocketDirectory: path.join(host.root, 'other-socket') },
+    })
+    assert.equal(stalePreview.ok, true, JSON.stringify(stalePreview.error))
+    const stalePreviewId = (stalePreview.data as { previewId?: unknown }).previewId
+    await writeFile(envPath, `${envAfter}# changed after preview\n`)
+    const staleApply = await connection.request({
+      op: 'host.layout.apply',
+      args: {
+        gcbSocketDirectory: path.join(host.root, 'other-socket'),
+        previewId: stalePreviewId,
+      },
+    })
+    assert.equal(staleApply.ok, false)
+    assert.match(JSON.stringify(staleApply.error), /changed since the preview/u)
+  } finally {
+    connection.close()
+    await broker.close()
+  }
+})
+
+void test('compose reads the deployment env file and ignores inherited deployment keys', async () => {
+  const host = await fakeHost()
+  const composePath = path.join(host.root, 'compose.yml')
+  const envPath = path.join(host.root, 'deployment.env')
+  const checkoutPath = path.join(host.root, 'gcb-checkout')
+  const envRecord = path.join(host.root, 'env.log')
+  await mkdir(checkoutPath)
+  await writeFile(composePath, 'services: {}\n')
+  await writeFile(envPath, 'GCB_SOCKET_DIR=/from-file\nOTHER=1\n')
+  const dockerPath = path.join(host.root, 'docker')
+  await writeFile(
+    dockerPath,
+    [
+      '#!/bin/sh',
+      `printf '%s\\n' "$*" >> ${JSON.stringify(path.join(host.root, 'calls.log'))}`,
+      'case "$*" in',
+      '  *"inspect --type container --format {{.Id}}"*) echo abc ;;',
+      '  *"inspect --type container --format status="*) echo "status=running image=devockr/idsh:dev image-id=sha256:x created=t" ;;',
+      '  *"exec abc dsh --version"*) echo "dsh 0.3.0" ;;',
+      '  *"exec abc gcb --version"*) echo "gcb 0.12.3" ;;',
+      '  *"compose --env-file"*"ps -q gcb"*)',
+      `    printf 'GCB_SOCKET_DIR=%s\\n' "\${GCB_SOCKET_DIR-unset}" >> ${JSON.stringify(envRecord)}`,
+      '    echo gcbcontainer',
+      '    ;;',
+      '  *"exec gcbcontainer gcb --version"*) echo "gcb 0.12.3" ;;',
+      'esac',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+  const previousSocket = process.env['GCB_SOCKET_DIR']
+  const previousOther = process.env['OTHER']
+  process.env['GCB_SOCKET_DIR'] = 'ambient'
+  process.env['OTHER'] = 'ambient-other'
+  const broker = await startBroker({
+    socketPath: host.socketPath,
+    auditPath: host.auditPath,
+    logDir: host.logDir,
+    procDir: host.procDir,
+    container: 'web',
+    dockerPath,
+    deploymentEnvPath: envPath,
+    gcbCheckout: checkoutPath,
+    gcbCompose: composePath,
+    gcbService: 'gcb',
+  })
+  const connection = client(host.socketPath)
+  try {
+    const answer = await connection.request({ op: 'deploy.versions', args: {} })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+    assert.match(answer.result ?? '', /gcb-host: gcb 0\.12\.3/u)
+    const calls = await readFile(path.join(host.root, 'calls.log'), 'utf8')
+    assert.match(
+      calls,
+      new RegExp(`compose --env-file ${envPath.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} -f `, 'u'),
+    )
+    assert.equal(await readFile(envRecord, 'utf8'), 'GCB_SOCKET_DIR=unset\n')
+  } finally {
+    connection.close()
+    await broker.close()
+    for (const [name, value] of [
+      ['GCB_SOCKET_DIR', previousSocket],
+      ['OTHER', previousOther],
+    ] as const) {
+      if (value === undefined) {
+        delete process.env[name]
+      } else {
+        process.env[name] = value
+      }
+    }
   }
 })
