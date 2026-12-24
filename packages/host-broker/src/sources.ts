@@ -2109,7 +2109,7 @@ async function updateBroker(
     git(
       ctx,
       ['checkout', '--detach', '--quiet', '--no-overwrite-ignore', 'refs/remotes/origin/main'],
-      { stdoutOnly: true, env: pullEnv },
+      { stdoutOnly: true, timeoutMs: GCB_PULL_TIMEOUT_MS, env: pullEnv },
       checkout,
     ),
   )
@@ -3486,9 +3486,10 @@ export const OPS: readonly OpDefinition[] = [
       'Update the credential broker from its checkout: rebuild and recreate its container, and pin the host-supervised broker to the same commit.',
     confirm: true,
     serial: true,
-    // The operation's own deadline has to outlast every step it runs: a pull, a build, a client
-    // copy and a recreate at the build budget, three client-staging probes, the probe and the local
-    // queries, or a slow link turns a working update into a timeout halfway through it.
+    // The operation's own deadline has to outlast every step it runs: a fetch, a checkout that
+    // may lazily fetch, a build, a client copy and a recreate at the build budget, three
+    // client-staging probes, the probe and the local queries, or a slow link turns a working
+    // update into a timeout halfway through it.
     timeoutMs:
       GCB_BUILD_STEPS * BUILD_TIMEOUT_MS +
       BUILD_TIMEOUT_MS +
@@ -3496,7 +3497,7 @@ export const OPS: readonly OpDefinition[] = [
       PROBE_TIMEOUT_MS +
       GCB_QUERIES * GCB_QUERY_TIMEOUT_MS +
       GCB_PRELUDE_STEPS * GCB_QUERY_TIMEOUT_MS +
-      GCB_PULL_TIMEOUT_MS +
+      2 * GCB_PULL_TIMEOUT_MS +
       GCB_HOST_WAIT_MS,
     requires: ['gcbCheckout'],
     // One half has to be configured, or the call could only fail after a confirmation: the host
