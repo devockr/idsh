@@ -332,7 +332,8 @@ rather than the request.
 configuration decides ssh or HTTPS, and the proxy) and detaches at `refs/remotes/origin/main` (fully qualified, so a local branch or tag named `origin/main` cannot win; `--no-overwrite-ignore` refuses to overwrite an ignored file the target tracks). That checkout is a
 build input, not a branch someone works on: one left on any other branch — including a deleted one —
 still updates, where `pull --ff-only` refuses a merge ref that no longer exists. A dirty checkout is
-refused before the fetch.
+refused before the fetch. The checkout has the same 60 s budget because a partial clone may lazily
+fetch missing objects while checking out.
 
 It then builds the client image first when `--gcb-client-image` names one (a canonical reference
 equal to the broker image is refused, because the build would replace the image the service runs),

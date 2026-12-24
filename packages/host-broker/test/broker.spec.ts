@@ -52,7 +52,7 @@ const GCB_PROBE_MS = 60_000
 const GCB_STAGE_QUERY_MS = 60_000
 /** Three probes: mount, version, image id. */
 const GCB_STAGE_QUERIES = 3
-/** The bounded pull and the host-broker wait, both part of the declared budget. */
+/** The bounded fetch and checkout, both part of the declared budget. */
 const GCB_PULL_MS = 60_000
 /** How often the host-half wait looks again; the barrier test relies on it. */
 const GCB_POLL_MS = 2_000
@@ -6305,6 +6305,10 @@ async function gcbRig(
     previousImage?: string
     /** How the restore's `docker tag` ends, e.g. `exit 1` to make the restore fail. */
     tag?: string
+    /** How the update checkout ends; e.g. a sleep slower than `execTimeoutMs`. */
+    checkout?: string
+    /** Default per-command timeout; defaults to the broker's own default. */
+    execTimeoutMs?: number
   } = {},
 ): Promise<GcbRig> {
   const host = await fakeHost()
@@ -6360,7 +6364,9 @@ async function gcbRig(
       '  *"fetch --prune origin"*) if [ -n "$FAIL_PULL" ]; then echo "no route to the remote" >&2; exit 1; fi; printf "ssh=%s gitdir=%s wrapper=%s\\n" "${GIT_SSH_COMMAND:-none}" "${GIT_DIR-unset}" "${GIT_SSH:-none}" >> ' +
         JSON.stringify(recorded) +
         ' ;;',
-      '  *"checkout --detach --quiet --no-overwrite-ignore refs/remotes/origin/main"*) : ;;',
+      '  *"checkout --detach --quiet --no-overwrite-ignore refs/remotes/origin/main"*) ' +
+        (stub.checkout ?? ':') +
+        ' ;;',
       '  *"rev-parse HEAD"*) printf "%s" "${SHA:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}" ;;',
       'esac',
       '',
@@ -6397,6 +6403,7 @@ async function gcbRig(
     gcbProbeRepo: 'devockr/idsh',
     ...(stub.clientImage === undefined ? {} : { gcbClientImage: stub.clientImage }),
     ...(deployDir === undefined ? {} : { gcbDeployDir: deployDir, gcbHostUpdate: true }),
+    ...(stub.execTimeoutMs === undefined ? {} : { execTimeoutMs: stub.execTimeoutMs }),
   })
   const connection = client(host.socketPath)
   return {
@@ -6758,7 +6765,8 @@ void test('gcb.update pulls, builds the one image and probes the deployment', as
     assert.ok(update !== undefined)
     assert.equal(update.confirm, true)
     // The operation outlasts every step it runs: the image, the optional client build and the
-    // recreate at the build budget, the probe, the local queries, the bounded pull and the host wait.
+    // recreate at the build budget, the probe, the local queries, the bounded fetch and checkout,
+    // and the host wait.
     assert.equal(
       update.timeoutMs,
       3 * BUILD_TIMEOUT_MS +
@@ -6767,7 +6775,7 @@ void test('gcb.update pulls, builds the one image and probes the deployment', as
         GCB_PROBE_MS +
         GCB_QUERY_COUNT * GCB_QUERY_MS +
         GCB_PRELUDE_STEPS * GCB_QUERY_MS +
-        GCB_PULL_MS +
+        2 * GCB_PULL_MS +
         GCB_HOST_WAIT_MS,
     )
 
@@ -6813,6 +6821,17 @@ void test('gcb.update pulls, builds the one image and probes the deployment', as
     assert.match(answer.result ?? '', /image: code-vaults\/gcb-host:dev/u)
     assert.match(answer.result ?? '', /state: running healthy; probe: devockr\/idsh allowed/u)
     assert.doesNotMatch(answer.result ?? '', /state: [^;]*; state: /u)
+  } finally {
+    await rig.close()
+  }
+})
+
+void test('gcb.update allows a checkout slower than the exec timeout', async () => {
+  const rig = await gcbRig({ checkout: 'sleep 0.3', execTimeoutMs: 100 })
+  try {
+    const answer = await rig.connection.request({ op: 'gcb.update', args: {} })
+    assert.equal(answer.ok, true, JSON.stringify(answer.error))
+    assert.match(await rig.calls(), /git -C .*gcb checkout --detach /u)
   } finally {
     await rig.close()
   }
