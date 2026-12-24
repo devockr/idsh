@@ -76,7 +76,9 @@ point `GIT_BROKER_SOCKET` at that same in-container path (for example
 `/run/git-broker/approval.sock`) so `gcb setup` finds it. Moving the socket is a full-deployment
 migration. With a host config, `host.layout` previews and `host.layout.apply` writes the
 comment-preserving `gcb.socket` edit and creates the directory `0700`; restart `idsh-host` to load
-the new config, then recreate `dsh` and `gcb` together. A manual Compose recreate must set
+the new config, then recreate `dsh` and `gcb` together. Explicit CLI flags override the config, so
+if the broker is started with `--gcb-socket`, remove or update that flag before restarting;
+`host.layout.apply` only edits the YAML file. A manual Compose recreate must set
 `GCB_SOCKET_DIR` to that same directory in its environment or `.env`. Without a host config,
 create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it

@@ -140,7 +140,8 @@ set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or `--gcb-s
 Compose command must set the same value in its environment or `.env`.
 With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews and
 `host.layout.apply` writes the comment-preserving `gcb.socket` edit and creates the directory
-`0700`; restart the broker to load the new config, then recreate `dsh` and `gcb` together. Without
+`0700`; explicit CLI flags override the file, so restart the broker without an overriding
+`--gcb-socket` flag to load the new config, then recreate `dsh` and `gcb` together. Without
 a host config, this manual migration applies. Moving the socket
 is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
