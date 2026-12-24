@@ -9118,7 +9118,7 @@ void test('host config edits preserve comments and reject unknown keys', async (
   const edited = editHostConfigGcbSocket(text, 'host.yml', '/new/broker.sock')
   assert.match(edited, /# host config/u)
   assert.match(edited, /# socket comment/u)
-  assert.match(edited, /# keep this spacing/u)
+  assert.match(edited, /socket: \/new\/broker\.sock[ \t]+# keep this spacing/u)
   const config = parseHostConfig(edited, 'host.yml')
   assert.equal(config.gcb?.socket, '/new/broker.sock')
   assert.deepEqual(config.gcb?.compose, ['/tmp/a.yml', '/tmp/b.yml'])
