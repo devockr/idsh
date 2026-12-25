@@ -139,7 +139,8 @@ directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Broker-dri
 set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or `--gcb-socket`; a manual
 Compose command must export the same value in its shell, even when the directory is the default
 `$HOME/.local/state/idsh-host/gcb-socket`; exported variables take precedence over `.env` and
-`COMPOSE_ENV_FILES`, which must not keep a stale value.
+`COMPOSE_ENV_FILES`. Keep that target in `.env` (or the active `COMPOSE_ENV_FILES` file) or export it
+before every later deployment command; do not leave a stale value.
 With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews and
 `host.layout.apply` writes the comment-preserving `gcb.socket` edit and creates the directory
 `0700`, keeping the effective socket filename: the `--gcb-socket` filename when that flag is set,
@@ -152,15 +153,15 @@ is a full migration. Choose the target directory (the default is
 migration commands (shell expansion does not read `.env`), and create it with
 `install -d -m 700 "$GCB_SOCKET_DIR"`; keep it owned and writable only by the user gcb runs as (not
 group- or world-writable), with every parent path component host-controlled and outside every
-dsh-writable mount. Update or remove any `GCB_SOCKET_DIR` in `.env` or a `COMPOSE_ENV_FILES` file:
-the exported value overrides it for these commands, but other Compose commands read it. Restart it
+dsh-writable mount. Set `GCB_SOCKET_DIR` in `.env` or the active `COMPOSE_ENV_FILES` file to the
+target, or export it before every later deployment command; do not leave a stale value. Restart it
 with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 with the same exported value
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
 production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
-overlay); before a manual recreate, confirm with `docker compose config` that both
-`/run/git-broker` bind sources resolve to that directory, since health alone does not detect a wrong
-mount; in dev keep `GCB_IMAGE` set in the
+overlay); before a manual recreate, run `docker compose config` with the same `-f` files and exported
+environment as the recreate and confirm both `/run/git-broker` bind sources resolve to that
+directory, since health alone does not detect a wrong mount; in dev keep `GCB_IMAGE` set in the
 broker environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only
