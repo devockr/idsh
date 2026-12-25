@@ -90,12 +90,12 @@ the new config, then recreate `dsh` and `gcb` together. Explicit CLI flags overr
 if the broker is started with `--gcb-socket`, remove or update that flag before restarting;
 `host.layout.apply` only edits the YAML file. A manual Compose recreate sets
 `GCB_SOCKET_DIR` to that same directory in its environment or `.env` when it is not the default. Without a host config,
-create the new
+when returning to the default, first remove or update any stale shell or `.env` `GCB_SOCKET_DIR`;
+then create the new
 directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, put the same value in `.env` when it is not the default,
-and remove or update any stale shell or `.env` value when returning to the default; restart
-`idsh-host` with the new `--gcb-socket`. Broker-driven Compose derives
+and restart `idsh-host` with the new `--gcb-socket`. Broker-driven Compose derives
 `GCB_SOCKET_DIR` from that flag; a manual command uses the same value in its environment or `.env`
 only when the directory is not the default.
 Recreate `dsh` and `gcb` together from the channel's Compose files. A manual recreate with a host

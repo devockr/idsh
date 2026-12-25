@@ -354,11 +354,13 @@ Moving broker options from flags into `--config` also means container image roll
 startup rollback: keep or reconstruct the old flag-based `idsh-host` unit, and match
 `GCB_SOCKET_DIR` to the old socket directory before downgrading.
 
-Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
+Moving the socket directory is a migration: when returning to the default directory, first remove
+or update any stale `GCB_SOCKET_DIR` in the shell and `.env` so these steps use the default. Then
+export `GCB_SOCKET_DIR` in the shell and create the new
 directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`, owned and writable only by the user gcb runs as,
 with every parent component host-controlled and outside every dsh-writable mount),
-put the same value in `.env` when it is not the default directory,
-and remove or update any stale shell or `.env` value before returning to the default; restart it with the new `--gcb-socket`, and recreate `dsh` and `gcb` together. Broker-driven
+and put the same value in `.env` when it is not the default directory; restart it with the new
+`--gcb-socket`, and recreate `dsh` and `gcb` together. Broker-driven
 Compose derives `GCB_SOCKET_DIR` from the configured socket; a manual recreate only sets
 `GCB_SOCKET_DIR` to the same directory from the shell or `.env` when it differs from the default,
 and exported variables take precedence over `.env`. Keep the host socket path within the Unix-socket pathname limit
