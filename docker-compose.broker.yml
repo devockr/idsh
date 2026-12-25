@@ -16,7 +16,8 @@
 # `gcb.socket` or `--gcb-socket`. The sidecar binds `/run/git-broker/broker.sock`; a
 # host-supervised broker may use another basename. Moving the socket requires creating the new
 # directory (with `GCB_SOCKET_DIR` exported in the shell for a non-default path; `.env` only feeds
-# Compose) and recreating
+# Compose), removing or updating stale shell and `.env` values when returning to the default, and
+# recreating
 # both dsh and gcb from the channel's Compose files (`deploy.recreate` in dev; the full production
 # project with `docker-compose.prod.yml` in production), never a GCB-only update or a
 # service-filtered recreate, which leave dsh on the old mount. Put

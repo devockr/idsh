@@ -334,7 +334,8 @@ deployment when the socket or log directory is missing. The shared overlay's soc
 `--gcb-socket` (or `gcb.socket` in the host config) at `<GCB_SOCKET_DIR>/broker.sock`; broker-driven
 Compose calls then set `GCB_SOCKET_DIR` to that directory. A manual Compose call sets the same value
 in its environment or `.env` only when the directory is not the default
-(`$HOME/.local/state/idsh-host/gcb-socket`). When the host broker is started with `--gcb-socket`, it
+(`$HOME/.local/state/idsh-host/gcb-socket`); remove or update a stale value in the shell and `.env`
+before returning to the default. When the host broker is started with `--gcb-socket`, it
 refuses a directory holding anything other than the socket named by that flag,
 an entry of that name that is not a socket, a directory or parent owned by another user, or
 group- or world-writable permissions on the directory or a non-sticky parent, or a missing
@@ -357,7 +358,7 @@ Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell
 directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`, owned and writable only by the user gcb runs as,
 with every parent component host-controlled and outside every dsh-writable mount),
 put the same value in `.env` when it is not the default directory,
-restart it with the new `--gcb-socket`, and recreate `dsh` and `gcb` together. Broker-driven
+and remove or update any stale shell or `.env` value before returning to the default; restart it with the new `--gcb-socket`, and recreate `dsh` and `gcb` together. Broker-driven
 Compose derives `GCB_SOCKET_DIR` from the configured socket; a manual recreate only sets
 `GCB_SOCKET_DIR` to the same directory from the shell or `.env` when it differs from the default,
 and exported variables take precedence over `.env`. Keep the host socket path within the Unix-socket pathname limit

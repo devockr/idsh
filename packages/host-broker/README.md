@@ -37,7 +37,8 @@ When a host config names `gcb.socket` (or `--gcb-socket` is passed), broker-driv
 set `GCB_SOCKET_DIR` to that socket's directory, so the deployment mounts the same directory the
 broker validates. Without either, Compose inherits the broker's environment and `.env` as before.
 A manual Compose command is not run by the broker; it sets `GCB_SOCKET_DIR` to the same directory
-only when that differs from the default `$HOME/.local/state/idsh-host/gcb-socket`.
+only when that differs from the default `$HOME/.local/state/idsh-host/gcb-socket`. Remove or
+update a stale shell or `.env` value before returning to the default.
 
 Moving broker options from flags into `--config` changes how `idsh-host` starts, so a binary
 rollback alone is not a full rollback to flag-based startup. Keep or reconstruct the old
@@ -93,7 +94,8 @@ create the new
 directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, put the same value in `.env` when it is not the default,
-and restart `idsh-host` with the new `--gcb-socket`. Broker-driven Compose derives
+and remove or update any stale shell or `.env` value when returning to the default; restart
+`idsh-host` with the new `--gcb-socket`. Broker-driven Compose derives
 `GCB_SOCKET_DIR` from that flag; a manual command uses the same value in its environment or `.env`
 only when the directory is not the default.
 Recreate `dsh` and `gcb` together from the channel's Compose files. A manual recreate with a host
