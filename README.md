@@ -80,11 +80,14 @@ or a build's log there — a deployment that looks healthy until the first opera
    cp docker-compose.example.yml docker-compose.yml
    pnpm install --frozen-lockfile
    mkdir -p .dsh ~/.broker-host/log ~/.broker-host/user.refresh.lock
-   install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"
+   # Set GCB_SOCKET_DIR to the socket directory idsh-host uses: for a new deployment this is
+   # "$HOME/.local/state/idsh-host/gcb-socket"; use the configured directory for an existing one.
+   export GCB_SOCKET_DIR="$HOME/.local/state/idsh-host/gcb-socket"
+   install -d -m 700 "$GCB_SOCKET_DIR"
    # .dsh: dsh state; the socket directory is host-only, owner-only and dedicated to the socket
    # (dsh mounts it read-only); every parent directory must be host-controlled and outside every
-   # dsh-writable mount. Export GCB_SOCKET_DIR before this line and repeat it in .env if you use a
-   # custom directory.
+   # dsh-writable mount. Keep GCB_SOCKET_DIR set to this directory in .env (or export it in every
+   # later deployment shell); exported variables override .env and COMPOSE_ENV_FILES.
    # the broker container needs its config and key in ~/.broker-host first:
    #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own
@@ -93,6 +96,10 @@ or a build's log there — a deployment that looks healthy until the first opera
    (cd ../git-credential-broker && docker build --target client -t code-vaults/gcb-client:dev . \
      && docker build --target host -t code-vaults/gcb-host:dev .)
    pnpm dev    # builds :base and then :dev from this checkout
+   # Before starting, check with the same -f files and GCB_SOCKET_DIR that both /run/git-broker
+   # bind sources resolve to "$GCB_SOCKET_DIR":
+   #   GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
+   #     -f docker-compose.broker.yml -f docker-compose.dev.yml config
    GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
      -f docker-compose.broker.yml -f docker-compose.dev.yml up -d --no-build
    ```
@@ -321,8 +328,9 @@ checkout here, or a pinned `sha-<commit>`/`<version>` for a long-lived deploymen
 in a host-only directory (`${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}`) that `gcb`
 mounts read-write and `dsh` mounts read-only at `/run/git-broker`. Keep it outside the checkout and
 every dsh-writable mount, and dedicated to the socket: dsh mounts the whole directory read-only.
-Create it by hand with `install -d -m 700` using the exported
-`GCB_SOCKET_DIR` (a `.env` entry only feeds Compose); keep it writable only by the owner, not
+Create it by hand with `install -d -m 700` using a literal path or a `GCB_SOCKET_DIR` exported in
+the shell (shell expansion does not read `.env`; a `.env` entry only feeds Compose); keep it
+writable only by the owner, not
 group- or world-writable. Every parent path component must also be host-controlled—owned by the
 gcb user or root, and not group- or world-writable unless it is a sticky directory such as
 `/tmp` that already contains the owned socket directory; a missing component beneath a group- or
@@ -332,8 +340,12 @@ outside every dsh-writable mount. The pre-flight refuses to remove the
 deployment when the socket or log directory is missing. The shared overlay's socket name is always
 `broker.sock`, because the gcb sidecar binds `/run/git-broker/broker.sock`. Point the host broker's
 `--gcb-socket` (or `gcb.socket` in the host config) at `<GCB_SOCKET_DIR>/broker.sock`; broker-driven
-Compose calls then set `GCB_SOCKET_DIR` to that directory, while a manual Compose call must set the
-same value in its environment or `.env`. When the host broker is started with `--gcb-socket`, it
+Compose calls then set `GCB_SOCKET_DIR` to that directory. A manual Compose call must export the
+same directory as `GCB_SOCKET_DIR` in its shell, even when it is the default
+(`$HOME/.local/state/idsh-host/gcb-socket`); exported values take precedence over `.env` and
+`COMPOSE_ENV_FILES`. Keep that target in `.env` (or the active `COMPOSE_ENV_FILES` file) or export
+it before every later deployment command; do not leave a stale value. When the host broker is started with
+`--gcb-socket`, it
 refuses a directory holding anything other than the socket named by that flag,
 an entry of that name that is not a socket, a directory or parent owned by another user, or
 group- or world-writable permissions on the directory or a non-sticky parent, or a missing
@@ -345,21 +357,28 @@ A host config (`idsh-host --config <file>`, YAML) may supply the broker options;
 creates the directory `0700`, keeping the effective socket filename: the `--gcb-socket` filename
 when that flag is set, otherwise `gcb.socket`, otherwise `broker.sock`; remove or update an
 overriding `--gcb-socket` flag, restart the
-broker so it loads the config, and recreate `dsh` and `gcb` together. The
-manual steps below remain for deployments without a host config.
+broker so it loads the config, and recreate `dsh` and `gcb` together. Before a manual recreate after
+`host.layout.apply`, run `docker compose config` with the same `-f` files and exported environment
+as the recreate and confirm both `/run/git-broker` bind sources resolve to the edited directory;
+container health alone does not detect a wrong mount. The manual steps below remain for deployments
+without a host config.
 
 Moving broker options from flags into `--config` also means container image rollback is not host
 startup rollback: keep or reconstruct the old flag-based `idsh-host` unit, and match
 `GCB_SOCKET_DIR` to the old socket directory before downgrading.
 
-Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
-directory (`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as,
-with every parent component host-controlled and outside every dsh-writable mount),
-put the same value in `.env`,
-restart it with the new `--gcb-socket`, and recreate `dsh` and `gcb` together. Broker-driven
-Compose derives `GCB_SOCKET_DIR` from the configured socket; a manual recreate must set
-`GCB_SOCKET_DIR` to the same directory from the shell or `.env`, and exported variables take
-precedence over `.env`. Keep the host socket path within the Unix-socket pathname limit
+Moving the socket directory is a migration. Choose the target directory (the default is
+`$HOME/.local/state/idsh-host/gcb-socket`), export it as `GCB_SOCKET_DIR` in the shell for the
+migration commands (shell expansion does not read `.env`), and create it with
+`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as, with every
+parent component host-controlled and outside every dsh-writable mount. Update or remove any
+`GCB_SOCKET_DIR` in `.env` or the active `COMPOSE_ENV_FILES` file so it holds the target, or export
+the target before every later deployment command; do not leave a stale value. Restart it with the
+new `--gcb-socket`, then recreate `dsh` and `gcb` together with the same exported value. Before a
+manual recreate, run `docker compose config` with the same `-f` files and exported environment as
+that recreate, and confirm both `/run/git-broker` bind sources resolve to that directory; container
+health alone does not detect a wrong mount. Broker-driven Compose derives `GCB_SOCKET_DIR` from the
+configured socket and sets it itself. Keep the host socket path within the Unix-socket pathname limit
 (about 107 bytes). In the dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and
 recreates the whole project); keep `GCB_IMAGE` set in the broker's environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout), or Compose cannot resolve the gcb image. In
@@ -368,7 +387,11 @@ production recreate the full project with `docker-compose.prod.yml`
 runs `:dev`:
 
 ```sh
-# Export GCB_SOCKET_DIR with the same directory the host broker uses (or put it in .env):
+# Export GCB_SOCKET_DIR to the socket directory (even when it is the default) before this command,
+# and keep that target in .env or export it before every later deployment command:
+env UID="$(id -u)" GID="$(id -g)" docker compose \
+  -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml config
+# Confirm both /run/git-broker bind sources resolve to "$GCB_SOCKET_DIR", then recreate:
 env UID="$(id -u)" GID="$(id -g)" docker compose \
   -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
   up -d --no-build --force-recreate --remove-orphans
