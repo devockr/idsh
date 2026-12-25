@@ -146,8 +146,11 @@ With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews a
 `0700`, keeping the effective socket filename: the `--gcb-socket` filename when that flag is set,
 otherwise `gcb.socket`, otherwise `broker.sock`; explicit CLI flags override the file, so restart
 the broker without an overriding
-`--gcb-socket` flag to load the new config, then recreate `dsh` and `gcb` together. Without
-a host config, this manual migration applies. Moving the socket
+`--gcb-socket` flag to load the new config, then recreate `dsh` and `gcb` together. Before a manual
+recreate after `host.layout.apply`, run `docker compose config` with the same `-f` files and
+exported environment as the recreate and confirm both `/run/git-broker` bind sources resolve to the
+edited directory; container health alone does not detect a wrong mount. Without a host config, this
+manual migration applies. Moving the socket
 is a full migration. Choose the target directory (the default is
 `$HOME/.local/state/idsh-host/gcb-socket`), export it as `GCB_SOCKET_DIR` in the shell for the
 migration commands (shell expansion does not read `.env`), and create it with

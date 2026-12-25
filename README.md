@@ -357,8 +357,11 @@ A host config (`idsh-host --config <file>`, YAML) may supply the broker options;
 creates the directory `0700`, keeping the effective socket filename: the `--gcb-socket` filename
 when that flag is set, otherwise `gcb.socket`, otherwise `broker.sock`; remove or update an
 overriding `--gcb-socket` flag, restart the
-broker so it loads the config, and recreate `dsh` and `gcb` together. The
-manual steps below remain for deployments without a host config.
+broker so it loads the config, and recreate `dsh` and `gcb` together. Before a manual recreate after
+`host.layout.apply`, run `docker compose config` with the same `-f` files and exported environment
+as the recreate and confirm both `/run/git-broker` bind sources resolve to the edited directory;
+container health alone does not detect a wrong mount. The manual steps below remain for deployments
+without a host config.
 
 Moving broker options from flags into `--config` also means container image rollback is not host
 startup rollback: keep or reconstruct the old flag-based `idsh-host` unit, and match
@@ -386,8 +389,9 @@ runs `:dev`:
 ```sh
 # Export GCB_SOCKET_DIR to the socket directory (even when it is the default) before this command,
 # and keep that target in .env or export it before every later deployment command:
-# Check with the same -f files and environment (docker compose ... config) that both
-# /run/git-broker bind sources resolve to "$GCB_SOCKET_DIR" before running this:
+env UID="$(id -u)" GID="$(id -g)" docker compose \
+  -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml config
+# Confirm both /run/git-broker bind sources resolve to "$GCB_SOCKET_DIR", then recreate:
 env UID="$(id -u)" GID="$(id -g)" docker compose \
   -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
   up -d --no-build --force-recreate --remove-orphans
