@@ -137,7 +137,8 @@ is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a 
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
 directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Broker-driven Compose calls
 set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or `--gcb-socket`; a manual
-Compose command must set the same value in its environment or `.env`.
+Compose command only needs to set the same value in its environment or `.env` when the directory
+differs from the default `$HOME/.local/state/idsh-host/gcb-socket`.
 With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews and
 `host.layout.apply` writes the comment-preserving `gcb.socket` edit and creates the directory
 `0700`, keeping the effective socket filename: the `--gcb-socket` filename when that flag is set,
@@ -146,15 +147,15 @@ the broker without an overriding
 `--gcb-socket` flag to load the new config, then recreate `dsh` and `gcb` together. Without
 a host config, this manual migration applies. Moving the socket
 is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
-directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
+directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
-path component host-controlled and outside every dsh-writable mount, set it in `.env`, restart it
+path component host-controlled and outside every dsh-writable mount, set it in `.env` when it is not the default, restart it
 with
 the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
 production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
-overlay; a manual recreate must set `GCB_SOCKET_DIR` to the same directory from the shell or
-`.env`, and exported variables take precedence over `.env`); in dev keep `GCB_IMAGE` set in the
+overlay; a manual recreate only sets `GCB_SOCKET_DIR` to the same directory from the shell or
+`.env` when it differs from the default, and exported variables take precedence over `.env`); in dev keep `GCB_IMAGE` set in the
 broker environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only

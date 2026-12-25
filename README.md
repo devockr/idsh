@@ -332,8 +332,9 @@ outside every dsh-writable mount. The pre-flight refuses to remove the
 deployment when the socket or log directory is missing. The shared overlay's socket name is always
 `broker.sock`, because the gcb sidecar binds `/run/git-broker/broker.sock`. Point the host broker's
 `--gcb-socket` (or `gcb.socket` in the host config) at `<GCB_SOCKET_DIR>/broker.sock`; broker-driven
-Compose calls then set `GCB_SOCKET_DIR` to that directory, while a manual Compose call must set the
-same value in its environment or `.env`. When the host broker is started with `--gcb-socket`, it
+Compose calls then set `GCB_SOCKET_DIR` to that directory. A manual Compose call sets the same value
+in its environment or `.env` only when the directory is not the default
+(`$HOME/.local/state/idsh-host/gcb-socket`). When the host broker is started with `--gcb-socket`, it
 refuses a directory holding anything other than the socket named by that flag,
 an entry of that name that is not a socket, a directory or parent owned by another user, or
 group- or world-writable permissions on the directory or a non-sticky parent, or a missing
@@ -353,13 +354,13 @@ startup rollback: keep or reconstruct the old flag-based `idsh-host` unit, and m
 `GCB_SOCKET_DIR` to the old socket directory before downgrading.
 
 Moving the socket directory is a migration: export `GCB_SOCKET_DIR` in the shell and create the new
-directory (`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as,
+directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`, owned and writable only by the user gcb runs as,
 with every parent component host-controlled and outside every dsh-writable mount),
-put the same value in `.env`,
+put the same value in `.env` when it is not the default directory,
 restart it with the new `--gcb-socket`, and recreate `dsh` and `gcb` together. Broker-driven
-Compose derives `GCB_SOCKET_DIR` from the configured socket; a manual recreate must set
-`GCB_SOCKET_DIR` to the same directory from the shell or `.env`, and exported variables take
-precedence over `.env`. Keep the host socket path within the Unix-socket pathname limit
+Compose derives `GCB_SOCKET_DIR` from the configured socket; a manual recreate only sets
+`GCB_SOCKET_DIR` to the same directory from the shell or `.env` when it differs from the default,
+and exported variables take precedence over `.env`. Keep the host socket path within the Unix-socket pathname limit
 (about 107 bytes). In the dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and
 recreates the whole project); keep `GCB_IMAGE` set in the broker's environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout), or Compose cannot resolve the gcb image. In
@@ -368,7 +369,7 @@ production recreate the full project with `docker-compose.prod.yml`
 runs `:dev`:
 
 ```sh
-# Export GCB_SOCKET_DIR with the same directory the host broker uses (or put it in .env):
+# Set GCB_SOCKET_DIR only when the host broker uses a non-default directory (or put it in .env):
 env UID="$(id -u)" GID="$(id -g)" docker compose \
   -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
   up -d --no-build --force-recreate --remove-orphans
