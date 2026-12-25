@@ -11,8 +11,9 @@
 # dsh-writable mount: dsh mounts it read-only, the broker read-write, and source-root approval checks
 # refuse a socket the dev container can replace. Keep it dedicated to the socket: dsh sees every
 # entry, so when idsh-host has `--gcb-socket`, startup refuses another entry or a non-socket entry
-# with that name. Set `GCB_SOCKET_DIR` in `.env` or the environment for every Compose call; the host
-# broker's `--gcb-socket` is independent. The sidecar binds `/run/git-broker/broker.sock`; a
+# with that name. A manual Compose call must set `GCB_SOCKET_DIR` in its environment or `.env`;
+# broker-driven Compose derives it from the configured `gcb.socket` or `--gcb-socket`. The sidecar
+# binds `/run/git-broker/broker.sock`; a
 # host-supervised broker may use another basename. Moving the socket requires creating the new
 # directory (with `GCB_SOCKET_DIR` exported in the shell; `.env` only feeds Compose) and recreating
 # both dsh and gcb from the channel's Compose files (`deploy.recreate` in dev; the full production
