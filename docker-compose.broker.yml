@@ -14,10 +14,10 @@
 # with that name. A manual Compose call sets `GCB_SOCKET_DIR` in its environment or `.env` when the
 # socket directory is not the default; broker-driven Compose derives it from the configured
 # `gcb.socket` or `--gcb-socket`. The sidecar binds `/run/git-broker/broker.sock`; a
-# host-supervised broker may use another basename. Moving the socket requires, when returning to
-# the default, first removing or updating stale shell and `.env` values, then creating the new
-# directory (with `GCB_SOCKET_DIR` exported in the shell for a non-default path; `.env` only feeds
-# Compose), and recreating
+# host-supervised broker may use another basename. Moving the socket requires, for a non-default
+# directory, exporting `GCB_SOCKET_DIR` in the shell before creating it (shell expansion does not
+# read `.env`; `.env` only feeds Compose); when returning to the default, first remove or update
+# stale shell and `.env` values, then create the default directory, and recreate
 # both dsh and gcb from the channel's Compose files (`deploy.recreate` in dev; the full production
 # project with `docker-compose.prod.yml` in production), never a GCB-only update or a
 # service-filtered recreate, which leave dsh on the old mount. Put

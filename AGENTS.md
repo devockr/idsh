@@ -147,12 +147,16 @@ otherwise `gcb.socket`, otherwise `broker.sock`; explicit CLI flags override the
 the broker without an overriding
 `--gcb-socket` flag to load the new config, then recreate `dsh` and `gcb` together. Without
 a host config, this manual migration applies. Moving the socket
-is a full migration: when returning to the default, first remove or update any stale
-`GCB_SOCKET_DIR` in the shell and `.env`; then export `GCB_SOCKET_DIR` in the shell, create the new
-directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`; a `.env` entry only supplies Compose), keep it
+is a full migration. For a non-default directory, export `GCB_SOCKET_DIR` in the shell before
+creating it (shell expansion does not read `.env`; a `.env` entry only supplies Compose), create it
+with `install -d -m 700 "$GCB_SOCKET_DIR"`, keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, set it in `.env` when it is not the default, restart it
-with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
+with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files.
+When returning to the default directory, first remove or update any stale `GCB_SOCKET_DIR` in the
+shell and `.env`, then create
+`install -d -m 700 "$HOME/.local/state/idsh-host/gcb-socket"` the same way, restart it with the new
+`--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
 production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
 overlay; a manual recreate only sets `GCB_SOCKET_DIR` to the same directory from the shell or

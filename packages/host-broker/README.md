@@ -89,15 +89,18 @@ otherwise `broker.sock`. Restart `idsh-host` to load
 the new config, then recreate `dsh` and `gcb` together. Explicit CLI flags override the config, so
 if the broker is started with `--gcb-socket`, remove or update that flag before restarting;
 `host.layout.apply` only edits the YAML file. A manual Compose recreate sets
-`GCB_SOCKET_DIR` to that same directory in its environment or `.env` when it is not the default. Without a host config,
-when returning to the default, first remove or update any stale shell or `.env` `GCB_SOCKET_DIR`;
-then create the new
-directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`; a `.env` entry only supplies Compose), keep it
+`GCB_SOCKET_DIR` to that same directory in its environment or `.env` when it is not the default.
+Without a host config, for a non-default directory, first export `GCB_SOCKET_DIR` in the shell
+before creating it (shell expansion does not read `.env`; a `.env` entry only supplies Compose),
+then create it with `install -d -m 700 "$GCB_SOCKET_DIR"`; keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
 path component host-controlled and outside every dsh-writable mount, put the same value in `.env` when it is not the default,
 and restart `idsh-host` with the new `--gcb-socket`. Broker-driven Compose derives
 `GCB_SOCKET_DIR` from that flag; a manual command uses the same value in its environment or `.env`
 only when the directory is not the default.
+When returning to the default, first remove or update any stale shell or `.env`
+`GCB_SOCKET_DIR`, then create `install -d -m 700 "$HOME/.local/state/idsh-host/gcb-socket"`, and
+restart `idsh-host` with the new `--gcb-socket`.
 Recreate `dsh` and `gcb` together from the channel's Compose files. A manual recreate with a host
 config only sets `GCB_SOCKET_DIR` to the same directory from the shell or `.env` when it is not the
 default; exported variables take precedence over `.env`, so keep them consistent. Keep the host

@@ -321,8 +321,9 @@ checkout here, or a pinned `sha-<commit>`/`<version>` for a long-lived deploymen
 in a host-only directory (`${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}`) that `gcb`
 mounts read-write and `dsh` mounts read-only at `/run/git-broker`. Keep it outside the checkout and
 every dsh-writable mount, and dedicated to the socket: dsh mounts the whole directory read-only.
-Create it by hand with `install -d -m 700` using the exported
-`GCB_SOCKET_DIR` (a `.env` entry only feeds Compose); keep it writable only by the owner, not
+Create it by hand with `install -d -m 700` using a literal path or a `GCB_SOCKET_DIR` exported in
+the shell (shell expansion does not read `.env`; a `.env` entry only feeds Compose); keep it
+writable only by the owner, not
 group- or world-writable. Every parent path component must also be host-controlled—owned by the
 gcb user or root, and not group- or world-writable unless it is a sticky directory such as
 `/tmp` that already contains the owned socket directory; a missing component beneath a group- or
@@ -354,12 +355,13 @@ Moving broker options from flags into `--config` also means container image roll
 startup rollback: keep or reconstruct the old flag-based `idsh-host` unit, and match
 `GCB_SOCKET_DIR` to the old socket directory before downgrading.
 
-Moving the socket directory is a migration: when returning to the default directory, first remove
-or update any stale `GCB_SOCKET_DIR` in the shell and `.env` so these steps use the default. Then
-export `GCB_SOCKET_DIR` in the shell and create the new
-directory (`install -d -m 700 "${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"`, owned and writable only by the user gcb runs as,
-with every parent component host-controlled and outside every dsh-writable mount),
-and put the same value in `.env` when it is not the default directory; restart it with the new
+Moving the socket directory is a migration. For a non-default directory, export `GCB_SOCKET_DIR` in
+the shell before creating it (shell expansion does not read `.env`), then create it with
+`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as, with every
+parent component host-controlled and outside every dsh-writable mount; put the same value in `.env`
+for manual Compose. When returning to the default directory, first remove or update any stale
+`GCB_SOCKET_DIR` in the shell and `.env`, then create
+`install -d -m 700 "$HOME/.local/state/idsh-host/gcb-socket"` the same way. Restart it with the new
 `--gcb-socket`, and recreate `dsh` and `gcb` together. Broker-driven
 Compose derives `GCB_SOCKET_DIR` from the configured socket; a manual recreate only sets
 `GCB_SOCKET_DIR` to the same directory from the shell or `.env` when it differs from the default,
@@ -372,7 +374,7 @@ production recreate the full project with `docker-compose.prod.yml`
 runs `:dev`:
 
 ```sh
-# Set GCB_SOCKET_DIR only when the host broker uses a non-default directory (or put it in .env):
+# Set GCB_SOCKET_DIR in the environment or .env only for a non-default directory:
 env UID="$(id -u)" GID="$(id -g)" docker compose \
   -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
   up -d --no-build --force-recreate --remove-orphans
