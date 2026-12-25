@@ -36,9 +36,10 @@ checkout.
 When a host config names `gcb.socket` (or `--gcb-socket` is passed), broker-driven Compose calls
 set `GCB_SOCKET_DIR` to that socket's directory, so the deployment mounts the same directory the
 broker validates. Without either, Compose inherits the broker's environment and `.env` as before.
-A manual Compose command is not run by the broker; it sets `GCB_SOCKET_DIR` to the same directory
-only when that differs from the default `$HOME/.local/state/idsh-host/gcb-socket`. Remove or
-update a stale shell or `.env` value before returning to the default.
+A manual Compose command is not run by the broker; it must export `GCB_SOCKET_DIR` to the same
+directory in its shell, even when that is the default
+`$HOME/.local/state/idsh-host/gcb-socket`. Exported variables take precedence over `.env` and
+`COMPOSE_ENV_FILES`, which must not keep a stale value.
 
 Moving broker options from flags into `--config` changes how `idsh-host` starts, so a binary
 rollback alone is not a full rollback to flag-based startup. Keep or reconstruct the old
@@ -74,8 +75,9 @@ owned by the gcb user or root, not group- or world-writable unless sticky and al
 the socket directory, and outside every dsh-writable mount. Pointing `--gcb-socket` at a socket inside
 the checkout, including `.dsh/git-broker`, is refused rather than trusted. Broker-driven Compose
 operations set `GCB_SOCKET_DIR` to the directory of the validated `--gcb-socket` or configured
-`gcb.socket`; a manual Compose command only needs to set the same value in its environment or
-`.env` when the directory differs from the default `$HOME/.local/state/idsh-host/gcb-socket`.
+`gcb.socket`; a manual Compose command must export the same value in its shell, even when the
+directory is the default `$HOME/.local/state/idsh-host/gcb-socket`; exported variables take
+precedence over `.env` and `COMPOSE_ENV_FILES`, which must not keep a stale value.
 Keep that value on the same directory instead of mounting a second socket directory through a
 separate override. The shared overlay always uses the
 socket name `broker.sock`, because the gcb sidecar configuration binds
@@ -88,22 +90,20 @@ effective filename: the `--gcb-socket` filename when that flag is set, otherwise
 otherwise `broker.sock`. Restart `idsh-host` to load
 the new config, then recreate `dsh` and `gcb` together. Explicit CLI flags override the config, so
 if the broker is started with `--gcb-socket`, remove or update that flag before restarting;
-`host.layout.apply` only edits the YAML file. A manual Compose recreate sets
-`GCB_SOCKET_DIR` to that same directory in its environment or `.env` when it is not the default.
-Without a host config, for a non-default directory, first export `GCB_SOCKET_DIR` in the shell
-before creating it (shell expansion does not read `.env`; a `.env` entry only supplies Compose),
-then create it with `install -d -m 700 "$GCB_SOCKET_DIR"`; keep it
-owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
-path component host-controlled and outside every dsh-writable mount, put the same value in `.env` when it is not the default,
-and restart `idsh-host` with the new `--gcb-socket`. Broker-driven Compose derives
-`GCB_SOCKET_DIR` from that flag; a manual command uses the same value in its environment or `.env`
-only when the directory is not the default.
-When returning to the default, first remove or update any stale shell or `.env`
-`GCB_SOCKET_DIR`, then create `install -d -m 700 "$HOME/.local/state/idsh-host/gcb-socket"`, and
-restart `idsh-host` with the new `--gcb-socket`.
-Recreate `dsh` and `gcb` together from the channel's Compose files. A manual recreate with a host
-config only sets `GCB_SOCKET_DIR` to the same directory from the shell or `.env` when it is not the
-default; exported variables take precedence over `.env`, so keep them consistent. Keep the host
+`host.layout.apply` only edits the YAML file. A manual Compose recreate must export `GCB_SOCKET_DIR`
+to that same directory in its shell, even when it is the default; exported variables take precedence
+over `.env` and `COMPOSE_ENV_FILES`, which must not keep a stale value.
+Without a host config, choose the target directory (the default is
+`$HOME/.local/state/idsh-host/gcb-socket`), export it as `GCB_SOCKET_DIR` in the shell for the
+migration commands (shell expansion does not read `.env`), create it with
+`install -d -m 700 "$GCB_SOCKET_DIR"`, keep it owned and writable only by the user gcb runs as (not
+group- or world-writable), with every parent path component host-controlled and outside every
+dsh-writable mount, update or remove any value in `.env` or a `COMPOSE_ENV_FILES` file, and restart
+`idsh-host` with the new `--gcb-socket`. Broker-driven Compose derives `GCB_SOCKET_DIR` from that
+flag; a manual command exports the same value in its shell. Recreate `dsh` and `gcb` together from
+the channel's Compose files with the same exported value; before a manual recreate, confirm with
+`docker compose config` that both `/run/git-broker` bind sources resolve to that directory, since
+health alone does not detect a wrong mount. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). In
 dev, `deploy.recreate` does that, with `GCB_IMAGE` set in the broker's environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image; in production,
@@ -406,7 +406,8 @@ when it started) and `up -d --no-deps --no-build --pull never <--gcb-service>`,
 run from `--gcb-checkout`, where `gcb.update` runs compose, so a relative `COMPOSE_ENV_FILES`
 resolves the same (`.env` comes from the first `-f` file's directory either way) — and with the
 environment it used (the compose file needs `GCB_IMAGE`, `UID`/`GID` for the broker's user, and a
-non-default `GCB_SOCKET_DIR` in the environment or `.env` when the overlay is used). That
+`GCB_SOCKET_DIR` set to the socket directory in the environment, with any `.env` or
+`COMPOSE_ENV_FILES` value consistent, when the overlay is used). That
 single-service recovery assumes the mount topology did not change: moving the socket directory still
 requires recreating both `dsh` and `gcb` from the channel's Compose files. A retry rebuilds the
 daemon image and replaces the tag again.
