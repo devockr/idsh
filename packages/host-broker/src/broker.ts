@@ -7,8 +7,8 @@
  * write means only that uid can open it at all.
  */
 import { createHash } from 'node:crypto'
-import { type Stats, constants as fsConstants } from 'node:fs'
-import { access, chmod, lstat, mkdir, readdir, rm, stat, unlink } from 'node:fs/promises'
+import { constants as fsConstants } from 'node:fs'
+import { access, chmod, lstat, mkdir, rm, stat, unlink } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
 
@@ -40,7 +40,6 @@ import {
   MAX_TIMER_MS,
   SEND_TIMEOUT_MS,
   SOCKET_MODE,
-  STICKY_DIRECTORY_BIT,
   TIMEOUT_SLACK_MS,
 } from './constants.ts'
 import { DeployLock } from './deploy-lock.ts'
@@ -53,6 +52,7 @@ import {
   type BrokerRequest,
   type BrokerResponse,
 } from './protocol.ts'
+import { assertSocketDirectory, assertSocketPathParents } from './socket-path.ts'
 import {
   describeOps,
   findOp,
@@ -128,6 +128,8 @@ export interface BrokerOptions {
   readonly rateLimitPerMinute?: number
   /** How long one operation may take. Default 10s; clamped to Node's timer ceiling. */
   readonly execTimeoutMs?: number
+  /** The host-only YAML config the broker started with; `host.layout` edits its `gcb.socket`. */
+  readonly configPath?: string
   /** Injectable clock, so the rate limiter is testable without sleeping. */
   readonly now?: () => number
 }
@@ -171,93 +173,12 @@ async function resolvePath(
   return resolved
 }
 
-/** The socket directory is mounted read-only into dsh; anything else in it would be readable there. */
-async function assertSocketDirectory(socket: string): Promise<boolean> {
-  const directory = path.dirname(socket)
-  let entries: string[]
-  let directoryStats: Stats
-  try {
-    entries = await readdir(directory)
-    directoryStats = await stat(directory)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return false
-    }
-    throw new Error(
-      `--gcb-socket directory could not be read: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    )
-  }
-  if ((directoryStats.mode & FORBIDDEN_DIRECTORY_BITS) !== 0) {
-    throw new Error(`--gcb-socket directory ${directory} must not be group- or world-writable`)
-  }
-  const uid = process.getuid?.()
-  if (uid != null && directoryStats.uid !== uid && directoryStats.uid !== 0) {
-    throw new Error(`--gcb-socket directory ${directory} must be owned by the host user or root`)
-  }
-  const name = path.basename(socket)
-  if (entries.some(entry => entry !== name)) {
-    throw new Error(
-      `--gcb-socket directory ${directory} must contain only ${name}; dsh mounts the directory read-only`,
-    )
-  }
-  if (!entries.includes(name)) {
-    return true
-  }
-  let socketStats: Stats
-  try {
-    socketStats = await lstat(socket)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return true
-    }
-    throw new Error(
-      `--gcb-socket could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
-    )
-  }
-  if (!socketStats.isSocket()) {
-    throw new Error(`--gcb-socket ${socket} must be a socket; dsh mounts the directory read-only`)
-  }
-  return true
-}
-
-/** A host user who can rename a parent could replace the approval socket after startup. */
-async function assertSocketPathParents(socket: string, directoryExists: boolean): Promise<void> {
-  let directory = path.dirname(socket)
-  let missing = !directoryExists
-  for (;;) {
-    const parent = path.dirname(directory)
-    if (parent === directory) {
-      return
-    }
-    let stats: Stats
-    try {
-      stats = await stat(parent)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        missing = true
-        directory = parent
-        continue
-      }
-      throw new Error(
-        `--gcb-socket path component could not be inspected: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      )
-    }
-    const uid = process.getuid?.()
-    if (uid != null && stats.uid !== uid && stats.uid !== 0) {
-      throw new Error(
-        `--gcb-socket path component ${parent} must be owned by the host user or root`,
-      )
-    }
-    const sticky = (stats.mode & STICKY_DIRECTORY_BIT) !== 0
-    if ((stats.mode & FORBIDDEN_DIRECTORY_BITS) !== 0 && (missing || !sticky)) {
-      throw new Error(`--gcb-socket path component ${parent} must not be group- or world-writable`)
-    }
-    missing = false
-    directory = parent
-  }
+function pathInside(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate)
+  return (
+    relative === '' ||
+    (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+  )
 }
 
 /** The same check, for a flag that may be absent: absent resolves to undefined, not a fault. */
@@ -330,6 +251,18 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
   ) {
     throw new Error(`--gcb-probe-repo must be owner/name, got ${JSON.stringify(gcbProbeRepo)}`)
   }
+  const configPath = await optionalPath(options.configPath, '--config', 'file')
+  if (checkout !== undefined && configPath !== undefined) {
+    const checkoutRoots = [path.resolve(checkout), await realOrResolved(checkout)]
+    const candidates = [configPath, await realOrResolved(configPath)]
+    if (
+      checkoutRoots.some(root => candidates.some(candidatePath => pathInside(root, candidatePath)))
+    ) {
+      throw new Error(
+        '--config must not be inside the deployment checkout, which the dev container can write',
+      )
+    }
+  }
   let gcbSocket: string | undefined
   if (options.gcbSocket !== undefined) {
     if (options.gcbSocket.trim() === '') {
@@ -340,7 +273,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
       gcbSocket = await resolveSocketPath(requestedSocket)
     } catch (error) {
       throw new Error(
-        `--gcb-socket could not be resolved: ${error instanceof Error ? error.message : String(error)}`,
+        `--gcb-socket could not be resolved: ${Error.isError(error) ? error.message : String(error)}`,
         { cause: error },
       )
     }
@@ -348,15 +281,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
       const checkoutRoots = [path.resolve(checkout), await realOrResolved(checkout)]
       const socketPaths = [requestedSocket, gcbSocket]
       const inside = checkoutRoots.some(root =>
-        socketPaths.some(candidate => {
-          const relative = path.relative(root, candidate)
-          return (
-            relative === '' ||
-            (!relative.startsWith(`..${path.sep}`) &&
-              relative !== '..' &&
-              !path.isAbsolute(relative))
-          )
-        }),
+        socketPaths.some(candidate => pathInside(root, candidate)),
       )
       if (inside) {
         throw new Error(
@@ -428,6 +353,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     ...(options.gcbClientImage === undefined ? {} : { gcbClientImage: options.gcbClientImage }),
     ...(gcbProbeRepo === undefined ? {} : { gcbProbeRepo }),
     ...(gcbSocket === undefined ? {} : { gcbSocket }),
+    ...(configPath === undefined ? {} : { configPath }),
   }
   const limiter = new RateLimiter(rateLimitPerMinute)
   const sockets = new Set<net.Socket>()
@@ -676,7 +602,7 @@ async function answer(
         try {
           message += `; ${await auditFailureNote()}`
         } catch (error) {
-          message += `; reporting the build tag state failed: ${error instanceof Error ? error.message : String(error)}`
+          message += `; reporting the build tag state failed: ${Error.isError(error) ? error.message : String(error)}`
         }
       }
       await deliver({
@@ -768,7 +694,7 @@ async function answer(
     if (error instanceof BrokerFault) {
       fault = error
     } else {
-      const message = error instanceof Error ? error.message : 'the operation failed'
+      const message = Error.isError(error) ? error.message : 'the operation failed'
       fault = new BrokerFault('internal', message)
     }
     await finish(faultAnswer(fault, requestId), {

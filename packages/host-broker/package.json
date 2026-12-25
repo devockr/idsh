@@ -41,6 +41,9 @@
     "prepack": "pnpm run build",
     "test": "tsc -p tsconfig.json && pnpm run build && node --test test/*.spec.ts"
   },
+  "dependencies": {
+    "yaml": "^2.9.1"
+  },
   "publishConfig": {
     "access": "public"
   }

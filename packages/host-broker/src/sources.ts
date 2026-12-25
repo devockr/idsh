@@ -59,8 +59,10 @@ import {
   VERSIONS_TIMEOUT_MS,
 } from './constants.ts'
 import type { DeployLock } from './deploy-lock.ts'
+import { editHostConfigGcbSocket, parseHostConfig, writeHostFileAtomic } from './host-config.ts'
 import type { Keep } from './limits.ts'
 import { BrokerFault } from './protocol.ts'
+import { assertSocketDirectory, assertSocketPathParents } from './socket-path.ts'
 
 /** Where an operation reads from, which container it drives, and how long a program may run. */
 export interface OpContext {
@@ -120,6 +122,8 @@ export interface OpContext {
   readonly deployLock: DeployLock
   /** Aborted when the caller has waited as long as it will; programs stop with it. */
   readonly signal?: AbortSignal
+  /** The host-only YAML config, when `--config` supplied it. */
+  readonly configPath?: string
 }
 
 /** An answer plus work that must not start until that answer has been written. */
@@ -609,7 +613,7 @@ function diskUsage(ctx: OpContext): Promise<string> {
 /** The most lines one log answer may ask for, and the default. */
 const MAX_LOG_LINES = 1000
 const DEFAULT_LOG_LINES = 100
-const MAX_CONTAINER_PATH_CHARS = 4096
+const MAX_PATH_CHARS = 4096
 const CONTAINER_TIMEOUT_MARGIN_MS = 500
 const CONTAINER_MIN_TIMEOUT_SECONDS = 0.1
 const CONTAINER_TIMEOUT_EXIT_CODE = 124
@@ -742,6 +746,22 @@ function git(
   })
 }
 
+async function composeEnvOverrides(ctx: OpContext): Promise<NodeJS.ProcessEnv> {
+  const env: NodeJS.ProcessEnv = {}
+  if (ctx.gcbSocket !== undefined) {
+    env.GCB_SOCKET_DIR = path.dirname(ctx.gcbSocket)
+  }
+  const uid = process.getuid?.()
+  const gid = process.getgid?.()
+  if (uid !== undefined) {
+    env.UID = String(uid)
+  }
+  if (gid !== undefined) {
+    env.GID = String(gid)
+  }
+  return env
+}
+
 /**
  * Start `docker compose` on the host, detached from this request.
  *
@@ -761,17 +781,12 @@ async function composeDetached(
     await log.chmod(FILE_MODE)
     // The real compose interpolates UID/GID, which the broker's own environment does not
     // necessarily export (a user unit starts it without a login shell): pass its ids explicitly.
-    const uid = process.getuid?.()
-    const gid = process.getgid?.()
+    const env: NodeJS.ProcessEnv = { ...process.env, ...(await composeEnvOverrides(ctx)) }
     const composeArgs = ['compose', ...deployComposeFileArgs(checkout), ...args]
     const child = spawn(ctx.dockerPath, composeArgs, {
       detached: true,
       cwd: checkout,
-      env: {
-        ...process.env,
-        ...(uid === undefined ? {} : { UID: String(uid) }),
-        ...(gid === undefined ? {} : { GID: String(gid) }),
-      },
+      env,
       stdio: ['ignore', log.fd, log.fd],
     })
     // A failed spawn must not take the broker down, and the answer already went out: record it
@@ -1008,6 +1023,19 @@ async function containerSocketMount(
   }
 }
 
+async function sameSocketSource(
+  first: string | undefined,
+  second: string | undefined,
+): Promise<boolean> {
+  if (first === second) {
+    return true
+  }
+  if (first === undefined || second === undefined) {
+    return false
+  }
+  return (await realOrResolved(first)) === (await realOrResolved(second))
+}
+
 /** The running container compose names for the credential-broker sidecar, when the overlay is used. */
 async function composeServiceContainerId(
   ctx: OpContext,
@@ -1017,8 +1045,6 @@ async function composeServiceContainerId(
   if (!existsSync(path.join(checkout, 'docker-compose.broker.yml'))) {
     return undefined
   }
-  const uid = process.getuid?.()
-  const gid = process.getgid?.()
   try {
     const output = await docker(
       ctx,
@@ -1027,10 +1053,7 @@ async function composeServiceContainerId(
       {
         cwd: checkout,
         stdoutOnly: true,
-        env: {
-          ...(uid === undefined ? {} : { UID: String(uid) }),
-          ...(gid === undefined ? {} : { GID: String(gid) }),
-        },
+        env: await composeEnvOverrides(ctx),
         timeoutMs: COMPOSE_TIMEOUT_MS,
       },
     )
@@ -1056,7 +1079,7 @@ async function socketSplit(
     return undefined
   }
   const gcb = await containerSocketMount(ctx, gcbId)
-  if (gcb?.running !== true || gcb.source === dsh.source) {
+  if (gcb?.running !== true || (await sameSocketSource(gcb.source, dsh.source))) {
     return undefined
   }
   return `gcb mounts ${gcb.source ?? 'no directory'} at ${GCB_SOCKET_TARGET} while ${ctx.container} mounts ${dsh.source ?? 'no directory'} there`
@@ -1294,7 +1317,7 @@ function noteFailure(logPath: string, error: Error): void {
 
 /** What an unknown value says when it is turned into a message. */
 function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return Error.isError(error) ? error.message : String(error)
 }
 
 /** What is left of one operation's budget. */
@@ -2128,20 +2151,17 @@ async function updateBroker(
   // the same set of files everywhere here. Compose interpolates UID and GID, and the broker's own
   // environment may not carry them.
   const composeArgs = ['compose', ...(composeFiles ?? []).flatMap(file => ['-f', file])]
-  const uid = process.getuid?.()
-  const gid = process.getgid?.()
-  const composeEnv: NodeJS.ProcessEnv = {
-    ...(uid === undefined ? {} : { UID: String(uid) }),
-    ...(gid === undefined ? {} : { GID: String(gid) }),
-  }
   const queryOptions = {
     cwd: checkout,
     stdoutOnly: true,
-    env: composeEnv,
     timeoutMs: GCB_QUERY_TIMEOUT_MS,
   }
-  const compose = (args: string[], options: RunOptions = queryOptions): Promise<string> =>
-    docker(ctx, [...composeArgs, ...args], 'head', options)
+  const compose = async (args: string[], options: RunOptions = {}): Promise<string> =>
+    docker(ctx, [...composeArgs, ...args], 'head', {
+      ...queryOptions,
+      ...options,
+      env: await composeEnvOverrides(ctx),
+    })
   // Each step names itself, in the answer and in the failure: a pull that worked and a build that
   // did not are different answers to whoever reads the audit log.
   const done: string[] = []
@@ -2353,7 +2373,7 @@ async function updateBroker(
       ),
     )
   }
-  if (dshMount.running && dshMount.source !== intendedSocket) {
+  if (dshMount.running && !(await sameSocketSource(dshMount.source, intendedSocket))) {
     throw new BrokerFault(
       'unavailable',
       withCompleted(
@@ -2423,7 +2443,6 @@ async function updateBroker(
     await step('recreate', () =>
       compose(['up', '-d', '--no-deps', '--no-build', '--pull', 'never', '--wait', service], {
         cwd: checkout,
-        env: composeEnv,
         timeoutMs: BUILD_TIMEOUT_MS,
       }),
     )
@@ -2814,6 +2833,253 @@ async function pinHostBroker(ctx: OpContext, deployDir: string, sha: string): Pr
   }
 }
 
+interface HostLayoutPlan {
+  readonly socketDirectory: string
+  readonly socketPath: string
+  readonly resolvedSocketPath: string
+  readonly configPath: string
+  readonly configBefore: string
+  readonly configAfter: string
+  readonly directoryExists: boolean
+}
+
+const HOST_LAYOUT_TTL_MS = 600_000
+const HOST_SOCKET_PATH_MAX_BYTES = 107
+const HOST_LAYOUT_PINS = new Map<
+  string,
+  { readonly key: string; readonly before: string; readonly at: number }
+>()
+
+function pathInside(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate)
+  return (
+    relative === '' ||
+    (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+  )
+}
+
+function pathOverlaps(left: string, right: string): boolean {
+  return pathInside(left, right) || pathInside(right, left)
+}
+
+async function containerBindMounts(ctx: OpContext): Promise<readonly string[] | undefined> {
+  try {
+    const output = await docker(
+      ctx,
+      ['inspect', '--type', 'container', '--format', '{{json .Mounts}}', ctx.container],
+      'head',
+      { stdoutOnly: true },
+    )
+    const parsed: unknown = JSON.parse(output.trim())
+    if (!Array.isArray(parsed)) {
+      return undefined
+    }
+    const entries = parsed as unknown[]
+    const mounts = new Set<string>()
+    for (const entry of entries) {
+      if (field(entry, 'Type') === 'bind') {
+        const source = field(entry, 'Source')
+        if (typeof source === 'string' && source !== '') {
+          mounts.add(path.resolve(source))
+          mounts.add(await realOrResolved(source))
+        }
+      }
+    }
+    return [...mounts]
+  } catch {
+    return undefined
+  }
+}
+
+function hostLayoutPinKey(plan: HostLayoutPlan): string {
+  return JSON.stringify([
+    plan.socketDirectory,
+    plan.socketPath,
+    plan.resolvedSocketPath,
+    path.resolve(plan.configPath),
+  ])
+}
+
+function hostLayoutHash(plan: HostLayoutPlan): string {
+  return createHash('sha256').update(plan.configBefore).digest('hex')
+}
+
+async function planHostLayout(
+  ctx: OpContext,
+  args: Record<string, unknown>,
+): Promise<HostLayoutPlan> {
+  if (ctx.configPath === undefined) {
+    throw new BrokerFault('unavailable', 'host.layout needs --config')
+  }
+  const rawDirectory = text(args, 'gcbSocketDirectory', MAX_PATH_CHARS)
+  if (rawDirectory === undefined) {
+    throw new BrokerFault('bad-argument', 'gcbSocketDirectory is required')
+  }
+  if (!path.isAbsolute(rawDirectory)) {
+    throw new BrokerFault('bad-argument', 'gcbSocketDirectory must be an absolute path')
+  }
+  const socketDirectory = path.resolve(rawDirectory)
+  if (socketDirectory === path.parse(socketDirectory).root) {
+    throw new BrokerFault('bad-argument', 'gcbSocketDirectory must not be the filesystem root')
+  }
+  let configBefore: string
+  try {
+    configBefore = await readFile(ctx.configPath, 'utf8')
+  } catch (error) {
+    throw new BrokerFault(
+      'unavailable',
+      `could not read the host layout config: ${messageOf(error)}`,
+    )
+  }
+  let socketName = 'broker.sock'
+  try {
+    const existing = parseHostConfig(configBefore, ctx.configPath)
+    const effectiveSocket = ctx.gcbSocket ?? existing.gcb?.socket
+    if (effectiveSocket !== undefined) {
+      socketName = path.basename(effectiveSocket)
+    }
+  } catch (error) {
+    throw new BrokerFault('bad-argument', messageOf(error))
+  }
+  const socketPath = path.join(socketDirectory, socketName)
+  let resolvedSocketPath: string
+  let resolvedDirectory: string
+  try {
+    resolvedSocketPath = await resolveSocketPath(socketPath)
+    resolvedDirectory = path.dirname(resolvedSocketPath)
+  } catch (error) {
+    throw new BrokerFault(
+      'bad-argument',
+      `gcbSocketDirectory could not be resolved: ${messageOf(error)}`,
+    )
+  }
+  if (ctx.checkout !== undefined) {
+    const checkoutRoots = [path.resolve(ctx.checkout), await realOrResolved(ctx.checkout)]
+    if (
+      checkoutRoots.some(root =>
+        [socketDirectory, resolvedDirectory].some(directory => pathInside(root, directory)),
+      )
+    ) {
+      throw new BrokerFault(
+        'bad-argument',
+        'gcbSocketDirectory must not be inside the deployment checkout',
+      )
+    }
+  }
+  const mounts = await containerBindMounts(ctx)
+  if (mounts === undefined) {
+    throw new BrokerFault(
+      'unavailable',
+      `could not read ${ctx.container}'s bind mounts; host.layout cannot verify that the socket directory is outside every dsh-writable mount`,
+    )
+  }
+  for (const mount of mounts) {
+    if ([socketDirectory, resolvedDirectory].some(directory => pathOverlaps(mount, directory))) {
+      throw new BrokerFault(
+        'bad-argument',
+        `gcbSocketDirectory must not overlap ${ctx.container}'s bind mount ${mount}`,
+      )
+    }
+  }
+  if (
+    [socketPath, resolvedSocketPath].some(
+      candidate => Buffer.byteLength(candidate, 'utf8') > HOST_SOCKET_PATH_MAX_BYTES,
+    )
+  ) {
+    throw new BrokerFault(
+      'bad-argument',
+      `gcbSocketDirectory leaves the socket path over the ${String(HOST_SOCKET_PATH_MAX_BYTES)}-byte Unix socket limit`,
+    )
+  }
+  let directoryExists: boolean
+  try {
+    directoryExists = await assertSocketDirectory(socketPath, 'gcb.socket directory')
+    await assertSocketPathParents(socketPath, directoryExists, 'gcb.socket directory')
+    if (resolvedSocketPath !== socketPath) {
+      const resolvedDirectoryExists = await assertSocketDirectory(
+        resolvedSocketPath,
+        'gcb.socket directory',
+      )
+      await assertSocketPathParents(
+        resolvedSocketPath,
+        resolvedDirectoryExists,
+        'gcb.socket directory',
+      )
+    }
+  } catch (error) {
+    throw new BrokerFault('bad-argument', messageOf(error))
+  }
+  let configAfter: string
+  try {
+    configAfter = editHostConfigGcbSocket(configBefore, ctx.configPath, socketPath)
+  } catch (error) {
+    throw new BrokerFault('bad-argument', messageOf(error))
+  }
+  return {
+    socketDirectory,
+    socketPath,
+    resolvedSocketPath,
+    configPath: ctx.configPath,
+    configBefore,
+    configAfter,
+    directoryExists,
+  }
+}
+
+function describeHostLayout(plan: HostLayoutPlan): string {
+  return [
+    `gcb socket directory: ${plan.socketDirectory}${plan.directoryExists ? '' : ' (will be created 0700)'}`,
+    ...(plan.resolvedSocketPath === plan.socketPath
+      ? []
+      : [`resolved socket path: ${plan.resolvedSocketPath}`]),
+    `config ${plan.configPath}: gcb.socket -> ${plan.socketPath}`,
+    `manual Compose: export GCB_SOCKET_DIR=${plan.socketDirectory} to match`,
+  ].join('\n')
+}
+
+function rememberHostLayoutPin(plan: HostLayoutPlan): string {
+  const previewId = randomUUID()
+  const at = Date.now()
+  for (const [id, pin] of HOST_LAYOUT_PINS) {
+    if (at - pin.at > HOST_LAYOUT_TTL_MS) {
+      HOST_LAYOUT_PINS.delete(id)
+    }
+  }
+  HOST_LAYOUT_PINS.set(previewId, {
+    key: hostLayoutPinKey(plan),
+    before: hostLayoutHash(plan),
+    at,
+  })
+  return previewId
+}
+
+type HostLayoutPinResult =
+  | { readonly kind: 'ok'; readonly before: string }
+  | { readonly kind: 'expired' }
+  | { readonly kind: 'missing-preview' }
+  | { readonly kind: 'mismatched-preview' }
+
+function takeHostLayoutPin(
+  plan: HostLayoutPlan,
+  previewId: string | undefined,
+): HostLayoutPinResult {
+  if (previewId === undefined) {
+    return { kind: 'missing-preview' }
+  }
+  const hit = HOST_LAYOUT_PINS.get(previewId)
+  if (hit === undefined) {
+    return { kind: 'missing-preview' }
+  }
+  HOST_LAYOUT_PINS.delete(previewId)
+  if (hit.key !== hostLayoutPinKey(plan)) {
+    return { kind: 'mismatched-preview' }
+  }
+  if (Date.now() - hit.at > HOST_LAYOUT_TTL_MS) {
+    return { kind: 'expired' }
+  }
+  return { kind: 'ok', before: hit.before }
+}
+
 export const OPS: readonly OpDefinition[] = [
   {
     name: 'log.tail',
@@ -2991,13 +3257,8 @@ export const OPS: readonly OpDefinition[] = [
       // The sidecar is the other half: ask the container that compose runs, not the staged tree.
       if (ctx.gcbCompose !== undefined && ctx.gcbCheckout !== undefined) {
         try {
-          const uid = process.getuid?.()
-          const gid = process.getgid?.()
           const compose = ['compose', ...ctx.gcbCompose.flatMap(file => ['-f', file])]
-          const env: NodeJS.ProcessEnv = {
-            ...(uid === undefined ? {} : { UID: String(uid) }),
-            ...(gid === undefined ? {} : { GID: String(gid) }),
-          }
+          const env = await composeEnvOverrides(ctx)
           const container = (
             await docker(ctx, [...compose, 'ps', '-q', ctx.gcbService], 'head', {
               cwd: ctx.gcbCheckout,
@@ -3570,6 +3831,106 @@ export const OPS: readonly OpDefinition[] = [
   },
 
   {
+    name: 'host.layout',
+    summary:
+      'Resolve the gcb socket directory a host-layout change would write to the host YAML config, without changing anything.',
+    requires: ['configPath'],
+    input: {
+      type: 'object',
+      properties: {
+        gcbSocketDirectory: {
+          type: 'string',
+          description:
+            'Absolute host-only directory for the gcb socket, outside the deployment checkout and every dsh bind mount; the socket keeps its effective name (--gcb-socket when set, otherwise gcb.socket, otherwise broker.sock) inside it.',
+        },
+      },
+      required: ['gcbSocketDirectory'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      rejectUnknown(args, ['gcbSocketDirectory'])
+      const plan = await planHostLayout(ctx, args)
+      const previewId = rememberHostLayoutPin(plan)
+      return {
+        text: `${describeHostLayout(plan)}\nrestart the host broker so it loads this config (remove or update any overriding --gcb-socket flag), then recreate dsh and gcb together after applying`,
+        data: {
+          previewId,
+          gcbSocketDirectory: plan.socketDirectory,
+          socketPath: plan.socketPath,
+          resolvedSocketPath: plan.resolvedSocketPath,
+        },
+      }
+    },
+  },
+  {
+    name: 'host.layout.apply',
+    summary:
+      'Apply the previewed host layout to the YAML config, preserving comments; restart the host broker and recreate dsh and gcb together afterwards.',
+    confirm: true,
+    preview: 'host.layout',
+    serial: true,
+    requires: ['configPath'],
+    input: {
+      type: 'object',
+      properties: {
+        gcbSocketDirectory: {
+          type: 'string',
+          description: 'The gcb socket directory chosen in the preview, exactly as previewed.',
+        },
+      },
+      required: ['gcbSocketDirectory'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      rejectUnknown(args, ['gcbSocketDirectory', 'previewId'])
+      const previewId = optionalPreviewId(args)
+      const plan = await planHostLayout(ctx, args)
+      const pin = takeHostLayoutPin(plan, previewId)
+      if (pin.kind === 'expired') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview expired; preview again before applying the host layout',
+        )
+      }
+      if (pin.kind === 'missing-preview') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview is no longer available; preview again before applying the host layout',
+        )
+      }
+      if (pin.kind === 'mismatched-preview') {
+        throw new BrokerFault(
+          'unavailable',
+          'the preview does not match this host layout request; preview again before applying',
+        )
+      }
+      if (pin.before !== hostLayoutHash(plan)) {
+        throw new BrokerFault(
+          'unavailable',
+          'the host config changed since the preview; preview again before applying the host layout',
+        )
+      }
+      if (ctx.signal?.aborted === true) {
+        throw new BrokerFault('timeout', 'the host layout was cancelled')
+      }
+      try {
+        if (!plan.directoryExists) {
+          await mkdir(plan.socketDirectory, { recursive: true, mode: DIRECTORY_MODE })
+          await chmod(plan.socketDirectory, DIRECTORY_MODE)
+        }
+        await writeHostFileAtomic(plan.configPath, plan.configAfter)
+      } catch (error) {
+        throw new BrokerFault('unavailable', `could not apply the host layout: ${messageOf(error)}`)
+      }
+      return {
+        text: `${describeHostLayout(plan)}\napplied; restart the host broker so it loads this config (remove or update any overriding --gcb-socket flag), then recreate dsh and gcb together from the deployment Compose files`,
+        auditFailureNote: () =>
+          'the host layout config was already updated; restart the host broker and recreate dsh and gcb together',
+      }
+    },
+  },
+
+  {
     name: 'gcb.allow',
     summary: 'Add or remove one credential-broker allowlist entry through the staged host CLI.',
     confirm: true,
@@ -3964,7 +4325,7 @@ export const OPS: readonly OpDefinition[] = [
     },
     async run(args, ctx) {
       rejectUnknown(args, ['path'])
-      const file = text(args, 'path', MAX_CONTAINER_PATH_CHARS)
+      const file = text(args, 'path', MAX_PATH_CHARS)
       if (file === undefined) {
         throw new BrokerFault('bad-argument', 'path is required')
       }
@@ -4695,7 +5056,7 @@ async function changedRootSurface(
       throw error
     }
     return unavailableRootChanges(
-      `root-change inventory unavailable: ${error instanceof Error ? error.message : String(error)}`,
+      `root-change inventory unavailable: ${Error.isError(error) ? error.message : String(error)}`,
     )
   } finally {
     if (preview !== undefined) {
@@ -4965,7 +5326,7 @@ function gcbPrView(
         }
         finish(view)
       } catch (error) {
-        fail(error instanceof Error ? error : new Error(String(error)))
+        fail(Error.isError(error) ? error : new Error(String(error)))
       }
     })
     socket.on('error', error => {
@@ -5267,7 +5628,7 @@ async function pendingRollbackState(
   try {
     raw = await readFile(pendingRollbackPath(ctx), 'utf8')
   } catch (error) {
-    if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+    if (Error.isError(error) && (error as NodeJS.ErrnoException).code === 'ENOENT') {
       return null
     }
     throw error

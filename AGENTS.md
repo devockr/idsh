@@ -135,18 +135,27 @@ world-writable parent; it cannot inspect Compose's own bind mount.
 With the overlay the socket file
 is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
-directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Compose reads `GCB_SOCKET_DIR`
-from `.env` or the environment; `--gcb-socket` does not set it.
-Moving the socket is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
+directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Broker-driven Compose calls
+set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or `--gcb-socket`; a manual
+Compose command must set the same value in its environment or `.env`.
+With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews and
+`host.layout.apply` writes the comment-preserving `gcb.socket` edit and creates the directory
+`0700`, keeping the effective socket filename: the `--gcb-socket` filename when that flag is set,
+otherwise `gcb.socket`, otherwise `broker.sock`; explicit CLI flags override the file, so restart
+the broker without an overriding
+`--gcb-socket` flag to load the new config, then recreate `dsh` and `gcb` together. Without
+a host config, this manual migration applies. Moving the socket
+is a full migration: export `GCB_SOCKET_DIR` in the shell, create the new
 directory (`install -d -m 700 "$GCB_SOCKET_DIR"`; a `.env` entry only supplies Compose), keep it
 owned and writable only by the user gcb runs as (not group- or world-writable), with every parent
-path component host-controlled and outside every dsh-writable mount, set it in `.env`,
-update or unset `GCB_SOCKET_DIR` in the environment or unit that
-starts the host broker (its environment is passed to Compose and overrides `.env`), restart it with
+path component host-controlled and outside every dsh-writable mount, set it in `.env`, restart it
+with
 the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
 (`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
 production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
-overlay); in dev keep `GCB_IMAGE` set in the broker environment or `.env`
+overlay; a manual recreate must set `GCB_SOCKET_DIR` to the same directory from the shell or
+`.env`, and exported variables take precedence over `.env`); in dev keep `GCB_IMAGE` set in the
+broker environment or `.env`
 (`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
 socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only
 `gcb.update` or a service-filtered recreate for a migration: `gcb.update` refuses when the running
@@ -314,11 +323,13 @@ Observe the running thing; do not reason from source.
   `Dockerfile`, `link:` copies from `packages/` in `Dockerfile.dev`. `pnpm run version` writes the
   `Dockerfile` versions from the manifests, and the second custom manager in `renovate.json` still
   tracks those lines, for a version published outside this flow.
-- No `dependencies`. `@deepseek-ai/dsh-*` appear as `peerDependencies`, which says which dsh line a
+- No plugin `dependencies`. `@deepseek-ai/dsh-*` appear as `peerDependencies`, which says which dsh line a
   plugin is built against without pinning one into the profile: `dsh plugin --profile web add` on a
   peers-only manifest installs the plugin alone (`Packages: +1`) and only warns that the peers are
   unmet, so nothing of dsh's lands in the profile. A `devDependency` pin instead fights the version
-  the container actually runs.
+  the container actually runs. The host program (`packages/host-broker`) is the exception: its own
+  runtime dependencies, such as the YAML parser for its host config, are installed with the host
+  CLI and never enter the dsh profile.
 - **The `@deepseek-ai/*` peer ranges carry one clause per dsh line, and a new line needs its own.** npm
   lets a prerelease satisfy a range only when a comparator has a prerelease on the same
   `major.minor.patch`, so no static range covers a line whose patch position is still open:
@@ -430,7 +441,8 @@ holds the broker's first slice — the read sources (`log.tail`, `proc.read`, `p
 `disk.usage`, `net.status`, `net.sockets`, `docker.ps`, `docker.inspect`, `docker.logs`, `container.file`, `service.status`) and the deploy
 operations (`deploy.status`, `deploy.log`, `deploy.versions`, `deploy.build` (whose `target: base`
 rebuilds `devockr/idsh:base` from main),
-`deploy.main`, `deploy.recreate`, `deploy.rollback`) — plus `run`, the one operation that takes an
+`deploy.main`, `deploy.recreate`, `deploy.rollback`, and `host.layout`/`host.layout.apply` for the
+YAML host config) — plus `run`, the one operation that takes an
 argv: a declared, read-only binary, its flags and positional shape checked against the declaration,
 `dryRun` answering the verdict first — `broker.status`/`broker.update`, so the
 broker can replace itself under its supervisor, and `gcb.update`, which fetches the credential

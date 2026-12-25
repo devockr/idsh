@@ -17,6 +17,9 @@ question carries the branch tip and main sha before anything is built; build, ma
 and rollback are serialized by one deployment lock; and `broker.update` lets the broker
 replace itself under a supervisor instead of a shell, while `gcb.update` does the same for
 the credential broker — its checkout, the image its compose names, and only its container.
+A host config in YAML (`--config`) supplies the broker options, and `host.layout` previews and
+`host.layout.apply` edits the gcb socket location in that config with comments preserved,
+creating the host-only directory.
 `gcb.authorize` runs the broker's device flow on the host, streams the code into a followable
 job log, and relies on gcb 0.9.0's `user.refresh.lock` instead of stopping the sidecar. A
 build retires the labelled images it makes unnecessary — every `idsh.keep=1` image that is
@@ -217,9 +220,9 @@ must be reachable from a branch in the same repository; a fork's head is refused
 **Confirmation happens inside the tool call.** `deploy.build` and `deploy.main` resolve
 their source first and ask a question through the user question service — the request, the
 branch tip and the `main` it resolves to — and block until it is answered. The build
-resolves both again when it runs, so a branch that moves while the question is open is built
-at its new tip; the answer names the SHAs it built, so what was approved and what ran are
-both on the record. The model cannot answer the question, and it cannot deploy and then ask:
+uses the source and `main` SHAs pinned by the preview, and the answer names the SHAs it built,
+so what was approved and what ran are both on the record. The model cannot answer the question,
+and it cannot deploy and then ask:
 the deployment is inside the same call. Approval cannot do this job: under the `never`
 policy it is rejected before anyone is asked.
 
@@ -228,8 +231,8 @@ deployment's uid; anything executed before that drop is root, and it can write t
 the default build takes `entrypoint.sh`, the tools it runs, both Dockerfiles and both ignore files
 from main, never from the PR — `Dockerfile.dev` is included because one `RUN` in it could rewrite the
 tool the entrypoint runs as root. `main` is resolved with the source before the question and both
-SHAs are shown, and the build resolves `main` again when it runs — a `main` that advances is picked
-up and named in the answer rather than silently pinned to the preview. Everything
+SHAs are shown, and the build uses those pinned SHAs; a `main` that advances is not picked up
+silently. Everything
 else comes from the PR, including `packages/`: the dev image copies that directory whole and
 links every package that declares itself a plugin, so **a new plugin needs no Dockerfile change
 and can be verified before it is merged**. A PR that changes any root file (`Dockerfile`,
@@ -391,11 +394,6 @@ phase-1 operation is host-local, and the router hop is phase 3.
 - Whether the deployment confirmation should also require an action outside the container — a
   label on the pull request, say — for the case where the agent is not merely confused but
   hostile. The question inside the tool call stops accidents; it does not stop a lie.
-- Whether the build operations should build exactly the SHAs the question showed, instead of
-  resolving the refs again when they run. The answer names what was built, so a ref that moves
-  between the question and the build is visible afterwards rather than approved — pinning would
-  make the question the commitment, and needs a rule for a commit that is no longer a branch
-  tip.
 - How the broker attributes a call to a session. The plugin knows; whether that is worth
   carrying over the socket is not settled.
 - How much of the wire protocol, audit format and build recipe to share with the credential

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import path from 'node:path'
 /**
  * `idsh-host` — start the host broker.
  *
@@ -11,13 +12,16 @@ import { parseArgs } from 'node:util'
 
 import { type BrokerOptions, startBroker } from './broker.ts'
 import { DEFAULT_EXEC_TIMEOUT_MS, MAX_TIMER_MS, TIMEOUT_SLACK_MS } from './constants.ts'
+import { hostConfigToBrokerOptions, loadHostConfig } from './host-config.ts'
 
-const USAGE = `Usage: idsh-host --socket <path> --audit <path> [options]
+const USAGE = `Usage: idsh-host [--config <file>] [options]
 
 The host side of @idsh/host-ops. Run it as the deployment's user, from the host's scheduler.
 
-  --socket <path>        The unix socket to create (required)
-  --audit <path>         Append-only JSON Lines, one line per request (required)
+  --config <file>        Host-only YAML config; explicit flags override its values. Paths in the
+                          file must be absolute; unknown keys are refused.
+  --socket <path>        The unix socket to create (required unless set in --config)
+  --audit <path>         Append-only JSON Lines, one line per request (required unless set in --config)
   --log-dir <dir>        Where log.tail reads (default /var/log)
   --proc-dir <dir>       Where proc.read reads (default /proc)
   --container <name>     The container deploy.* inspects (default dsh)
@@ -74,20 +78,18 @@ function number(
   return parsed
 }
 
-/** The flags, as the broker's options; an absent flag stays absent rather than becoming empty. */
+/** The explicit flags, as partial broker options; absent flags stay absent so --config can apply. */
 function optionsFrom(
   values: Record<string, string | boolean | undefined>,
   handlers: { shutdown?: () => void },
-  socketPath: string,
-  auditPath: string,
-): BrokerOptions {
+): Partial<BrokerOptions> {
   const text = (key: string): string | undefined => {
     const value = values[key]
     return typeof value === 'string' ? value : undefined
   }
   return {
-    socketPath,
-    auditPath,
+    ...(text('socket') === undefined ? {} : { socketPath: text('socket') }),
+    ...(text('audit') === undefined ? {} : { auditPath: text('audit') }),
     ...(text('log-dir') === undefined ? {} : { logDir: text('log-dir') }),
     ...(text('proc-dir') === undefined ? {} : { procDir: text('proc-dir') }),
     ...(text('container') === undefined ? {} : { container: text('container') }),
@@ -109,20 +111,27 @@ function optionsFrom(
     ...(text('gcb-socket') === undefined ? {} : { gcbSocket: text('gcb-socket') }),
     // The supervisor restarts the process once it has drained; that is the self-update hand-off.
     stop: () => handlers.shutdown?.(),
-    rateLimitPerMinute: number(text('rate-limit'), 60, '--rate-limit'),
-    execTimeoutMs: number(
-      text('exec-timeout'),
-      DEFAULT_EXEC_TIMEOUT_MS,
-      '--exec-timeout',
-      // The wrapper schedules a timer this much later; past Node's ceiling it fires at 1 ms.
-      MAX_TIMER_MS - TIMEOUT_SLACK_MS,
-    ),
+    ...(text('rate-limit') === undefined
+      ? {}
+      : { rateLimitPerMinute: number(text('rate-limit'), 60, '--rate-limit') }),
+    ...(text('exec-timeout') === undefined
+      ? {}
+      : {
+          execTimeoutMs: number(
+            text('exec-timeout'),
+            DEFAULT_EXEC_TIMEOUT_MS,
+            '--exec-timeout',
+            // The wrapper schedules a timer this much later; past Node's ceiling it fires at 1 ms.
+            MAX_TIMER_MS - TIMEOUT_SLACK_MS,
+          ),
+        }),
   }
 }
 
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
+      config: { type: 'string' },
       socket: { type: 'string' },
       audit: { type: 'string' },
       'log-dir': { type: 'string' },
@@ -154,16 +163,23 @@ async function main(): Promise<void> {
     process.stdout.write(USAGE)
     return
   }
-  if (values.socket === undefined || values.audit === undefined) {
+  const configPath = values.config === undefined ? undefined : path.resolve(values.config)
+  const config = configPath === undefined ? {} : await loadHostConfig(configPath)
+  const handlers: { shutdown?: () => void } = {}
+  const options = {
+    ...hostConfigToBrokerOptions(config),
+    ...optionsFrom(values, handlers),
+    ...(configPath === undefined ? {} : { configPath }),
+  } as BrokerOptions
+  if (options.socketPath === undefined || options.auditPath === undefined) {
     process.stderr.write(USAGE)
     process.exitCode = 2
     return
   }
 
-  const handlers: { shutdown?: () => void } = {}
-  const broker = await startBroker(optionsFrom(values, handlers, values.socket, values.audit))
+  const broker = await startBroker(options)
 
-  process.stderr.write(`idsh-host: listening on ${values.socket}\n`)
+  process.stderr.write(`idsh-host: listening on ${options.socketPath}\n`)
 
   handlers.shutdown = () => {
     void broker.close().then(
@@ -186,6 +202,6 @@ async function main(): Promise<void> {
 }
 
 await main().catch((error: unknown) => {
-  process.stderr.write(`idsh-host: ${error instanceof Error ? error.message : String(error)}\n`)
+  process.stderr.write(`idsh-host: ${Error.isError(error) ? error.message : String(error)}\n`)
   process.exitCode = 1
 })
