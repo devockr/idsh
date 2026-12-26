@@ -1,6 +1,6 @@
 # idsh
 
-[![GitHub Actions](https://github.com/devockr/idsh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/devockr/idsh/actions/workflows/ci.yml)
+[![GitHub Actions](https://github.com/devockr/idsh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/devockr/idsh/actions/workflows/ci.yml?query=branch%3Amain)
 [![GitHub release](https://img.shields.io/github/release/devockr/idsh)](https://github.com/devockr/idsh/releases)
 [![Docker image version](https://img.shields.io/docker/v/devockr/idsh?sort=semver)](https://hub.docker.com/r/devockr/idsh/tags)
 [![Docker image size](https://img.shields.io/docker/image-size/devockr/idsh)](https://hub.docker.com/r/devockr/idsh)
@@ -66,7 +66,7 @@ For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
    log or a build log there. Keep `$GCB_SOCKET_DIR` dedicated to the socket, owned and writable
    only by the user gcb runs as, outside the checkout and every dsh-writable mount; every parent
    path component must be host-controlled. The detailed socket rules and host-broker setup are in
-   the [host-broker README](/packages/host-broker).
+   the [host-broker README](packages/host-broker).
 
 2. Copy the compose template and configure `.env`:
 
@@ -179,7 +179,7 @@ Environment variables (see `docker-compose.example.yml`):
 
 Deployment and Compose variables: `IDSH_IMAGE` and `GCB_IMAGE` choose the channel images, and
 `GCB_DEPLOY_DIR` and `GCB_SOCKET_DIR` name the broker's host directories. See
-[Getting started](#getting-started) and the [host-broker README](/packages/host-broker).
+[Getting started](#getting-started) and the [host-broker README](packages/host-broker).
 
 At boot the registry is written into `~/.npmrc`, `~/.yarnrc` and `~/.yarnrc.yml` (corepack
 and node-gyp mirrors follow), not into the environment — so a project that pins its own
@@ -262,8 +262,8 @@ refuse a socket inside the checkout, and the startup check cannot inspect bind m
 overlay supplies this mount and `GIT_BROKER_SOCKET` for the containerized broker; add them to your
 own compose file only when the broker is supervised on the host. `GCB_SOCKET_DIR` must stay
 consistent between the shell, Compose's active environment file and the host broker; see
-the [host-broker README](/packages/host-broker) for host config, `host.layout`, socket permissions
-and the full migration procedure.
+the [host-broker README](packages/host-broker) for host config, `host.layout`, socket permissions and
+the full migration procedure.
 
 Source-root dev builds require an approving review from a repository owner, member or collaborator
 on the PR's current head, read through the host-side gcb socket (`--gcb-socket`); main-root builds
