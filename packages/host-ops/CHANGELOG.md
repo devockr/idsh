@@ -1,5 +1,16 @@
 # @idsh/host-ops
 
+## 0.5.0
+
+### Minor Changes
+
+- [#183](https://github.com/devockr/idsh/pull/183) [`f60a014`](https://github.com/devockr/idsh/commit/f60a014cc5cd22d8df61743b8ea0639cbb477899) Thanks [@JounQin](https://github.com/JounQin)! - Build a complete dev image from a PR's root surface when the person chooses the source root: build the source Dockerfile's base into a temporary tag, build `:dev` from it, and remove the temporary tag while leaving `:base` on main. The confirmation names that the source's Dockerfile/entrypoint/tools run as root in the deployed container, the broker requires an explicit `rootIncludesBase` acknowledgement so an older plugin's legacy confirmation cannot trigger a base rebuild, and only a PR with a human approval on its current head is allowed. Approval is read through an explicit host-side gcb socket outside the deployment checkout (`--gcb-socket`), using each reviewer's latest review and the checkout's origin; the gcb action result, timeout and truncation are checked before trusting its output. The temporary base is labelled for the next image sweep, and the result reports cleanup failures.
+
+- [#216](https://github.com/devockr/idsh/pull/216) [`2268c2f`](https://github.com/devockr/idsh/commit/2268c2f8069e440b08b203b514514f9a1b6f1f9d) Thanks [@JounQin](https://github.com/JounQin)! - `gcb.authorize` accepts `public: true` to run the public-read OAuth App device flow, replacing
+  `public.refresh` under its own lock, and the confirmation names that distinct token.
+
+- [#174](https://github.com/devockr/idsh/pull/174) [`1b88218`](https://github.com/devockr/idsh/commit/1b88218c068abb9b692cd73073e8a63d2b1c14c7) Thanks [@JounQin](https://github.com/JounQin)! - Report root-surface changes when the requested source differs from `main` on those files: the `deploy.source` preview carries them as bounded structured data with a preview identity, pinned source/main commits, and omitted counts, and the `deploy.build` confirmation lets the person choose main's root or the PR source's root for that dev preview while base/published builds keep main's. Distinguish dev root files from other root files in the source context, surface a truncated preview and restate the other-root warning from structured data, bind the root choice to the preview identity, reject symlinked control files and missing `Dockerfile.dev`, make the default replacement exact, and report both sides of root-file renames.
+
 ## 0.4.4
 
 ### Patch Changes
