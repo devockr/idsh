@@ -6,7 +6,13 @@
 # for a long-lived deployment — never `:latest`, which moves under a running deployment. One broker serves the host, so this service replaces a
 # standalone one rather than joining it — two processes cannot bind the same socket path. The
 # deployment directory defaults to `~/.broker-host`; override `GCB_DEPLOY_DIR` when the config and
-# key live elsewhere. The socket directory defaults to `~/.local/state/idsh-host/gcb-socket`;
+# key live elsewhere. Compose, the shell commands below, and `idsh-host` must use the same
+# directory: give `idsh-host` that path through `--gcb-deploy-dir` or `gcb.deployDir` in its
+# host config, and export `GCB_DEPLOY_DIR` in the shell for manual Compose commands (not only in
+# `.env`). Broker-driven Compose reads `GCB_DEPLOY_DIR` from the broker's environment or `.env`
+# (environment values override `.env`), so set it there before startup (or in the active env file
+# without a stale inherited override); a shell export after startup does not reach the broker. The
+# socket directory defaults to `~/.local/state/idsh-host/gcb-socket`;
 # override `GCB_SOCKET_DIR` when it lives elsewhere. It must stay outside the checkout and every
 # dsh-writable mount: dsh mounts it read-only, the broker read-write, and source-root approval checks
 # refuse a socket the dev container can replace. Keep it dedicated to the socket: dsh sees every
@@ -49,9 +55,40 @@
 #     bind:
 #       create_host_path: false
 #
-# Create that lock directory first (mkdir -p ~/.broker-host/user.refresh.lock), and recreate the
+# Create that lock directory first (`deploy_dir="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"`,
+# `mkdir -p "$deploy_dir/user.refresh.lock"`), and recreate the
 # sidecar after adding the mount: a container created before it has no writable user.refresh.lock
 # (its root filesystem is read-only), and every renewal would fail.
+#
+# The public-read OAuth App token uses the same pattern: `gcb.authorize` with `public: true` writes
+# `/etc/git-cred-broker/public.refresh`, and gcb serializes that write under
+# `public.refresh.lock`. Add these stanzas to the same per-deployment compose file only when public
+# reads are configured (publicClientId and allowPublicRead in the broker config):
+#
+#   - type: bind
+#     source: ${GCB_DEPLOY_DIR:-${HOME}/.broker-host}/public.refresh
+#     target: /etc/git-cred-broker/public.refresh
+#     read_only: false       # the broker rotates the token on every exchange
+#     bind:
+#       create_host_path: false
+#   - type: bind
+#     source: ${GCB_DEPLOY_DIR:-${HOME}/.broker-host}/public.refresh.lock
+#     target: /etc/git-cred-broker/public.refresh.lock
+#     read_only: false       # gcb serializes renewal and authorize here
+#     bind:
+#       create_host_path: false
+#
+# Run as the broker user so both paths are owned by its uid, and create the lock directory and an
+# empty mode-0600 token file when needed before adding the mounts, preserving an existing token:
+#
+#   deploy_dir="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
+#   mkdir -p "$deploy_dir/public.refresh.lock"
+#   [ -e "$deploy_dir/public.refresh" ] || install -m 600 /dev/null "$deploy_dir/public.refresh"
+#
+# Use the same directory for Compose, the commands above, and `idsh-host` (`--gcb-deploy-dir` or
+# `gcb.deployDir`); `gcb.authorize` reads the token and lock from `idsh-host`'s deployment directory.
+# Before recreating, run `docker compose config` with the same files and environment and check that
+# the `user.refresh` and `public.refresh` bind sources (and their `.lock` mounts) resolve there.
 services:
   dsh:
     environment:

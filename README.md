@@ -79,7 +79,13 @@ or a build's log there — a deployment that looks healthy until the first opera
    ```sh
    cp docker-compose.example.yml docker-compose.yml
    pnpm install --frozen-lockfile
-   mkdir -p .dsh ~/.broker-host/log ~/.broker-host/user.refresh.lock
+   deploy_dir="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
+   # Compose, these commands, and idsh-host (--gcb-deploy-dir or gcb.deployDir) must use the
+   # same directory. Export GCB_DEPLOY_DIR in this shell for the commands here (a value only in
+   # .env is invisible to the shell). For broker-driven Compose, set the same value in the
+   # broker's environment before startup or in Compose's active env file (without a stale
+   # inherited override); environment values override .env.
+   mkdir -p .dsh "$deploy_dir/log" "$deploy_dir/user.refresh.lock"
    # Set GCB_SOCKET_DIR to the socket directory idsh-host uses: for a new deployment this is
    # "$HOME/.local/state/idsh-host/gcb-socket"; use the configured directory for an existing one.
    export GCB_SOCKET_DIR="$HOME/.local/state/idsh-host/gcb-socket"
@@ -88,16 +94,23 @@ or a build's log there — a deployment that looks healthy until the first opera
    # (dsh mounts it read-only); every parent directory must be host-controlled and outside every
    # dsh-writable mount. Keep GCB_SOCKET_DIR set to this directory in .env (or export it in every
    # later deployment shell); exported variables override .env and COMPOSE_ENV_FILES.
-   # the broker container needs its config and key in ~/.broker-host first:
-   #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
+   # the broker container needs its config and key in the deployment directory first:
+   #   gcb init --mode sidecar --dir "$deploy_dir" ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own
    # docker-compose.yml (both stanzas are in the broker overlay's header)
+   # for public-read authorization, also create the public token if absent and its lock directory
+   # (run as the broker user) and add their stanzas from the same header:
+   #   mkdir -p "$deploy_dir/public.refresh.lock"
+   #   [ -e "$deploy_dir/public.refresh" ] || install -m 600 /dev/null "$deploy_dir/public.refresh"
+   # configure idsh-host with the same directory via --gcb-deploy-dir or gcb.deployDir;
+   # gcb.authorize reads the token and lock from there
    # and its two images: the dev image copies the client from one of them
    (cd ../git-credential-broker && docker build --target client -t code-vaults/gcb-client:dev . \
      && docker build --target host -t code-vaults/gcb-host:dev .)
    pnpm dev    # builds :base and then :dev from this checkout
-   # Before starting, check with the same -f files and GCB_SOCKET_DIR that both /run/git-broker
-   # bind sources resolve to "$GCB_SOCKET_DIR":
+   # Before starting, check with the same -f files and environments that both /run/git-broker
+   # bind sources resolve to "$GCB_SOCKET_DIR" and the user.refresh/public.refresh bind sources
+   # resolve to "$deploy_dir":
    #   GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
    #     -f docker-compose.broker.yml -f docker-compose.dev.yml config
    GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
@@ -106,14 +119,17 @@ or a build's log there — a deployment that looks healthy until the first opera
 
    That is the development channel. Without the broker checkout, `Dockerfile.dev` takes its client
    from a published image instead (`--build-arg GCB_CLIENT_IMAGE=ghcr.io/code-vaults/gcb-client:<tag>`),
-   and `GCB_IMAGE` can name a published broker; its config/key still come from `~/.broker-host`.
+   and `GCB_IMAGE` can name a published broker; its config and key still come from the
+   deployment directory.
    A long-lived deployment does not build at all: it runs the pinned images from
    `docker-compose.prod.yml` — see `pnpm deploy:prod` below.
 
    The copy is the base; `docker-compose.broker.yml` defines the credential broker
-   (its config, key and `user.refresh` come from `~/.broker-host`, see the broker's
-   own README). **A fresh checkout without that directory** can still deploy: run
-   `gcb init`/`gcb authorize` there once, or drop the broker file and supervise the
+   (its config, key, `user.refresh` and, for public reads, `public.refresh` come from the
+   deployment directory, `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise; see the
+   broker's own README). **A fresh checkout without that directory**
+   can still deploy: run `gcb init`/`gcb authorize` (`--public` for the public-read OAuth App)
+   there once, or drop the broker file and supervise the
    broker on the host — the file's own header says how. The channel overlay picks the
    images (`:dev` here;
    `docker-compose.prod.yml` is the pinned production pair). **Running the broker in

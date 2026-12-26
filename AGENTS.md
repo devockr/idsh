@@ -135,12 +135,18 @@ world-writable parent; it cannot inspect Compose's own bind mount.
 With the overlay the socket file
 is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
-directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Broker-driven Compose calls
-set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or `--gcb-socket`; a manual
-Compose command must export the same value in its shell, even when the directory is the default
-`$HOME/.local/state/idsh-host/gcb-socket`; exported variables take precedence over `.env` and
-`COMPOSE_ENV_FILES`. Keep that target in `.env` (or the active `COMPOSE_ENV_FILES` file) or export it
-before every later deployment command; do not leave a stale value.
+directory defaults to `~/.broker-host`; `--gcb-deploy-dir` or `gcb.deployDir` selects it for host
+operations, while Compose reads `GCB_DEPLOY_DIR` from its environment or `.env`/
+`COMPOSE_ENV_FILES` (environment values override `.env`); both must name the same directory.
+For broker-driven Compose, set it in the broker's environment before idsh-host starts or in
+Compose's active environment file without a stale inherited override; a shell export after
+startup does not reach the broker.
+Broker-driven Compose calls set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or
+`--gcb-socket`; a manual Compose command must export the same value in its shell, even when the
+socket directory is the default `$HOME/.local/state/idsh-host/gcb-socket`; exported variables take
+precedence over `.env` and `COMPOSE_ENV_FILES`. Keep those targets in `.env` (or the active
+`COMPOSE_ENV_FILES` file) or export them before every later deployment command; do not leave stale
+values.
 With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews and
 `host.layout.apply` writes the comment-preserving `gcb.socket` edit and creates the directory
 `0700`, keeping the effective socket filename: the `--gcb-socket` filename when that flag is set,
@@ -462,6 +468,6 @@ the client image when `--gcb-client-image` names one (a tag equal to the broker 
 rebuilding idsh's dev image from that client is `deploy.build` + `deploy.recreate`, not this
 operation; the client is built first, and a later failure attempts to restore the tag the service ran when one was recorded) — and probes it through the deployment's client; `target` limits an update to one half, for the retry
 after a two-phase failure; `gcb.allow` edits one allowlist entry through the staged host CLI's typed
-`config allow` — and `gcb.authorize` runs the credential broker's device flow on the host, under gcb's `user.refresh.lock`, streaming the code into a job log — and `packages/host-ops` turns that table into dsh tools, asking the person first for any operation the table marks `confirm`. A change that
+`config allow` — and `gcb.authorize` runs the credential broker's device flow on the host, under gcb's `user.refresh.lock`, streaming the code into a job log; `public: true` runs the public-read OAuth App flow under `public.refresh.lock` to replace `public.refresh` — and `packages/host-ops` turns that table into dsh tools, asking the person first for any operation the table marks `confirm`. A change that
 implements one updates that file, `README.md` and this one in the same pull request — the next
 session reads the repository, not the private notes the plan came from.
