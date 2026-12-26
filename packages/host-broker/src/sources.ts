@@ -751,9 +751,6 @@ async function composeEnvOverrides(ctx: OpContext): Promise<NodeJS.ProcessEnv> {
   if (ctx.gcbSocket !== undefined) {
     env.GCB_SOCKET_DIR = path.dirname(ctx.gcbSocket)
   }
-  if (ctx.gcbDeployDir !== undefined) {
-    env.GCB_DEPLOY_DIR = ctx.gcbDeployDir
-  }
   const uid = process.getuid?.()
   const gid = process.getgid?.()
   if (uid !== undefined) {
@@ -2596,7 +2593,7 @@ async function authorizeBroker(
     }
   }
   const lock = path.join(deployDir, `${tokenName}.lock`)
-  const lockState = await lstat(lock).catch(() => null)
+  const lockState = await (publicRead ? lstat(lock) : stat(lock)).catch(() => null)
   if (lockState === null || !lockState.isDirectory()) {
     throw new BrokerFault(
       'unavailable',
@@ -2610,15 +2607,17 @@ async function authorizeBroker(
     )
   }
   const target = path.join(deployDir, tokenName)
-  const targetState = await lstat(target).catch(() => null)
-  if (targetState !== null && !targetState.isFile()) {
-    throw new BrokerFault('unavailable', `${op}: ${target} must be a regular file`)
-  }
-  if (targetState !== null && uid !== undefined && targetState.uid !== uid) {
-    throw new BrokerFault(
-      'unavailable',
-      `${op}: ${target} is owned by uid ${String(targetState.uid)}, not ${String(uid)}; chown it to the deployment user`,
-    )
+  if (publicRead) {
+    const targetState = await lstat(target).catch(() => null)
+    if (targetState !== null && !targetState.isFile()) {
+      throw new BrokerFault('unavailable', `${op}: ${target} must be a regular file`)
+    }
+    if (targetState !== null && uid !== undefined && targetState.uid !== uid) {
+      throw new BrokerFault(
+        'unavailable',
+        `${op}: ${target} is owned by uid ${String(targetState.uid)}, not ${String(uid)}; chown it to the deployment user`,
+      )
+    }
   }
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
   const log = await openAppendLog(logPath)

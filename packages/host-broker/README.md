@@ -224,9 +224,9 @@ request.
 | `ops.describe`      | the table itself — names, summaries and schemas; a `{protocol}` client gets the envelope, an older one the bare table                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
 `gcb.authorize` reads the token and lock from the broker's configured deployment directory
-(`--gcb-deploy-dir` / `gcb.deployDir`). Broker-driven Compose exports that directory as
-`GCB_DEPLOY_DIR`, overriding the broker environment and `.env`; manual Compose commands still need
-the export in their shell.
+(`--gcb-deploy-dir` / `gcb.deployDir`). Compose reads `GCB_DEPLOY_DIR` from its environment or
+`.env`/`COMPOSE_ENV_FILES` (environment values override `.env`), so keep that value on the same
+directory as the host setting; manual Compose commands still need the export in their shell.
 
 ### Operation notes
 

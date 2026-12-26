@@ -8,9 +8,9 @@
 # deployment directory defaults to `~/.broker-host`; override `GCB_DEPLOY_DIR` when the config and
 # key live elsewhere. Compose, the shell commands below, and `idsh-host` must use the same
 # directory: give `idsh-host` that path through `--gcb-deploy-dir` or `gcb.deployDir` in its
-# host config (broker-driven Compose exports `GCB_DEPLOY_DIR` from it, overriding the broker
-# environment and `.env`), and export `GCB_DEPLOY_DIR` in the shell for manual Compose commands
-# (not only in `.env`). The
+# host config, and export `GCB_DEPLOY_DIR` in the shell for manual Compose commands (not only in
+# `.env`). Broker-driven Compose reads `GCB_DEPLOY_DIR` from the broker's environment or `.env`
+# (environment values override `.env`), so set it there too. The
 # socket directory defaults to `~/.local/state/idsh-host/gcb-socket`;
 # override `GCB_SOCKET_DIR` when it lives elsewhere. It must stay outside the checkout and every
 # dsh-writable mount: dsh mounts it read-only, the broker read-write, and source-root approval checks
