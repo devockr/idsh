@@ -6529,6 +6529,84 @@ void test('gcb.authorize is offered with confirmation and a followable log', asy
     assert.equal(op.confirm, true)
     const properties = (op.input as { properties?: Record<string, unknown> }).properties
     assert.ok(properties !== undefined && 'log' in properties)
+    assert.ok('public' in properties)
+  } finally {
+    await rig.close()
+  }
+})
+
+void test('gcb.authorize public checks support and its lock, then runs the public flow', async () => {
+  const rig = await gcbRig({ host: true })
+  const deployDir = path.dirname(rig.pinFile ?? '')
+  const cli = path.join(deployDir, 'app', 'packages', 'host', 'bin', 'gcb.js')
+  const src = path.join(deployDir, 'app', 'packages', 'host', 'src')
+  const config = path.join(deployDir, 'config', 'broker.config.yml')
+  const calls = path.join(rig.host.root, 'authorize-calls.log')
+  await mkdir(path.dirname(cli), { recursive: true })
+  await mkdir(src, { recursive: true })
+  await mkdir(path.dirname(config), { recursive: true })
+  await writeFile(config, 'hosts: {}\n')
+  await writeFile(path.join(src, 'token-lock.ts'), '')
+  await writeFile(
+    cli,
+    `const fs = require('node:fs')
+const args = process.argv.slice(2)
+fs.writeFileSync(args[args.indexOf('--to') + 1], 'token\\n')
+fs.appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n')
+process.stdout.write('Open https://github.com/login/device and enter: TEST-CODE\\n')
+`,
+  )
+  try {
+    const unsupported = await rig.connection.request({
+      op: 'gcb.authorize',
+      args: { public: true, log: 'no-public' },
+    })
+    assert.equal(unsupported.ok, false)
+    assert.equal(unsupported.error?.code, 'unavailable')
+    assert.match(unsupported.error?.message ?? '', /^gcb\.authorize: .*does not support --public/u)
+
+    await writeFile(path.join(src, 'public-token.ts'), '')
+    const missingLock = await rig.connection.request({
+      op: 'gcb.authorize',
+      args: { public: true, log: 'no-lock' },
+    })
+    assert.equal(missingLock.ok, false)
+    assert.equal(missingLock.error?.code, 'unavailable')
+    assert.match(
+      missingLock.error?.message ?? '',
+      /^gcb\.authorize: .*public\.refresh\.lock.*missing or not a directory/u,
+    )
+
+    await mkdir(path.join(deployDir, 'public.refresh.lock'))
+    await writeFile(path.join(deployDir, 'public.refresh'), '', { mode: 0o600 })
+    const publicAnswer = await rig.connection.request({
+      op: 'gcb.authorize',
+      args: { public: true, log: 'public-flow' },
+    })
+    assert.equal(publicAnswer.ok, true, JSON.stringify(publicAnswer.error))
+    assert.match(publicAnswer.result ?? '', /public-read OAuth App/u)
+    assert.match(publicAnswer.result ?? '', /build-public-flow\.log/u)
+    assert.match(
+      await readFile(path.join(rig.host.root, 'build-public-flow.log'), 'utf8'),
+      /Open https:\/\/github\.com\/login\/device and enter: TEST-CODE/u,
+    )
+    assert.equal(await readFile(path.join(deployDir, 'public.refresh'), 'utf8'), 'token\n')
+
+    await mkdir(path.join(deployDir, 'user.refresh.lock'))
+    await writeFile(path.join(deployDir, 'user.refresh'), '', { mode: 0o600 })
+    const userAnswer = await rig.connection.request({ op: 'gcb.authorize', args: { log: 'user' } })
+    assert.equal(userAnswer.ok, true, JSON.stringify(userAnswer.error))
+    assert.doesNotMatch(userAnswer.result ?? '', /public-read OAuth App/u)
+    const recorded = (await readFile(calls, 'utf8')).trim().split('\n')
+    assert.ok(
+      recorded[0]?.includes(
+        `authorize --public --broker-container --config ${config} --to ${path.join(deployDir, 'public.refresh')}`,
+      ),
+    )
+    assert.equal(
+      recorded[1],
+      `authorize --broker-container --config ${config} --to ${path.join(deployDir, 'user.refresh')}`,
+    )
   } finally {
     await rig.close()
   }

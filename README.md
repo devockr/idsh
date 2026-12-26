@@ -92,6 +92,10 @@ or a build's log there — a deployment that looks healthy until the first opera
    #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own
    # docker-compose.yml (both stanzas are in the broker overlay's header)
+   # for public-read authorization, also create the public token and its lock directory (run as
+   # the broker user) and add their stanzas from the same header:
+   #   mkdir -p ~/.broker-host/public.refresh.lock
+   #   install -m 600 /dev/null ~/.broker-host/public.refresh
    # and its two images: the dev image copies the client from one of them
    (cd ../git-credential-broker && docker build --target client -t code-vaults/gcb-client:dev . \
      && docker build --target host -t code-vaults/gcb-host:dev .)
@@ -111,9 +115,10 @@ or a build's log there — a deployment that looks healthy until the first opera
    `docker-compose.prod.yml` — see `pnpm deploy:prod` below.
 
    The copy is the base; `docker-compose.broker.yml` defines the credential broker
-   (its config, key and `user.refresh` come from `~/.broker-host`, see the broker's
-   own README). **A fresh checkout without that directory** can still deploy: run
-   `gcb init`/`gcb authorize` there once, or drop the broker file and supervise the
+   (its config, key, `user.refresh` and, for public reads, `public.refresh` come from
+   `~/.broker-host`, see the broker's own README). **A fresh checkout without that directory**
+   can still deploy: run `gcb init`/`gcb authorize` (`--public` for the public-read OAuth App)
+   there once, or drop the broker file and supervise the
    broker on the host — the file's own header says how. The channel overlay picks the
    images (`:dev` here;
    `docker-compose.prod.yml` is the pinned production pair). **Running the broker in

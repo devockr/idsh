@@ -21,7 +21,9 @@ A host config in YAML (`--config`) supplies the broker options, and `host.layout
 `host.layout.apply` edits the gcb socket location in that config with comments preserved,
 creating the host-only directory.
 `gcb.authorize` runs the broker's device flow on the host, streams the code into a followable
-job log, and relies on gcb 0.9.0's `user.refresh.lock` instead of stopping the sidecar. A
+job log, and relies on gcb 0.9.0's `user.refresh.lock` instead of stopping the sidecar; its
+`public: true` mode runs the public-read OAuth App flow and replaces `public.refresh` under the
+same lock arrangement. A
 build retires the labelled images it makes unnecessary — every `idsh.keep=1` image that is
 neither the one it produced, nor the base it starts from, nor the recorded target — so after a
 dev build's sweep at most three of them stay on disk. A sweep that could not finish says so in

@@ -724,11 +724,26 @@ async function confirmed(
   // Blocks of text, not one formatted blob. `JSON.stringify` already answers whether there is
   // anything to show — an argument-free call is exactly the string `{}`, which reads like a
   // placeholder that failed to fill in — and a resolved source is a block of its own.
-  const blocks = [`Run ${op.name} on the host?`]
+  const publicAuthorize = op.name === 'gcb.authorize' && args['public'] === true
+  const blocks = [
+    publicAuthorize
+      ? "Authorize the credential broker's public-read OAuth App on the host?"
+      : `Run ${op.name} on the host?`,
+  ]
+  if (publicAuthorize) {
+    blocks.push(
+      'This replaces public.refresh with a public-read OAuth App token; user.refresh is not changed.',
+    )
+  }
   // `log` is the job log id and `sha` is already represented by the resolved preview; neither
   // adds anything useful to the person answering the question.
   const shown = JSON.stringify(
-    Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'log' && key !== 'sha')),
+    Object.fromEntries(
+      Object.entries(args).filter(
+        ([key]) =>
+          key !== 'log' && key !== 'sha' && !(op.name === 'gcb.authorize' && key === 'public'),
+      ),
+    ),
   )
   if (shown !== '{}') {
     blocks.push(shown)

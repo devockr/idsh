@@ -2536,26 +2536,32 @@ async function updateBroker(
 /* ---------------------------------------------------------- gcb.authorize */
 
 /**
- * Authorize the credential broker as a person, on the host.
+ * Authorize the credential broker as a person or its public-read OAuth App, on the host.
  *
- * Gcb-host 0.9.0 serializes this write with the daemon's own renewal through `user.refresh.lock`,
- * so a running sidecar needs no stop; the lock directory must be mounted with the token. The
- * device-flow code and the completion go to the same per-call log a build uses, so a job can follow
- * it: the code is useful before the command returns, which a single request/answer cannot carry.
- * The token itself is never read here; gcb writes it beside the configuration.
+ * Gcb serializes each token write with the daemon's own renewal through `<token>.lock`, so a
+ * running sidecar needs no stop; the lock directory must be mounted with the token. The device-flow
+ * code and the completion go to the same per-call log a build uses, so a job can follow it: the
+ * code is useful before the command returns, which a single request/answer cannot carry. The token
+ * itself is never read here; gcb writes it beside the configuration.
  */
-async function authorizeBroker(ctx: OpContext, logId: string | undefined): Promise<string> {
-  const deployDir = await hostDeployDir(ctx, 'gcb.authorize')
+async function authorizeBroker(
+  ctx: OpContext,
+  logId: string | undefined,
+  publicRead = false,
+): Promise<string> {
+  const op = 'gcb.authorize'
+  const tokenName = publicRead ? 'public.refresh' : 'user.refresh'
+  const deployDir = await hostDeployDir(ctx, op)
   const config = path.join(deployDir, 'config', 'broker.config.yml')
   const configured = await stat(config).catch(() => null)
   if (configured === null || !configured.isFile()) {
-    throw new BrokerFault('unavailable', `gcb.authorize: ${config} is not there`)
+    throw new BrokerFault('unavailable', `${op}: ${config} is not there`)
   }
   const uid = process.getuid?.()
   if (uid !== undefined && configured.uid !== uid) {
     throw new BrokerFault(
       'unavailable',
-      `gcb.authorize: ${config} is owned by uid ${String(configured.uid)}, not ${String(uid)}; chown the config and token to the deployment user first`,
+      `${op}: ${config} is owned by uid ${String(configured.uid)}, not ${String(uid)}; chown the config and token to the deployment user first`,
     )
   }
   const cli = path.join(deployDir, 'app', 'packages', 'host', 'bin', 'gcb.js')
@@ -2563,7 +2569,7 @@ async function authorizeBroker(ctx: OpContext, logId: string | undefined): Promi
   if (staged === null || !staged.isFile()) {
     throw new BrokerFault(
       'unavailable',
-      `gcb.authorize: ${cli} is not staged; run gcb.update (target host, or both) first`,
+      `${op}: ${cli} is not staged; run gcb.update (target host, or both) first`,
     )
   }
   const lockModule = await stat(
@@ -2572,35 +2578,60 @@ async function authorizeBroker(ctx: OpContext, logId: string | undefined): Promi
   if (lockModule === null || !lockModule.isFile()) {
     throw new BrokerFault(
       'unavailable',
-      'gcb.authorize: the staged gcb-host has no token lock; run gcb.update (target host, or both)',
+      `${op}: the staged gcb-host has no token lock; run gcb.update (target host, or both)`,
     )
   }
-  const lock = path.join(deployDir, 'user.refresh.lock')
+  if (publicRead) {
+    const publicModule = await stat(
+      path.join(deployDir, 'app', 'packages', 'host', 'src', 'public-token.ts'),
+    ).catch(() => null)
+    if (publicModule === null || !publicModule.isFile()) {
+      throw new BrokerFault(
+        'unavailable',
+        `${op}: the staged gcb-host does not support --public; run gcb.update (target host, or both)`,
+      )
+    }
+  }
+  const lock = path.join(deployDir, `${tokenName}.lock`)
   const lockState = await stat(lock).catch(() => null)
   if (lockState === null || !lockState.isDirectory()) {
     throw new BrokerFault(
       'unavailable',
-      `gcb.authorize: ${lock} is missing or not a directory; create it with mkdir -p and mount it with user.refresh (see docker-compose.broker.yml)`,
+      `${op}: ${lock} is missing or not a directory; create it with mkdir -p and mount it with ${tokenName} (see docker-compose.broker.yml)`,
     )
   }
   if (uid !== undefined && lockState.uid !== uid) {
     throw new BrokerFault(
       'unavailable',
-      `gcb.authorize: ${lock} is owned by uid ${String(lockState.uid)}, not ${String(uid)}; chown it to the deployment user`,
+      `${op}: ${lock} is owned by uid ${String(lockState.uid)}, not ${String(uid)}; chown it to the deployment user`,
+    )
+  }
+  const target = path.join(deployDir, tokenName)
+  const targetState = await lstat(target).catch(() => null)
+  if (targetState !== null && !targetState.isFile()) {
+    throw new BrokerFault('unavailable', `${op}: ${target} must be a regular file`)
+  }
+  if (targetState !== null && uid !== undefined && targetState.uid !== uid) {
+    throw new BrokerFault(
+      'unavailable',
+      `${op}: ${target} is owned by uid ${String(targetState.uid)}, not ${String(uid)}; chown it to the deployment user`,
     )
   }
   const logPath = path.join(ctx.stateDir, logId === undefined ? 'build.log' : `build-${logId}.log`)
   const log = await openAppendLog(logPath)
   try {
     await log.chmod(FILE_MODE)
-    await log.write('authorize: starting the device flow\n')
+    await log.write(
+      publicRead
+        ? 'authorize --public: starting the device flow\n'
+        : 'authorize: starting the device flow\n',
+    )
   } finally {
     await log.close()
   }
   if (ctx.signal?.aborted === true) {
-    throw new BrokerFault('unavailable', 'gcb.authorize: the request was cancelled')
+    throw new BrokerFault('unavailable', `${op}: the request was cancelled`)
   }
-  const target = path.join(deployDir, 'user.refresh')
   try {
     await runFixed(
       ctx,
@@ -2609,6 +2640,7 @@ async function authorizeBroker(ctx: OpContext, logId: string | undefined): Promi
         '--conditions=development',
         cli,
         'authorize',
+        ...(publicRead ? ['--public'] : []),
         '--broker-container',
         '--config',
         config,
@@ -2622,10 +2654,20 @@ async function authorizeBroker(ctx: OpContext, logId: string | undefined): Promi
     // deployment without the job registry still knows where the device-flow code went.
     throw new BrokerFault(
       error instanceof BrokerFault ? error.code : 'unavailable',
-      `gcb.authorize: ${messageOf(error)}; see ${logPath}`,
+      `${op}: ${messageOf(error)}; see ${logPath}`,
     )
   }
-  return `authorized the credential broker; the device-flow code is in ${logPath}`
+  return `authorized the credential broker${publicRead ? "'s public-read OAuth App" : ''}; the device-flow code is in ${logPath}`
+}
+
+/** Whether the staged credential-broker CLI the authorize operation runs is present. */
+function hasStagedGcbCli(ctx: OpContext): boolean {
+  try {
+    const dir = ctx.gcbDeployDir ?? defaultDeployDir()
+    return existsSync(path.join(dir, 'app', 'packages', 'host', 'bin', 'gcb.js'))
+  } catch {
+    return false
+  }
 }
 
 /* ------------------------------------------------------------------ gcb.update (host half) */
@@ -3972,21 +4014,14 @@ export const OPS: readonly OpDefinition[] = [
   {
     name: 'gcb.authorize',
     summary:
-      'Authorize the credential broker as a person: run the device flow on the host and let gcb replace the token under its lock.',
+      'Authorize the credential broker: run the device flow on the host and let gcb replace user.refresh (or public.refresh when public is true) under its lock.',
     confirm: true,
     serial: true,
     // The child timer, plus room for the answer to be written after it fires.
     timeoutMs: AUTHORIZE_TIMEOUT_MS + AUTHORIZE_MARGIN_MS,
     // The staged tree is what the operation runs; the checkout is not required. Without this the
     // confirmation is asked before the broker can say the tree is missing.
-    available: ctx => {
-      try {
-        const dir = ctx.gcbDeployDir ?? defaultDeployDir()
-        return existsSync(path.join(dir, 'app', 'packages', 'host', 'bin', 'gcb.js'))
-      } catch {
-        return false
-      }
-    },
+    available: hasStagedGcbCli,
     input: {
       type: 'object',
       properties: {
@@ -3995,12 +4030,21 @@ export const OPS: readonly OpDefinition[] = [
           pattern: '^[\\w-]{1,64}$',
           description: 'The log id a job follows; the broker picks one when omitted.',
         },
+        public: {
+          type: 'boolean',
+          description:
+            'Authorize the public-read OAuth App instead of the personal token; writes public.refresh.',
+        },
       },
       additionalProperties: false,
     },
     run(args, ctx) {
-      rejectUnknown(args, ['log'])
-      return authorizeBroker(ctx, optionalLog(args))
+      rejectUnknown(args, ['log', 'public'])
+      const publicRead = args['public']
+      if (publicRead !== undefined && typeof publicRead !== 'boolean') {
+        throw new BrokerFault('bad-argument', 'public must be a boolean')
+      }
+      return authorizeBroker(ctx, optionalLog(args), publicRead === true)
     },
   },
   {

@@ -421,6 +421,53 @@ void test('a destructive operation asks before it calls the broker', async () =>
   }
 })
 
+void test('gcb.authorize public names the public-read flow in the confirmation', async () => {
+  const table = [
+    {
+      name: 'gcb.authorize',
+      summary: 'Authorize the credential broker.',
+      input: {
+        type: 'object',
+        properties: { log: { type: 'string' }, public: { type: 'boolean' } },
+        additionalProperties: false,
+      },
+      confirm: true,
+    },
+  ]
+  const broker = await fakeBroker(
+    () => `${JSON.stringify({ ok: true, result: JSON.stringify(table) })}\n`,
+  )
+  try {
+    const publicCase = context(['Cancel'])
+    await registerTools(publicCase.ctx, { socketPath: broker.socketPath })
+    await assert.rejects(
+      publicCase.tools[0].execute(
+        { public: true, log: 'pub' },
+        { signal: new AbortController().signal },
+      ),
+      /was not confirmed/u,
+    )
+    const asked = publicCase.asks[0]?.['questions'] as Array<{ question: string }> | undefined
+    const question = asked?.[0]?.question ?? ''
+    assert.match(question, /Authorize the credential broker's public-read OAuth App on the host\?/u)
+    assert.match(question, /replaces public\.refresh/u)
+    assert.doesNotMatch(question, /"public":true/u)
+
+    const userCase = context(['Cancel'])
+    await registerTools(userCase.ctx, { socketPath: broker.socketPath })
+    await assert.rejects(
+      userCase.tools[0].execute({ log: 'user' }, { signal: new AbortController().signal }),
+      /was not confirmed/u,
+    )
+    const userAsked = userCase.asks[0]?.['questions'] as Array<{ question: string }> | undefined
+    const userQuestion = userAsked?.[0]?.question ?? ''
+    assert.match(userQuestion, /^Run gcb\.authorize on the host\?/u)
+    assert.doesNotMatch(userQuestion, /public-read OAuth App/u)
+  } finally {
+    await broker.close()
+  }
+})
+
 void test('an operation with its own timeout sets the tool and the wait', async () => {
   const table = [
     {
