@@ -122,7 +122,8 @@ carries the browser settings it reads, which needs Compose 2.24.4+ for its `!res
 ## Releasing and CI
 
 Changes under `packages/` are released with [changesets](.changeset/README.md). A pull request that
-changes a package carries a changeset (`pnpm changeset`); merging it to `main` lets the
+changes a package's behavior or published code carries a changeset (`pnpm changeset`);
+documentation-only updates such as a package README do not need one. Merging it to `main` lets the
 [`Release`](.github/workflows/release.yml) workflow collect pending changesets into one "Version
 Packages" pull request. Merging **that** runs `pnpm release` (`changeset publish`), which runs each
 package's `prepack` — so the tarball carries a fresh `lib/` — and publishes the bumped packages to

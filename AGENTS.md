@@ -337,9 +337,11 @@ Observe the running thing; do not reason from source.
 
 - **Every action is pinned to a full commit SHA with its release tag in a trailing comment**
   (`uses: actions/checkout@<sha> # v7.0.1`): a tag can be moved, a SHA cannot.
-- A change to a package under `packages/` needs a changeset (`.changeset/`). The `Release` workflow
-  folds those into one version PR and publishes it with `pnpm release` — `changeset publish`, which
-  runs each package's `prepack`, so the tarball it uploads always carries a fresh `lib/`.
+- A change to a package's behavior or published code under `packages/` needs a changeset
+  (`.changeset/`). A documentation-only update (for example a package README) does not need one. The
+  `Release` workflow folds changesets into one version PR and publishes it with `pnpm release` —
+  `changeset publish`, which runs each package's `prepack`, so the tarball it uploads always carries
+  a fresh `lib/`.
 - **pnpm is pinned once, in `packageManager`**, which `pnpm/action-setup` reads — no `version:`
   in a workflow. `Dockerfile`'s `npm install -g pnpm@…` carries the same number and Renovate keeps
   both current; the dev image's Corepack pin rides the same manager. It also gives
