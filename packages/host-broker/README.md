@@ -223,6 +223,11 @@ request.
 | `gcb.authorize`     | runs `gcb authorize --broker-container` on the host and streams the device-flow code into a followable job log; confirmation required. gcb-host 0.9.0+ serializes the replacement with the daemon through `user.refresh.lock`, so the sidecar needs no stop. `public: true` runs the public-read OAuth App flow with `--public` and replaces `public.refresh` under `public.refresh.lock`; the lock directory and token mount follow the same rules as `user.refresh`. Its deployment directory (`--gcb-deploy-dir` / `gcb.deployDir`) must match Compose's `GCB_DEPLOY_DIR`.                                            |
 | `ops.describe`      | the table itself — names, summaries and schemas; a `{protocol}` client gets the envelope, an older one the bare table                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 
+`gcb.authorize` reads the token and lock from the broker's configured deployment directory
+(`--gcb-deploy-dir` / `gcb.deployDir`). Broker-driven Compose exports that directory as
+`GCB_DEPLOY_DIR`, overriding the broker environment and `.env`; manual Compose commands still need
+the export in their shell.
+
 ### Operation notes
 
 `host.layout` and `host.layout.apply` are the supported way to change the gcb socket directory

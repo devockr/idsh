@@ -9705,14 +9705,16 @@ void test('host.layout follows a symlinked config file and refuses checkout-reso
   )
 })
 
-void test('compose uses the configured gcb socket directory and overrides inherited GCB_SOCKET_DIR', async () => {
+void test('compose uses the configured gcb socket and deployment directories and overrides inherited values', async () => {
   const host = await fakeHost()
   const composePath = path.join(host.root, 'compose.yml')
   const socketDirectory = path.join(host.root, 'gcb-socket')
+  const deployDirectory = path.join(host.root, 'gcb-deploy')
   const checkoutPath = path.join(host.root, 'gcb-checkout')
   const envRecord = path.join(host.root, 'env.log')
   await mkdir(checkoutPath)
   await mkdir(socketDirectory, { mode: 0o700 })
+  await mkdir(deployDirectory, { mode: 0o700 })
   await writeFile(composePath, 'services: {}\n')
   const dockerPath = path.join(host.root, 'docker')
   await writeFile(
@@ -9726,7 +9728,7 @@ void test('compose uses the configured gcb socket directory and overrides inheri
       '  *"exec abc dsh --version"*) echo "dsh 0.3.0" ;;',
       '  *"exec abc gcb --version"*) echo "gcb 0.12.3" ;;',
       '  *"ps -q gcb"*)',
-      `    printf 'GCB_SOCKET_DIR=%s OTHER=%s THIRD=%s\\n' "\${GCB_SOCKET_DIR-unset}" "\${OTHER-unset}" "\${THIRD-unset}" >> ${JSON.stringify(envRecord)}`,
+      `    printf 'GCB_SOCKET_DIR=%s GCB_DEPLOY_DIR=%s OTHER=%s THIRD=%s\\n' "\${GCB_SOCKET_DIR-unset}" "\${GCB_DEPLOY_DIR-unset}" "\${OTHER-unset}" "\${THIRD-unset}" >> ${JSON.stringify(envRecord)}`,
       '    echo gcbcontainer',
       '    ;;',
       '  *"exec gcbcontainer gcb --version"*) echo "gcb 0.12.3" ;;',
@@ -9736,9 +9738,11 @@ void test('compose uses the configured gcb socket directory and overrides inheri
     { mode: 0o755 },
   )
   const previousSocket = process.env['GCB_SOCKET_DIR']
+  const previousDeploy = process.env['GCB_DEPLOY_DIR']
   const previousOther = process.env['OTHER']
   const previousThird = process.env['THIRD']
   process.env['GCB_SOCKET_DIR'] = 'ambient'
+  process.env['GCB_DEPLOY_DIR'] = 'ambient-deploy'
   process.env['OTHER'] = 'ambient-other'
   process.env['THIRD'] = 'ambient-third'
   const broker = await startBroker({
@@ -9749,6 +9753,7 @@ void test('compose uses the configured gcb socket directory and overrides inheri
     container: 'web',
     dockerPath,
     gcbSocket: path.join(socketDirectory, 'broker.sock'),
+    gcbDeployDir: deployDirectory,
     gcbCheckout: checkoutPath,
     gcbCompose: composePath,
     gcbService: 'gcb',
@@ -9766,13 +9771,14 @@ void test('compose uses the configured gcb socket directory and overrides inheri
     assert.doesNotMatch(calls, /--env-file/u)
     assert.equal(
       await readFile(envRecord, 'utf8'),
-      `GCB_SOCKET_DIR=${await realpath(socketDirectory)} OTHER=ambient-other THIRD=ambient-third\n`,
+      `GCB_SOCKET_DIR=${await realpath(socketDirectory)} GCB_DEPLOY_DIR=${deployDirectory} OTHER=ambient-other THIRD=ambient-third\n`,
     )
   } finally {
     connection.close()
     await broker.close()
     for (const [name, value] of [
       ['GCB_SOCKET_DIR', previousSocket],
+      ['GCB_DEPLOY_DIR', previousDeploy],
       ['OTHER', previousOther],
       ['THIRD', previousThird],
     ] as const) {

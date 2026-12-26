@@ -751,6 +751,9 @@ async function composeEnvOverrides(ctx: OpContext): Promise<NodeJS.ProcessEnv> {
   if (ctx.gcbSocket !== undefined) {
     env.GCB_SOCKET_DIR = path.dirname(ctx.gcbSocket)
   }
+  if (ctx.gcbDeployDir !== undefined) {
+    env.GCB_DEPLOY_DIR = ctx.gcbDeployDir
+  }
   const uid = process.getuid?.()
   const gid = process.getgid?.()
   if (uid !== undefined) {

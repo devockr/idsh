@@ -135,12 +135,13 @@ world-writable parent; it cannot inspect Compose's own bind mount.
 With the overlay the socket file
 is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
-directory is `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise. Broker-driven Compose calls
-set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or `--gcb-socket`; a manual
-Compose command must export the same value in its shell, even when the directory is the default
-`$HOME/.local/state/idsh-host/gcb-socket`; exported variables take precedence over `.env` and
-`COMPOSE_ENV_FILES`. Keep that target in `.env` (or the active `COMPOSE_ENV_FILES` file) or export it
-before every later deployment command; do not leave a stale value.
+directory defaults to `~/.broker-host`; `--gcb-deploy-dir` or `gcb.deployDir` selects it for host
+operations. Broker-driven Compose calls set `GCB_SOCKET_DIR` to the directory of the configured
+`gcb.socket` or `--gcb-socket`, and `GCB_DEPLOY_DIR` to the configured deployment directory; a manual
+Compose command must export matching values in its shell, even when the socket directory is the
+default `$HOME/.local/state/idsh-host/gcb-socket`; exported variables take precedence over `.env`
+and `COMPOSE_ENV_FILES`. Keep those targets in `.env` (or the active `COMPOSE_ENV_FILES` file) or
+export them before every later deployment command; do not leave stale values.
 With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews and
 `host.layout.apply` writes the comment-preserving `gcb.socket` edit and creates the directory
 `0700`, keeping the effective socket filename: the `--gcb-socket` filename when that flag is set,

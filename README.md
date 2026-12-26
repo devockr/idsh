@@ -81,7 +81,9 @@ or a build's log there — a deployment that looks healthy until the first opera
    pnpm install --frozen-lockfile
    deploy_dir="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
    # Compose, these commands, and idsh-host (--gcb-deploy-dir or gcb.deployDir) must use the
-   # same directory. Export GCB_DEPLOY_DIR in this shell; a value only in .env is invisible here.
+   # same directory. Broker-driven Compose exports GCB_DEPLOY_DIR from gcb.deployDir (overriding
+   # the broker environment and .env); export it in this shell for manual Compose commands, as
+   # a value only in .env is invisible here.
    mkdir -p .dsh "$deploy_dir/log" "$deploy_dir/user.refresh.lock"
    # Set GCB_SOCKET_DIR to the socket directory idsh-host uses: for a new deployment this is
    # "$HOME/.local/state/idsh-host/gcb-socket"; use the configured directory for an existing one.
