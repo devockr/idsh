@@ -80,6 +80,8 @@ or a build's log there — a deployment that looks healthy until the first opera
    cp docker-compose.example.yml docker-compose.yml
    pnpm install --frozen-lockfile
    deploy_dir="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
+   # Compose, these commands, and idsh-host (--gcb-deploy-dir or gcb.deployDir) must use the
+   # same directory. Export GCB_DEPLOY_DIR in this shell; a value only in .env is invisible here.
    mkdir -p .dsh "$deploy_dir/log" "$deploy_dir/user.refresh.lock"
    # Set GCB_SOCKET_DIR to the socket directory idsh-host uses: for a new deployment this is
    # "$HOME/.local/state/idsh-host/gcb-socket"; use the configured directory for an existing one.
@@ -89,20 +91,23 @@ or a build's log there — a deployment that looks healthy until the first opera
    # (dsh mounts it read-only); every parent directory must be host-controlled and outside every
    # dsh-writable mount. Keep GCB_SOCKET_DIR set to this directory in .env (or export it in every
    # later deployment shell); exported variables override .env and COMPOSE_ENV_FILES.
-   # the broker container needs its config and key in ~/.broker-host first:
-   #   gcb init --mode sidecar --dir ~/.broker-host ...   (see the broker's README)
+   # the broker container needs its config and key in the deployment directory first:
+   #   gcb init --mode sidecar --dir "$deploy_dir" ...   (see the broker's README)
    # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own
    # docker-compose.yml (both stanzas are in the broker overlay's header)
    # for public-read authorization, also create the public token if absent and its lock directory
    # (run as the broker user) and add their stanzas from the same header:
    #   mkdir -p "$deploy_dir/public.refresh.lock"
    #   [ -e "$deploy_dir/public.refresh" ] || install -m 600 /dev/null "$deploy_dir/public.refresh"
+   # configure idsh-host with the same directory via --gcb-deploy-dir or gcb.deployDir;
+   # gcb.authorize reads the token and lock from there
    # and its two images: the dev image copies the client from one of them
    (cd ../git-credential-broker && docker build --target client -t code-vaults/gcb-client:dev . \
      && docker build --target host -t code-vaults/gcb-host:dev .)
    pnpm dev    # builds :base and then :dev from this checkout
-   # Before starting, check with the same -f files and GCB_SOCKET_DIR that both /run/git-broker
-   # bind sources resolve to "$GCB_SOCKET_DIR":
+   # Before starting, check with the same -f files and environments that both /run/git-broker
+   # bind sources resolve to "$GCB_SOCKET_DIR" and the user.refresh/public.refresh bind sources
+   # resolve to "$deploy_dir":
    #   GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
    #     -f docker-compose.broker.yml -f docker-compose.dev.yml config
    GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
