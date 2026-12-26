@@ -45,25 +45,28 @@
 These steps deploy the published images with the production channel (`docker-compose.prod.yml`).
 For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
 
-1. Prepare the host directories as the user who will run the broker:
+1. Choose and export the two host directories, then prepare them as the user who will run the
+   broker. Shell expansion does not read `.env`, and these values must match `.env` and the host
+   broker:
 
    ```sh
+   export GCB_DEPLOY_DIR="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
+   export GCB_SOCKET_DIR="${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"
+
    install -d -m 700 ~/.local/state/idsh-host
    # already root-owned from an earlier rootful 'compose up'?
    sudo chown -R "$(id -u):$(id -g)" ~/.local/state/idsh-host
    chmod 700 ~/.local/state/idsh-host
 
-   deploy_dir="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
-   socket_dir="${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"
-   mkdir -p .dsh "$deploy_dir/log" "$deploy_dir/user.refresh.lock"
-   install -d -m 700 "$socket_dir"
+   mkdir -p .dsh "$GCB_DEPLOY_DIR/log" "$GCB_DEPLOY_DIR/user.refresh.lock"
+   install -d -m 700 "$GCB_SOCKET_DIR"
    ```
 
    Compose creates a missing bind source as root, and the broker then cannot write its socket, audit
-   log or a build log there. Keep `$socket_dir` dedicated to the socket, owned and writable only by
-   the user gcb runs as, outside the checkout and every dsh-writable mount; every parent path
-   component must be host-controlled. The detailed socket rules and host-broker setup are in
-   [`packages/host-broker/README.md`](/packages/host-broker/README.md).
+   log or a build log there. Keep `$GCB_SOCKET_DIR` dedicated to the socket, owned and writable
+   only by the user gcb runs as, outside the checkout and every dsh-writable mount; every parent
+   path component must be host-controlled. The detailed socket rules and host-broker setup are in
+   the [host-broker README](/packages/host-broker).
 
 2. Copy the compose template and configure `.env`:
 
@@ -83,24 +86,24 @@ For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
    ```
 
    `UID` and `GID` are the host user's ids (Compose forwards them to `PUID`/`PGID`). Pin both images
-   to immutable tags as the release publishes; production never uses `:latest`. `GCB_SOCKET_DIR` and
-   `GCB_DEPLOY_DIR` must name the same directories the host broker uses. Exported variables take
-   precedence over `.env` and `COMPOSE_ENV_FILES`: keep the targets consistent and do not leave
-   stale values.
+   to immutable tags as the release publishes; production never uses `:latest`. Use the same
+   `GCB_SOCKET_DIR` and `GCB_DEPLOY_DIR` values exported in step 1 and configured in the host
+   broker. Exported variables take precedence over `.env` and `COMPOSE_ENV_FILES`: keep the
+   targets consistent and do not leave stale values.
 
 3. Initialize the credential broker and authorize it once:
 
    ```sh
-   gcb init --mode sidecar --dir "$deploy_dir" ...
+   gcb init --mode sidecar --dir "$GCB_DEPLOY_DIR" ...
    gcb authorize
    ```
 
    The broker's own README documents `init`, `authorize` and the public-read flow. After
    `gcb authorize`, add the `user.refresh` and `user.refresh.lock` mounts from the header of
    `docker-compose.broker.yml` to the `gcb` service in your gitignored `docker-compose.yml`. For
-   public reads, create `$deploy_dir/public.refresh` and `$deploy_dir/public.refresh.lock` and add
-   their mounts from the same header. The generated config, key and token stay in `$deploy_dir` and
-   are mounted by `docker-compose.broker.yml`.
+   public reads, create `$GCB_DEPLOY_DIR/public.refresh` and
+   `$GCB_DEPLOY_DIR/public.refresh.lock` and add their mounts from the same header. The generated
+   config, key and token stay in `$GCB_DEPLOY_DIR` and are mounted by `docker-compose.broker.yml`.
 
 4. Check the rendered bind sources, then start the deployment:
 
@@ -108,7 +111,7 @@ For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
    docker compose -f docker-compose.yml -f docker-compose.broker.yml \
      -f docker-compose.prod.yml config
    # Confirm both /run/git-broker bind sources resolve to "$GCB_SOCKET_DIR" and the
-   # user.refresh/public.refresh bind sources resolve to "$deploy_dir".
+   # user.refresh/public.refresh bind sources resolve to "$GCB_DEPLOY_DIR".
    docker compose -f docker-compose.yml -f docker-compose.broker.yml \
      -f docker-compose.prod.yml up -d --no-build
    ```
@@ -176,7 +179,7 @@ Environment variables (see `docker-compose.example.yml`):
 
 Deployment and Compose variables: `IDSH_IMAGE` and `GCB_IMAGE` choose the channel images, and
 `GCB_DEPLOY_DIR` and `GCB_SOCKET_DIR` name the broker's host directories. See
-[Getting started](#getting-started) and [`packages/host-broker/README.md`](/packages/host-broker/README.md).
+[Getting started](#getting-started) and the [host-broker README](/packages/host-broker).
 
 At boot the registry is written into `~/.npmrc`, `~/.yarnrc` and `~/.yarnrc.yml` (corepack
 and node-gyp mirrors follow), not into the environment — so a project that pins its own
@@ -259,8 +262,8 @@ refuse a socket inside the checkout, and the startup check cannot inspect bind m
 overlay supplies this mount and `GIT_BROKER_SOCKET` for the containerized broker; add them to your
 own compose file only when the broker is supervised on the host. `GCB_SOCKET_DIR` must stay
 consistent between the shell, Compose's active environment file and the host broker; see
-[`packages/host-broker/README.md`](/packages/host-broker/README.md) for host config, `host.layout`,
-socket permissions and the full migration procedure.
+the [host-broker README](/packages/host-broker) for host config, `host.layout`, socket permissions
+and the full migration procedure.
 
 Source-root dev builds require an approving review from a repository owner, member or collaborator
 on the PR's current head, read through the host-side gcb socket (`--gcb-socket`); main-root builds

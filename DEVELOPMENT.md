@@ -48,7 +48,19 @@ clear the build state first: `pnpm exec tsc -b --clean tsconfig.build.json` (or 
 
 ## Local images and the dev channel
 
-`pnpm dev` builds the packages and then builds both images from this checkout, in order:
+Before the first `pnpm dev`, provide the gcb client image: `Dockerfile.dev` copies the broker's
+client from `code-vaults/gcb-client:dev` unless built with `--build-arg GCB_CLIENT_IMAGE=...`.
+Build the local broker images from the sibling checkout:
+
+```sh
+(cd ../git-credential-broker && docker build --target client -t code-vaults/gcb-client:dev . \
+  && docker build --target host -t code-vaults/gcb-host:dev .)
+```
+
+The host image is named by `GCB_IMAGE` (for the dev overlay,
+`code-vaults/gcb-host:dev`).
+
+Then build the two idsh images from this checkout, in order:
 
 ```sh
 pnpm dev
@@ -60,18 +72,20 @@ and the profile baked from `packages/`. A change to the base stage or `entrypoin
 rebuilt before `:dev`, which `pnpm dev` does; Dockerfile.dev also refuses a package whose `lib/`
 is missing or older than its `src/`.
 
-The dev channel's Compose overlay (`docker-compose.dev.yml`) selects `devockr/idsh:dev`, refuses to
-pull, and resets the base file's `build:` stanza. It needs the local gcb images from the sibling
-checkout:
+To build `:dev` against a published broker client instead of the local checkout, run the build
+steps `pnpm dev` would run, passing the build argument:
 
 ```sh
-(cd ../git-credential-broker && docker build --target client -t code-vaults/gcb-client:dev . \
-  && docker build --target host -t code-vaults/gcb-host:dev .)
+pnpm build
+docker build --target base -t devockr/idsh:base .
+docker build -f Dockerfile.dev \
+  --build-arg GCB_CLIENT_IMAGE=ghcr.io/code-vaults/gcb-client:<tag> \
+  -t devockr/idsh:dev .
 ```
 
-Without that checkout, `Dockerfile.dev` accepts
-`--build-arg GCB_CLIENT_IMAGE=ghcr.io/code-vaults/gcb-client:<tag>`, and `GCB_IMAGE` may name a
-published broker image. Configure the deployment and broker as described in
+The dev channel's Compose overlay (`docker-compose.dev.yml`) selects `devockr/idsh:dev`, refuses to
+pull, and resets the base file's `build:` stanza. Configure the deployment and broker as described
+in
 [README.md](./README.md) and the broker's own README, then start the dev channel:
 
 ```sh

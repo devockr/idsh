@@ -121,15 +121,16 @@ so that deployment keeps IPv4 or supplies its own.
 
 - **The socket directory is host-only and dedicated.** `~/.local/state/idsh-host/gcb-socket`
   unless `GCB_SOCKET_DIR` says otherwise; mounted read-only into `dsh`, read-write into `gcb`. Keep
-  it outside the checkout and every dsh-writable mount, with every parent component
-  host-controlled, owned and writable only by the gcb user. With the overlay the socket is
+  it outside the checkout and every dsh-writable mount, with every parent component host-controlled:
+  owned by the gcb user or root, and not group- or world-writable unless it is a sticky directory
+  that already contains the owned socket directory. With the overlay the socket is
   `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised broker
   may use another name when `GIT_BROKER_SOCKET` matches. When `--gcb-socket` is set, startup refuses
-  extra entries, a non-socket entry with that name, a directory/parent owned by another user,
-  group/world-writable directory or non-sticky parent permissions, or a missing component beneath a
-  group/world-writable parent; it cannot inspect Compose's own bind mount. Source-root approval
-  checks use the explicit host-side `--gcb-socket` and fail closed without it; main-root builds do
-  not need gcb.
+  extra entries, a non-socket entry with that name, a directory/parent owned by neither the gcb user
+  nor root, group/world-writable directory or non-sticky parent permissions, or a missing component
+  beneath a group/world-writable parent; it cannot inspect Compose's own bind mount. Source-root
+  approval checks use the explicit host-side `--gcb-socket` and fail closed without it; main-root
+  builds do not need gcb.
 - **One socket directory, set consistently.** `GCB_SOCKET_DIR` and `GCB_DEPLOY_DIR` must name the
   directories the host broker uses (`gcb.socket`/`gcb.deployDir` or flags). Broker-driven Compose
   sets `GCB_SOCKET_DIR`; a manual Compose command must export it in its shell, even for the default,

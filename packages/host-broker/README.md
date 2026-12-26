@@ -48,14 +48,15 @@ before downgrading.
 
 A source-root dev build also needs `--gcb-socket`: the host-side gcb socket used to read PR
 approvals. Keep it in a host-only directory outside every dsh-writable mount, with every parent
-component host-controlled, owned and writable only by the gcb user. dsh mounts the whole socket
+component host-controlled: owned by the gcb user or root, and not group- or world-writable unless it
+is a sticky directory that already contains the owned socket directory. dsh mounts the whole socket
 directory read-only, so keep it dedicated to the socket: when `--gcb-socket` is set, startup
-refuses any other entry, a non-socket entry with that name, a directory or parent owned by another
-user, group- or world-writable directory or non-sticky parent permissions, or a missing component
-beneath a group- or world-writable parent. When `--checkout` is configured, it also refuses a
-resolved path inside that checkout. It cannot inspect Compose's own bind mounts, so keep the
-directory outside every dsh-writable mount by hand. Source-root builds fail closed without the
-option; main-root builds do not require gcb.
+refuses any other entry, a non-socket entry with that name, a directory or parent owned by neither
+the gcb user nor root, group- or world-writable directory or non-sticky parent permissions, or a
+missing component beneath a group- or world-writable parent. When `--checkout` is configured, it
+also refuses a resolved path inside that checkout. It cannot inspect Compose's own bind mounts, so
+keep the directory outside every dsh-writable mount by hand. Source-root builds fail closed without
+the option; main-root builds do not require gcb.
 
 For example, give gcb the host-only socket directory `~/.local/state/idsh-host/gcb-socket` by
 mounting it at `/run/git-broker` in the gcb service, mount it **read-only** at `/run/git-broker` in
@@ -67,7 +68,8 @@ broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches (
 (about 107 bytes).
 
 Moving the socket is a full migration. Choose the target directory (default
-`$HOME/.local/state/idsh-host/gcb-socket`), create it with
+`$HOME/.local/state/idsh-host/gcb-socket`), export it as `GCB_SOCKET_DIR` in the shell for the
+migration commands (shell expansion does not read `.env`), create it with
 `install -d -m 700 "$GCB_SOCKET_DIR"`, and keep it owned and writable only by the user gcb runs as.
 With a host config, `host.layout` previews and `host.layout.apply` writes the comment-preserving
 `gcb.socket` edit and creates the directory `0700`, keeping the effective socket filename (the
