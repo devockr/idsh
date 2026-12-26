@@ -89,8 +89,16 @@ env UID="$(id -u)" GID="$(id -g)" docker compose \
   -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml config
 env UID="$(id -u)" GID="$(id -g)" docker compose \
   -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
-  up -d --no-build --force-recreate --remove-orphans
+up -d --no-build --force-recreate --remove-orphans
 ```
+
+If the gcb daemon is supervised on the host instead of by Compose, move that daemon to the new
+socket directory before recreating `dsh`: update its socket path, restart it, and verify the socket
+exists (for example `[ -S "$GCB_SOCKET_DIR/broker.sock" ]`; `gcb setup` silently skips a missing
+socket). Restart `idsh-host` with the new `--gcb-socket` or host config, then recreate `dsh` without
+`docker-compose.broker.yml`, mounting the new directory at `/run/git-broker` and setting
+`GIT_BROKER_SOCKET` to the matching in-container path (a custom basename is allowed). Confirm the
+mounted socket works, for example with `gcb probe`, before relying on source-root approval.
 
 Never use `gcb.update` or a service-filtered recreate for a migration: `gcb.update` refuses when
 the running `dsh` mounts a different directory at `/run/git-broker` or when its mount cannot be
