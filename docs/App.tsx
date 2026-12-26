@@ -61,9 +61,19 @@ const Roadmap = () => {
   )
 }
 
+const Development = () => {
+  const Page = useMemo(() => lazy(() => import('../DEVELOPMENT.md')), [])
+  return (
+    <Suspense>
+      <Page />
+    </Suspense>
+  )
+}
+
 /* oxlint-enable react/static-components */
 
 const roadmap = <Roadmap />
+const development = <Development />
 const changelog = <Changelog />
 const readme = <Readme />
 
@@ -73,6 +83,10 @@ export const App = () => (
       <Route
         path="/ROADMAP.md"
         element={roadmap}
+      />
+      <Route
+        path="/DEVELOPMENT.md"
+        element={development}
       />
       <Route
         path="/CHANGELOG.md"

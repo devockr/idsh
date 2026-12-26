@@ -1,6 +1,6 @@
 # idsh
 
-[![GitHub Actions](https://github.com/devockr/idsh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/devockr/idsh/actions/workflows/ci.yml?query=branch%3Amain)
+[![GitHub Actions](https://github.com/devockr/idsh/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/devockr/idsh/actions/workflows/ci.yml)
 [![GitHub release](https://img.shields.io/github/release/devockr/idsh)](https://github.com/devockr/idsh/releases)
 [![Docker image version](https://img.shields.io/docker/v/devockr/idsh?sort=semver)](https://hub.docker.com/r/devockr/idsh/tags)
 [![Docker image size](https://img.shields.io/docker/image-size/devockr/idsh)](https://hub.docker.com/r/devockr/idsh)
@@ -28,156 +28,114 @@
 
 ## Documentation
 
-The plan for the next version is in [`ROADMAP.md`](./ROADMAP.md): reaching the host, the LAN and
-the router, and deploying through the same channel. Phase 1 has started:
-[`@idsh/host-broker`](/packages/host-broker) is the host side, and
-[`@idsh/host-ops`](/packages/host-ops) turns that table into dsh tools.
-
-`pnpm docs:dev` serves this README, `ROADMAP.md`, `CHANGELOG.md`, each package's `README.md` and
-`CHANGELOG.md`, and the image's changelog; `pnpm docs:build` writes a static copy to `dist/`. The
-Markdown files are the source — there is nothing to keep in sync.
+- [`DEVELOPMENT.md`](./DEVELOPMENT.md) — building, testing, the local dev channel, the UI probe, the
+  docs site and releasing.
+- [`ROADMAP.md`](./ROADMAP.md) — the design and plan for reaching hosts, the LAN and the router.
+- Each package's `README.md` documents using it; [`AGENTS.md`](./AGENTS.md) records the repository's
+  invariants for contributors and agents.
 
 ## Requirements
 
-- Docker with BuildKit and Docker Compose **2.24.4+** (the channel overlays use `!reset`), plus
-  Node.js **≥24** and pnpm **12.16.1** — the pins in `package.json` — with `pnpm install --frozen-lockfile`
-  run once in the checkout.
+- Docker with BuildKit and Docker Compose **2.24.4+** (the channel overlays use `!reset`).
+- Node.js **≥24** and pnpm **12.30.1** are only needed for source builds, tests and the helper
+  scripts in `package.json`; see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
 
 ## Getting started
 
-Before the first `docker compose up` — on either channel — create the host broker's state directory
-as the user who runs the broker:
+These steps deploy the published images with the production channel (`docker-compose.prod.yml`).
+For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
 
-```sh
-# mode 700 too: with umask 0002 'mkdir -p' gives 0775, which the broker refuses as group-writable
-install -d -m 700 ~/.local/state/idsh-host
-
-# already root-owned from an earlier rootful 'compose up'?
-sudo chown -R "$(id -u):$(id -g)" ~/.local/state/idsh-host
-chmod 700 ~/.local/state/idsh-host
-```
-
-Compose creates a missing bind source as root, and the broker then cannot write its socket, its audit
-or a build's log there — a deployment that looks healthy until the first operation needs the broker.
-
-1. Provide the host uid/gid (export them, or drop them in a `.env`
-   in this directory):
+1. Prepare the host directories as the user who will run the broker:
 
    ```sh
-   export UID            # both shells define the real UID
-   export GID="$(id -g)" # bash defines only UID; zsh defines GID too
+   install -d -m 700 ~/.local/state/idsh-host
+   # already root-owned from an earlier rootful 'compose up'?
+   sudo chown -R "$(id -u):$(id -g)" ~/.local/state/idsh-host
+   chmod 700 ~/.local/state/idsh-host
+
+   deploy_dir="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
+   socket_dir="${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"
+   mkdir -p .dsh "$deploy_dir/log" "$deploy_dir/user.refresh.lock"
+   install -d -m 700 "$socket_dir"
    ```
 
-   `.env` is gitignored, so it is safe to keep in the working directory.
+   Compose creates a missing bind source as root, and the broker then cannot write its socket, audit
+   log or a build log there. Keep `$socket_dir` dedicated to the socket, owned and writable only by
+   the user gcb runs as, outside the checkout and every dsh-writable mount; every parent path
+   component must be host-controlled. The detailed socket rules and host-broker setup are in
+   [`packages/host-broker/README.md`](/packages/host-broker/README.md).
 
-   The DeepSeek API key is **not** an environment variable: add it once the container is up, in the
-   web UI's settings. It is kept in the state directory, so it survives a rebuild and never reaches
-   the image or the process environment.
-
-2. Create your compose file from the template and start the development channel.
+2. Copy the compose template and configure `.env`:
 
    ```sh
    cp docker-compose.example.yml docker-compose.yml
-   pnpm install --frozen-lockfile
-   deploy_dir="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
-   # Compose, these commands, and idsh-host (--gcb-deploy-dir or gcb.deployDir) must use the
-   # same directory. Export GCB_DEPLOY_DIR in this shell for the commands here (a value only in
-   # .env is invisible to the shell). For broker-driven Compose, set the same value in the
-   # broker's environment before startup or in Compose's active env file (without a stale
-   # inherited override); environment values override .env.
-   mkdir -p .dsh "$deploy_dir/log" "$deploy_dir/user.refresh.lock"
-   # Set GCB_SOCKET_DIR to the socket directory idsh-host uses: for a new deployment this is
-   # "$HOME/.local/state/idsh-host/gcb-socket"; use the configured directory for an existing one.
-   export GCB_SOCKET_DIR="$HOME/.local/state/idsh-host/gcb-socket"
-   install -d -m 700 "$GCB_SOCKET_DIR"
-   # .dsh: dsh state; the socket directory is host-only, owner-only and dedicated to the socket
-   # (dsh mounts it read-only); every parent directory must be host-controlled and outside every
-   # dsh-writable mount. Keep GCB_SOCKET_DIR set to this directory in .env (or export it in every
-   # later deployment shell); exported variables override .env and COMPOSE_ENV_FILES.
-   # the broker container needs its config and key in the deployment directory first:
-   #   gcb init --mode sidecar --dir "$deploy_dir" ...   (see the broker's README)
-   # after `gcb authorize`, add the user.refresh and user.refresh.lock mounts to your own
-   # docker-compose.yml (both stanzas are in the broker overlay's header)
-   # for public-read authorization, also create the public token if absent and its lock directory
-   # (run as the broker user) and add their stanzas from the same header:
-   #   mkdir -p "$deploy_dir/public.refresh.lock"
-   #   [ -e "$deploy_dir/public.refresh" ] || install -m 600 /dev/null "$deploy_dir/public.refresh"
-   # configure idsh-host with the same directory via --gcb-deploy-dir or gcb.deployDir;
-   # gcb.authorize reads the token and lock from there
-   # and its two images: the dev image copies the client from one of them
-   (cd ../git-credential-broker && docker build --target client -t code-vaults/gcb-client:dev . \
-     && docker build --target host -t code-vaults/gcb-host:dev .)
-   pnpm dev    # builds :base and then :dev from this checkout
-   # Before starting, check with the same -f files and environments that both /run/git-broker
-   # bind sources resolve to "$GCB_SOCKET_DIR" and the user.refresh/public.refresh bind sources
-   # resolve to "$deploy_dir":
-   #   GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
-   #     -f docker-compose.broker.yml -f docker-compose.dev.yml config
-   GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
-     -f docker-compose.broker.yml -f docker-compose.dev.yml up -d --no-build
    ```
 
-   That is the development channel. Without the broker checkout, `Dockerfile.dev` takes its client
-   from a published image instead (`--build-arg GCB_CLIENT_IMAGE=ghcr.io/code-vaults/gcb-client:<tag>`),
-   and `GCB_IMAGE` can name a published broker; its config and key still come from the
-   deployment directory.
-   A long-lived deployment does not build at all: it runs the pinned images from
-   `docker-compose.prod.yml` — see `pnpm deploy:prod` below.
+   `.env` is gitignored, so it is safe to keep the deployment's values there:
 
-   The copy is the base; `docker-compose.broker.yml` defines the credential broker
-   (its config, key, `user.refresh` and, for public reads, `public.refresh` come from the
-   deployment directory, `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise; see the
-   broker's own README). **A fresh checkout without that directory**
-   can still deploy: run `gcb init`/`gcb authorize` (`--public` for the public-read OAuth App)
-   there once, or drop the broker file and supervise the
-   broker on the host — the file's own header says how. The channel overlay picks the
-   images (`:dev` here;
-   `docker-compose.prod.yml` is the pinned production pair). **Running the broker in
-   its container is the recommended shape** — one definition, one lifecycle with the
-   deployment, and the socket in a host-only directory
-   (`~/.local/state/idsh-host/gcb-socket`, unless `GCB_SOCKET_DIR` says otherwise) that
-   `gcb` mounts read-write and `dsh` mounts read-only. A host-supervised
-   broker is still supported: drop the broker file — and with it the IPv6 network
-   settings it carries — **bind-mount its host-only socket directory read-only into the
-   container** (`- ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro`)
-   and set `GIT_BROKER_SOCKET` to the path **inside the container**
-   (`/run/git-broker/broker.sock`), not the host's. Keep that directory outside the
-   checkout and every dsh-writable mount; `entrypoint.sh` runs `gcb setup` only when
-   that path exists.
+   ```dotenv
+   UID=1000
+   GID=1000
+   IDSH_IMAGE=ghcr.io/devockr/idsh:<version-or-sha>
+   GCB_IMAGE=ghcr.io/code-vaults/gcb-host:<version-or-sha>
+   GCB_SOCKET_DIR=/home/you/.local/state/idsh-host/gcb-socket
+   # GCB_DEPLOY_DIR=/home/you/.broker-host  # only when not using the default
+   ```
 
-   This command is the **dev channel**, which is why its broker image is inline: a
-   long-lived deployment pins both images in `.env` instead (`IDSH_IMAGE` and
-   `GCB_IMAGE`, see `docker-compose.prod.yml`), and that pin must not be mistaken
-   for the dev channel's image. `pnpm deploy:dev` passes
-   `code-vaults/gcb-host:dev` only when `GCB_IMAGE` is unset — an exported value
-   wins, so `unset GCB_IMAGE` (or set it to the dev image) if the shell carries a
-   production pin.
+   `UID` and `GID` are the host user's ids (Compose forwards them to `PUID`/`PGID`). Pin both images
+   to immutable tags as the release publishes; production never uses `:latest`. `GCB_SOCKET_DIR` and
+   `GCB_DEPLOY_DIR` must name the same directories the host broker uses. Exported variables take
+   precedence over `.env` and `COMPOSE_ENV_FILES`: keep the targets consistent and do not leave
+   stale values.
 
-   `docker-compose.yml` itself is gitignored: it is the copy that carries your
-   own hostnames, LAN addresses and proxy settings, which do not belong in a
-   published repository.
+3. Initialize the credential broker and authorize it once:
 
-   The template mounts only dsh's own state; add what you want (see Ports and volumes).
+   ```sh
+   gcb init --mode sidecar --dir "$deploy_dir" ...
+   gcb authorize
+   ```
 
-3. Grab the one-time token from the logs:
+   The broker's own README documents `init`, `authorize` and the public-read flow. After
+   `gcb authorize`, add the `user.refresh` and `user.refresh.lock` mounts from the header of
+   `docker-compose.broker.yml` to the `gcb` service in your gitignored `docker-compose.yml`. For
+   public reads, create `$deploy_dir/public.refresh` and `$deploy_dir/public.refresh.lock` and add
+   their mounts from the same header. The generated config, key and token stay in `$deploy_dir` and
+   are mounted by `docker-compose.broker.yml`.
+
+4. Check the rendered bind sources, then start the deployment:
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker-compose.broker.yml \
+     -f docker-compose.prod.yml config
+   # Confirm both /run/git-broker bind sources resolve to "$GCB_SOCKET_DIR" and the
+   # user.refresh/public.refresh bind sources resolve to "$deploy_dir".
+   docker compose -f docker-compose.yml -f docker-compose.broker.yml \
+     -f docker-compose.prod.yml up -d --no-build
+   ```
+
+   The `config` output shows the effective bind sources and environment; check it before
+   recreating, especially after changing a directory. With Node.js and pnpm installed,
+   `pnpm deploy:prod` performs the pull, recreate and verification for you; see
+   [`DEVELOPMENT.md`](./DEVELOPMENT.md).
+
+   A host-supervised broker is supported instead of the containerized one: drop
+   `docker-compose.broker.yml` (and with it `dsh`'s `depends_on` entry and IPv6 network settings),
+   mount the host-only socket directory read-only into `dsh` at `/run/git-broker`, and set
+   `GIT_BROKER_SOCKET=/run/git-broker/broker.sock`. See the broker README and the header of
+   `docker-compose.broker.yml`.
+
+5. Read the one-time token from the logs and open the UI:
 
    ```sh
    docker compose logs dsh
    # dsh web: http://<the address it bound>:3080/?token=...
-   #   take the token from that line; the address in it is the one inside the container,
-   #   so open it through the published port as in the next step (`--public-url` replaces
-   #   the address when set, and then the logged URL is the one to open)
+   # take the token from that line; the address in it is the one inside the container,
+   # so open it through the published port below (`--public-url` replaces the address when set)
    ```
 
-4. Open it on the Docker host (the port is published on `15080`, on loopback):
-
-   ```
-   http://127.0.0.1:15080/?token=<token>
-   ```
-
-   It answers on the host only: the template binds the published port to `127.0.0.1`, so reach it
-   from a browser on that machine or through a reverse proxy there. Publishing it on every interface
-   is the one-line change described under Ports and volumes.
+   Open `http://127.0.0.1:15080/?token=<token>` on the Docker host. The template publishes the port
+   on loopback only; widen it or put a reverse proxy in front as described under
+   [Ports and volumes](#ports-and-volumes) and [Notes](#notes).
 
 The entrypoint decides what the server binds: it hands dsh this container's own address, which is
 the address a published port forwards to — a listener on `127.0.0.1` _inside_ the container cannot
@@ -196,7 +154,9 @@ UI's Plugins page, or dropping it from `dsh.profile.bundles` — therefore no lo
 server to loopback; `DSH_BIND_HOST` is what does that. Nothing is uninstalled either way, since a
 package the image declares is put back on the next start.
 
-The token rotates on every restart.
+The DeepSeek API key is **not** an environment variable: add it in the web UI's settings once the
+container is up. It is kept in the state directory, so it survives a rebuild and never reaches the
+image or the process environment. The UI token rotates on every restart.
 
 ## Configuration
 
@@ -214,13 +174,17 @@ Environment variables (see `docker-compose.example.yml`):
 | `GIT_BROKER_SOCKET`                                     | Path of the host credential broker's socket inside the container; when it is a mounted socket, git asks the broker at push time instead of holding a token here                                            | —                                 |
 | `GIT_BROKER_REQUIRE`                                    | `1` makes the helper fail closed instead of falling back to another credential helper                                                                                                                      | —                                 |
 
+Deployment and Compose variables: `IDSH_IMAGE` and `GCB_IMAGE` choose the channel images, and
+`GCB_DEPLOY_DIR` and `GCB_SOCKET_DIR` name the broker's host directories. See
+[Getting started](#getting-started) and [`packages/host-broker/README.md`](/packages/host-broker/README.md).
+
 At boot the registry is written into `~/.npmrc`, `~/.yarnrc` and `~/.yarnrc.yml` (corepack
 and node-gyp mirrors follow), not into the environment — so a project that pins its own
 registry still wins. `NPM_CONFIG_REGISTRY` and `YARN_NPM_REGISTRY_SERVER` are therefore
 **not read**; drop them from old compose files. Variables with no default are passed through
 by name, so an unset one stays unset rather than becoming empty.
 
-Ports and volumes:
+## Ports and volumes
 
 - `127.0.0.1:15080:3080` — host port `15080` → dsh's internal web server (`3080`), bound to
   loopback so only a reverse proxy on the host reaches it. Widen it to `15080:3080` to publish the
@@ -265,12 +229,11 @@ of the container:
 So the container holds no GitHub credential at rest, and a host-side allowlist change controls
 **future** issuance rather than sweeping every token already in flight — one that was minted stays
 usable at GitHub until it expires, about an hour, which is the broker's own documented window. The
-App's permissions say what a push may touch. `gcb setup` writes the deployment user's `~/.gitconfig` and the helper's own socket/CA
-files — configuration, never a credential.
-
-The image ships the client, not a wrapper for every other tool: what an agent uses is `gcb pr`,
-`gcb gh`, `gcb logs` and `gcb run`, which talk to the same socket, so the API calls it chooses to
-make do not need a second credential either.
+App's permissions say what a push may touch. `gcb setup` writes the deployment user's `~/.gitconfig`
+and the helper's own socket/CA files — configuration, never a credential. The image ships the
+client, not a wrapper for every other tool: what an agent uses is `gcb pr`, `gcb gh`, `gcb logs` and
+`gcb run`, which talk to the same socket, so the API calls it chooses to make do not need a second
+credential either.
 
 ### What it does not do
 
@@ -294,7 +257,10 @@ volumes:
 Keep that directory outside the checkout and every dsh-writable mount: source-root approval checks
 refuse a socket inside the checkout, and the startup check cannot inspect bind mounts. The broker
 overlay supplies this mount and `GIT_BROKER_SOCKET` for the containerized broker; add them to your
-own compose file only when the broker is supervised on the host.
+own compose file only when the broker is supervised on the host. `GCB_SOCKET_DIR` must stay
+consistent between the shell, Compose's active environment file and the host broker; see
+[`packages/host-broker/README.md`](/packages/host-broker/README.md) for host config, `host.layout`,
+socket permissions and the full migration procedure.
 
 Source-root dev builds require an approving review from a repository owner, member or collaborator
 on the PR's current head, read through the host-side gcb socket (`--gcb-socket`); main-root builds
@@ -309,170 +275,67 @@ actions:
       - owner/repo
 ```
 
-Both the socket daemon and `gcb host` must run a gcb build that supports the field; an older
-process accepts the config but ignores it. See the credential broker's README for the policy and
-its tests.
+Both the socket daemon and `gcb host` must run a gcb build that supports the field; an older process
+accepts the config but ignores it. See the credential broker's README for the policy and its tests.
 
 The socket is owned by the broker's user and is not world-writable, so `PUID`/`PGID` must be the
 uid/gid the broker runs as — a directory ACL does not help, since access is checked on the socket
 itself.
 
 A recreate through the broker verifies what it created. Success needs compose to exit zero, the
-container it created to be `running` with `health=healthy`, and — when the operation knows it —
-that container to run the image it was supposed to: the built `:dev`, the current `:dev`, or a
-rollback's target. A non-zero compose is a failure even if a container looks fine. On failure it restores the image that was running — the recorded one only
-when nothing was — with `deploy.main` using the image recorded before its own build. One case is
-deliberately left alone: when compose fails but the container is unchanged and healthy, nothing is
-restored, because the image already running is the one a rescue would use — a tag-and-up could only
-reproduce the same container. The compose file therefore has to declare a health check —
-`docker-compose.example.yml` carries the one this deployment uses (curl, the address dsh bound,
-`--noproxy`, and 200/401/3xx accepted — a 5xx is not an answer that proves it is up). A container with no health status at
-all counts as failed, and the reason is written to the broker's `compose.log`.
+container it created to be `running` with `health=healthy`, and — when the operation knows it — that
+container to run the image it was supposed to: the built `:dev`, the current `:dev`, or a
+rollback's target. A non-zero compose is a failure even if a container looks fine. On failure it
+restores the image that was running — the recorded one only when nothing was — with `deploy.main`
+using the image recorded before its own build. One case is deliberately left alone: when compose
+fails but the container is unchanged and healthy, nothing is restored, because the image already
+running is the one a rescue would use — a tag-and-up could only reproduce the same container. The
+compose file therefore has to declare a health check — `docker-compose.example.yml` carries the one
+this deployment uses (curl, the address dsh bound, `--noproxy`, and 200/401/3xx accepted — a 5xx is
+not an answer that proves it is up). A container with no health status at all counts as failed, and
+the reason is written to the broker's `compose.log`.
 
-`docker exec -u app dsh gcb probe --repo owner/repo` answers the
-broker's decision — exit 0 allowed, 1 denied, 3 unreachable — with the credential reduced to a
-fingerprint, so its output is safe to share.
+`docker exec -u app dsh gcb probe --repo owner/repo` answers the broker's decision — exit 0 allowed,
+1 denied, 3 unreachable — with the credential reduced to a fingerprint, so its output is safe to
+share. `gcb setup` also rewrites `git@github.com:` remotes to https **inside the container only** —
+the host's ssh workflow is untouched — so a deployment that mounts its own ssh key loses the ssh
+remote form there.
 
-`gcb setup` also rewrites `git@github.com:` remotes to https **inside the container only** — the
-host's ssh workflow is untouched — so a deployment that mounts its own ssh key loses the ssh remote
-form there.
-
-For development, the dev image carries the broker's **local** client build
-(`code-vaults/gcb-client:dev`, built from that checkout), and `docker-compose.broker.yml` defines the
-broker as the `gcb` service (its image comes from `GCB_IMAGE`: `code-vaults/gcb-host:dev` from that
-checkout here, or a pinned `sha-<commit>`/`<version>` for a long-lived deployment). The socket lives
-in a host-only directory (`${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}`) that `gcb`
-mounts read-write and `dsh` mounts read-only at `/run/git-broker`. Keep it outside the checkout and
-every dsh-writable mount, and dedicated to the socket: dsh mounts the whole directory read-only.
-Create it by hand with `install -d -m 700` using a literal path or a `GCB_SOCKET_DIR` exported in
-the shell (shell expansion does not read `.env`; a `.env` entry only feeds Compose); keep it
-writable only by the owner, not
-group- or world-writable. Every parent path component must also be host-controlled—owned by the
-gcb user or root, and not group- or world-writable unless it is a sticky directory such as
-`/tmp` that already contains the owned socket directory; a missing component beneath a group- or
-world-writable parent is refused—so no other host user can rename the directory and replace the
-socket. Keep the whole path
-outside every dsh-writable mount. The pre-flight refuses to remove the
-deployment when the socket or log directory is missing. The shared overlay's socket name is always
-`broker.sock`, because the gcb sidecar binds `/run/git-broker/broker.sock`. Point the host broker's
-`--gcb-socket` (or `gcb.socket` in the host config) at `<GCB_SOCKET_DIR>/broker.sock`; broker-driven
-Compose calls then set `GCB_SOCKET_DIR` to that directory. A manual Compose call must export the
-same directory as `GCB_SOCKET_DIR` in its shell, even when it is the default
-(`$HOME/.local/state/idsh-host/gcb-socket`); exported values take precedence over `.env` and
-`COMPOSE_ENV_FILES`. Keep that target in `.env` (or the active `COMPOSE_ENV_FILES` file) or export
-it before every later deployment command; do not leave a stale value. When the host broker is started with
-`--gcb-socket`, it
-refuses a directory holding anything other than the socket named by that flag,
-an entry of that name that is not a socket, a directory or parent owned by another user, or
-group- or world-writable permissions on the directory or a non-sticky parent, or a missing
-component beneath a group- or world-writable parent; it cannot inspect Compose mounts, so a
-Compose-only deployment must keep the directory dedicated itself.
-
-A host config (`idsh-host --config <file>`, YAML) may supply the broker options; with it,
-`host.layout` previews and `host.layout.apply` writes the comment-preserving `gcb.socket` edit and
-creates the directory `0700`, keeping the effective socket filename: the `--gcb-socket` filename
-when that flag is set, otherwise `gcb.socket`, otherwise `broker.sock`; remove or update an
-overriding `--gcb-socket` flag, restart the
-broker so it loads the config, and recreate `dsh` and `gcb` together. Before a manual recreate after
-`host.layout.apply`, run `docker compose config` with the same `-f` files and exported environment
-as the recreate and confirm both `/run/git-broker` bind sources resolve to the edited directory;
-container health alone does not detect a wrong mount. The manual steps below remain for deployments
-without a host config.
-
-Moving broker options from flags into `--config` also means container image rollback is not host
-startup rollback: keep or reconstruct the old flag-based `idsh-host` unit, and match
-`GCB_SOCKET_DIR` to the old socket directory before downgrading.
-
-Moving the socket directory is a migration. Choose the target directory (the default is
-`$HOME/.local/state/idsh-host/gcb-socket`), export it as `GCB_SOCKET_DIR` in the shell for the
-migration commands (shell expansion does not read `.env`), and create it with
-`install -d -m 700 "$GCB_SOCKET_DIR"`, owned and writable only by the user gcb runs as, with every
-parent component host-controlled and outside every dsh-writable mount. Update or remove any
-`GCB_SOCKET_DIR` in `.env` or the active `COMPOSE_ENV_FILES` file so it holds the target, or export
-the target before every later deployment command; do not leave a stale value. Restart it with the
-new `--gcb-socket`, then recreate `dsh` and `gcb` together with the same exported value. Before a
-manual recreate, run `docker compose config` with the same `-f` files and exported environment as
-that recreate, and confirm both `/run/git-broker` bind sources resolve to that directory; container
-health alone does not detect a wrong mount. Broker-driven Compose derives `GCB_SOCKET_DIR` from the
-configured socket and sets it itself. Keep the host socket path within the Unix-socket pathname limit
-(about 107 bytes). In the dev channel run `deploy.recreate` (it merges `docker-compose.dev.yml` and
-recreates the whole project); keep `GCB_IMAGE` set in the broker's environment or `.env`
-(`code-vaults/gcb-host:dev` from that checkout), or Compose cannot resolve the gcb image. In
-production recreate the full project with `docker-compose.prod.yml`
-— `pnpm deploy:prod` recreates only `dsh`, and `deploy.recreate` always merges the dev overlay and
-runs `:dev`:
-
-```sh
-# Export GCB_SOCKET_DIR to the socket directory (even when it is the default) before this command,
-# and keep that target in .env or export it before every later deployment command:
-env UID="$(id -u)" GID="$(id -g)" docker compose \
-  -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml config
-# Confirm both /run/git-broker bind sources resolve to "$GCB_SOCKET_DIR", then recreate:
-env UID="$(id -u)" GID="$(id -g)" docker compose \
-  -f docker-compose.yml -f docker-compose.broker.yml -f docker-compose.prod.yml \
-  up -d --no-build --force-recreate --remove-orphans
-```
-
-With a host-supervised broker (no `docker-compose.broker.yml` in the checkout), restart it with the
-new socket and recreate `dsh`; a custom socket basename is allowed there. Set `GIT_BROKER_SOCKET` to
-that same in-container path (for example `/run/git-broker/approval.sock`) before recreating `dsh`,
-or `gcb setup` will skip the missing socket. Never migrate with `gcb.update` or another
-service-filtered recreate: it leaves `dsh` and `gcb` on different socket directories. The broker
-refuses a `gcb.update` when the running `dsh` mounts a different directory at `/run/git-broker` or
-when its mount cannot be read, and a failed full recreate reports when the two containers ended up on
-different socket directories so the recreate can be rerun. If a full recreate fails or is interrupted after `gcb` moved, rerun it (or
-restore the old directory and topology); an image rollback does not move the socket directory back.
-One broker serves the host,
-so it replaces a standalone deployment rather than being added next to one; when the broker is
-supervised elsewhere, drop the service **and `dsh`'s `depends_on` entry** — compose refuses a
-dependency on a service that is not defined. `dsh` otherwise waits for the containerized broker's
-healthcheck (`service_healthy`) to see the socket before starting.
-
-## Releasing
-
-The companion packages under `packages/` are released with
-[changesets](.changeset/README.md). A pull request that changes one carries a changeset
-(`pnpm changeset`); merging it to `main` lets the [`Release`](.github/workflows/release.yml)
-workflow collect every pending changeset into one "Version Packages" pull request, and merging
-**that** publishes the bumped packages to npm. The `version` field in a package's manifest is an
-output of that flow, not something to edit by hand.
-
-What the images bake moves with that release: `pnpm run version` runs
-[`tools/sync-image-pins.mts`](tools/sync-image-pins.mts), so the version pull request bumps the
-`dsh plugin …` lines in `Dockerfile` to the versions it is releasing. The image keeps a version of its
-own in [`image/`](image/), a private package that only carries it, and a release that changes what
-the image bakes bumps it in one of its changesets — CI refuses a release where none does. When that
-version moves, the workflow builds the image and pushes it to `ghcr.io/devockr/idsh` and to
-`devockr/idsh` on Docker Hub as `:latest`, `:sha-<commit>` and `:<version>`, so a deployment can pull
-it instead of building. `pnpm deploy:prod` (`pnpm deploy:prod:dry` first) deploys the pins from
-[`docker-compose.prod.yml`](docker-compose.prod.yml) — `IDSH_IMAGE` and `GCB_IMAGE`, read from
-the shell or the deployment's `.env` — pulling them and verifying the container it created runs
-that image and is healthy. It never builds: the image is the one a release published, and the
-published stage installs its plugins **strictly**, so it cannot exist while one of them is
-unpublished. Until they are, the path is `pnpm deploy:dev`, which builds from `packages/`. GHCR creates every new package **private**: it inherits the linked
-repository's _permissions_, not its visibility. So flip `idsh` to public once (package settings, then
-Danger Zone — it cannot be made private again), or pull with a token. Docker Hub needs neither: a
-repository there is public by default.
-
-The package page lists `unknown/unknown` rows beside `amd64` and `arm64`: those are the build's
-provenance and SBOM attestations, written into the same manifest list with no platform of their own.
-They are what lets a digest be traced back to the commit and workflow that produced it.
+For local development with the dev image and the broker's local client build, see
+[`DEVELOPMENT.md`](./DEVELOPMENT.md).
 
 ## Notes
 
-- **Runs as your host user** — the container starts as root, re-points its `app`
-  account to `PUID`/`PGID`, fixes ownership of the home skeleton (leaving bind
-  mounts alone), then drops privileges with `setpriv`. Files in the mounts are
-  owned by you, not a container uid.
-- **One-off commands** — `docker exec` lands as root; use `docker exec -u app …`
-  for a shell as the working user, or `docker exec dsh dsh …` for arbitrary dsh
-  invocations. Extra `docker run <image> <args>` are appended after dsh's web
-  flags, so they can't override `--profile web`.
-- **Sandbox** — dsh's file sandbox needs user namespaces or Landlock. On hosts without them (e.g. Synology's 4.4 kernel), either set `DSH_PERMISSION_MODE=danger-full-access`, or approve the `danger-full-access` escalation when prompted in the UI.
-  - **Plugins** — the image bakes a profile when it is built: dsh's own `web` template plus its companion packages — [`@idsh/remote-access`](packages/remote-access/), [`@idsh/privileged-ui`](packages/privileged-ui/) (the settings page over the LAN, which the image used to `sed` into dsh), [`@idsh/mobile`](packages/mobile/) (the touch CSS, Enter as a line break, and the home-screen icon) and [`@idsh/forge-gcb`](packages/forge-gcb/) (the change-request panel's GitHub provider, reading through the gcb socket instead of a container `gh`) — installed from npm by name (the dev image, what we run locally, bakes this checkout's `packages/` as `link:`s instead). The image also installs the official change-request bundle before those packages, because the gcb provider's patch disables its stock `forge-github` row. A deployment without a profile starts from that one; an existing profile keeps those packages at the version the image declares — compared by each package's own `package.json` — putting back anything missing, broken or below it, exactly as the image installed it (a link in the dev image, where a built checkout mounted at `/opt/dsh/packages` is what runs — edit, rebuild, restart; files otherwise). Anything at that version or above is left alone, which is where a pinned version or a fork lives, and a package is turned off by dropping it from the bundle list (the UI's Plugins page), not by uninstalling it. Plugins live in the `.dsh` mount and survive recreations.
-- **UI probe** — `node tools/dev/ui-probe.mts` boots a throwaway instance in an isolated `$DSH_HOME` and drives it with a real browser, so a client plugin's runtime behaviour can be checked without touching the live profile. It installs the plugin set the image baked — what a deployment gets — and `--install <pnpm-spec>` adds to or replaces that, which is how a checkout or a candidate package is probed; `--bare` starts from the shipped template alone, for narrowing down which plugin is at fault. It needs the `:dev` image — `pnpm dev` builds it from a checkout, and `docker-compose.dev.yml` carries the browser settings it reads, which needs Compose 2.24.4+ for its `!reset` tag — which is the one carrying the browser libraries; `--no-browser` skips the browser and checks the served boot graph instead.
-- **Remote exposure** — what reaches the UI is the address the entrypoint binds and the port you publish: a published port forwards to that address, and the bind also puts it into dsh's browser-trust fence. Put TLS and auth (or a VPN) in front unless that network is trusted; see [`@idsh/remote-access`](packages/remote-access/)'s README for what the package itself does.
-- **HTTPS reverse proxy** — if you front this with nginx, keep the `Host` header intact (`proxy_set_header Host $http_host;`) so the browser-trust fence passes, and add WebSocket upgrade headers.
+- **Runs as your host user** — the container starts as root, re-points its `app` account to
+  `PUID`/`PGID`, fixes ownership of the home skeleton (leaving bind mounts alone), then drops
+  privileges with `setpriv`. Files in the mounts are owned by you, not a container uid.
+- **One-off commands** — `docker exec` lands as root; use `docker exec -u app …` for a shell as the
+  working user, or `docker exec dsh dsh …` for arbitrary dsh invocations. Extra
+  `docker run <image> <args>` are appended after dsh's web flags, so they can't override
+  `--profile web`.
+- **Sandbox** — dsh's file sandbox needs user namespaces or Landlock. On hosts without them (e.g.
+  Synology's 4.4 kernel), either set `DSH_PERMISSION_MODE=danger-full-access`, or approve the
+  `danger-full-access` escalation when prompted in the UI.
+- **Plugins** — the image bakes a profile when it is built: dsh's own `web` template plus its
+  companion packages installed from npm by name — [`@idsh/remote-access`](packages/remote-access/),
+  [`@idsh/privileged-ui`](packages/privileged-ui/) (the settings page over the LAN),
+  [`@idsh/mobile`](packages/mobile/) and [`@idsh/forge-gcb`](packages/forge-gcb/) (the
+  change-request panel's GitHub provider, reading through the gcb socket instead of a container
+  `gh`). The image also installs the official change-request bundle before those packages. A
+  deployment without a profile starts from that one; an existing profile keeps those packages at the
+  version the image declares — compared by each package's own `package.json` — putting back anything
+  missing, broken or below it, exactly as the image installed it (a link in the dev image, where a
+  built checkout mounted at `/opt/dsh/packages` is what runs; files otherwise). Anything at that
+  version or above is left alone, which is where a pinned version or a fork lives. A package is
+  turned off by dropping it from the bundle list (the UI's Plugins page), not by uninstalling it.
+  Plugins live in the `.dsh` mount and survive recreations.
+- **Remote exposure** — what reaches the UI is the address the entrypoint binds and the port you
+  publish: a published port forwards to that address, and the bind also puts it into dsh's
+  browser-trust fence. Put TLS and auth (or a VPN) in front unless that network is trusted; see
+  [`@idsh/remote-access`](packages/remote-access/)'s README for what the package itself does.
+- **HTTPS reverse proxy** — if you front this with nginx, keep the `Host` header intact
+  (`proxy_set_header Host $http_host;`) so the browser-trust fence passes, and add WebSocket upgrade
+  headers.
 
 ## Sponsors and Backers
 
