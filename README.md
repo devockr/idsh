@@ -116,13 +116,15 @@ or a build's log there — a deployment that looks healthy until the first opera
 
    That is the development channel. Without the broker checkout, `Dockerfile.dev` takes its client
    from a published image instead (`--build-arg GCB_CLIENT_IMAGE=ghcr.io/code-vaults/gcb-client:<tag>`),
-   and `GCB_IMAGE` can name a published broker; its config/key still come from `~/.broker-host`.
+   and `GCB_IMAGE` can name a published broker; its config and key still come from the
+   deployment directory.
    A long-lived deployment does not build at all: it runs the pinned images from
    `docker-compose.prod.yml` — see `pnpm deploy:prod` below.
 
    The copy is the base; `docker-compose.broker.yml` defines the credential broker
-   (its config, key, `user.refresh` and, for public reads, `public.refresh` come from
-   `~/.broker-host`, see the broker's own README). **A fresh checkout without that directory**
+   (its config, key, `user.refresh` and, for public reads, `public.refresh` come from the
+   deployment directory, `~/.broker-host` unless `GCB_DEPLOY_DIR` says otherwise; see the
+   broker's own README). **A fresh checkout without that directory**
    can still deploy: run `gcb init`/`gcb authorize` (`--public` for the public-read OAuth App)
    there once, or drop the broker file and supervise the
    broker on the host — the file's own header says how. The channel overlay picks the
