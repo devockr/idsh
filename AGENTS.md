@@ -138,6 +138,9 @@ broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. 
 directory defaults to `~/.broker-host`; `--gcb-deploy-dir` or `gcb.deployDir` selects it for host
 operations, while Compose reads `GCB_DEPLOY_DIR` from its environment or `.env`/
 `COMPOSE_ENV_FILES` (environment values override `.env`); both must name the same directory.
+For broker-driven Compose, set it in the broker's environment before idsh-host starts or in
+Compose's active environment file without a stale inherited override; a shell export after
+startup does not reach the broker.
 Broker-driven Compose calls set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or
 `--gcb-socket`; a manual Compose command must export the same value in its shell, even when the
 socket directory is the default `$HOME/.local/state/idsh-host/gcb-socket`; exported variables take

@@ -225,8 +225,9 @@ request.
 
 `gcb.authorize` reads the token and lock from the broker's configured deployment directory
 (`--gcb-deploy-dir` / `gcb.deployDir`). Compose reads `GCB_DEPLOY_DIR` from its environment or
-`.env`/`COMPOSE_ENV_FILES` (environment values override `.env`), so keep that value on the same
-directory as the host setting; manual Compose commands still need the export in their shell.
+`.env`/`COMPOSE_ENV_FILES` (environment values override `.env`), so for broker-driven Compose set
+that value in the broker's environment before startup or in Compose's active environment file
+without a stale inherited override; manual Compose commands still need the export in their shell.
 
 ### Operation notes
 
