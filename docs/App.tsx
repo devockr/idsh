@@ -119,6 +119,10 @@ export const App = () => (
         element={changelog}
       />
       <Route
+        path="/packages/:name/README.md"
+        element={readme}
+      />
+      <Route
         path="/packages/:name"
         element={readme}
       />
