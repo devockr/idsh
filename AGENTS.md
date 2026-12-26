@@ -108,89 +108,47 @@ building the wrong image.
 `docker compose build` is the published image on its own — the one build that needs the plugins
 published.
 
-`Dockerfile.dev` takes the broker's client from `code-vaults/gcb-client:dev` instead of npm — the
-dev image is where a gcb change meets idsh, and a published version would only ever show the last
-release. The npm pin therefore lives in the **published stage**, not in `base`: `base` is the dev
-image's parent, and an install there made every gcb bump invalidate the dev image's apt layer — the
-ten-minute one — for a version dev never uses. A gcb-only change now needs `docker build -f
-Dockerfile.dev -t devockr/idsh:dev .` and nothing else. That build needs the broker's client image
-locally — `docker build --target client -t code-vaults/gcb-client:dev .` in the broker's checkout, or
-a published one through `--build-arg GCB_CLIENT_IMAGE=ghcr.io/code-vaults/gcb-client:<tag>` —
-and the broker service needs its image too
-(`docker build --target host -t code-vaults/gcb-host:dev .`), because `deploy:dev` now pre-flights
-every service the config names. The broker's definition lives in `docker-compose.broker.yml`, shared
-by both channels; `docker-compose.dev.yml` and `docker-compose.prod.yml` only pick `dsh`'s image
-(`:dev` from that checkout; a pinned `sha-<commit>`/`<version>` for the production channel), and
-`GCB_IMAGE` picks the broker's. **Containerised is the recommended shape**: one definition, one
-lifecycle with the deployment. It is one process per socket, so it replaces a standalone deployment
-rather than joining it — a host-supervised broker is still supported by dropping the overlay and
-`dsh`'s `depends_on` entry; that also drops the IPv6 `networks:` settings the overlay carries, so
-such a deployment keeps IPv4 or supplies its own. The socket directory is host-only,
-`~/.local/state/idsh-host/gcb-socket` unless `GCB_SOCKET_DIR` says otherwise, mounted read-only
-into `dsh` and read-write into `gcb`; it must contain only the socket (dsh mounts the whole
-directory read-only). When `--gcb-socket` is set, startup refuses another entry, or a non-socket
-entry with that name, a directory or parent owned by another user, or group- or world-writable
-permissions on the directory or a non-sticky parent, or a missing component beneath a group- or
-world-writable parent; it cannot inspect Compose's own bind mount.
-With the overlay the socket file
-is `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
-broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches. The deployment
-directory defaults to `~/.broker-host`; `--gcb-deploy-dir` or `gcb.deployDir` selects it for host
-operations, while Compose reads `GCB_DEPLOY_DIR` from its environment or `.env`/
-`COMPOSE_ENV_FILES` (environment values override `.env`); both must name the same directory.
-For broker-driven Compose, set it in the broker's environment before idsh-host starts or in
-Compose's active environment file without a stale inherited override; a shell export after
-startup does not reach the broker.
-Broker-driven Compose calls set `GCB_SOCKET_DIR` to the directory of the configured `gcb.socket` or
-`--gcb-socket`; a manual Compose command must export the same value in its shell, even when the
-socket directory is the default `$HOME/.local/state/idsh-host/gcb-socket`; exported variables take
-precedence over `.env` and `COMPOSE_ENV_FILES`. Keep those targets in `.env` (or the active
-`COMPOSE_ENV_FILES` file) or export them before every later deployment command; do not leave stale
-values.
-With a host config (`idsh-host --config <file>`, YAML), `host.layout` previews and
-`host.layout.apply` writes the comment-preserving `gcb.socket` edit and creates the directory
-`0700`, keeping the effective socket filename: the `--gcb-socket` filename when that flag is set,
-otherwise `gcb.socket`, otherwise `broker.sock`; explicit CLI flags override the file, so restart
-the broker without an overriding
-`--gcb-socket` flag to load the new config, then recreate `dsh` and `gcb` together. Before a manual
-recreate after `host.layout.apply`, run `docker compose config` with the same `-f` files and
-exported environment as the recreate and confirm both `/run/git-broker` bind sources resolve to the
-edited directory; container health alone does not detect a wrong mount. Without a host config, this
-manual migration applies. Moving the socket
-is a full migration. Choose the target directory (the default is
-`$HOME/.local/state/idsh-host/gcb-socket`), export it as `GCB_SOCKET_DIR` in the shell for the
-migration commands (shell expansion does not read `.env`), and create it with
-`install -d -m 700 "$GCB_SOCKET_DIR"`; keep it owned and writable only by the user gcb runs as (not
-group- or world-writable), with every parent path component host-controlled and outside every
-dsh-writable mount. Set `GCB_SOCKET_DIR` in `.env` or the active `COMPOSE_ENV_FILES` file to the
-target, or export it before every later deployment command; do not leave a stale value. Restart it
-with the new `--gcb-socket`, and recreate `dsh` and `gcb` together from the channel's Compose files
-with the same exported value
-(`deploy.recreate` in dev; the full production project with `docker-compose.prod.yml` in
-production, since `pnpm deploy:prod` recreates only `dsh` and `deploy.recreate` merges the dev
-overlay); before a manual recreate, run `docker compose config` with the same `-f` files and exported
-environment as the recreate and confirm both `/run/git-broker` bind sources resolve to that
-directory, since health alone does not detect a wrong mount; in dev keep `GCB_IMAGE` set in the
-broker environment or `.env`
-(`code-vaults/gcb-host:dev` from that checkout) so Compose can resolve the gcb image. Keep the host
-socket path within the Unix-socket pathname limit (about 107 bytes). Never use a GCB-only
-`gcb.update` or a service-filtered recreate for a migration: `gcb.update` refuses when the running
-`dsh` mounts a different directory at `/run/git-broker` or when its mount cannot be read, and a failed
-full recreate reports when `dsh` and `gcb` ended up on different socket directories. If interrupted, rerun the full recreate
-or restore the old topology, since image rollback does not move the socket directory.
-Source-root approval checks do not trust this dsh-mounted socket: `idsh-host` takes an explicit
-`--gcb-socket` in a host-only directory that dsh can only mount read-only, and when `--checkout`
-is configured refuses a resolved path inside the deployment checkout. The startup check also
-refuses a socket directory with another entry, a non-socket entry with that name, or group- or
-world-writable permissions on the directory or a non-sticky parent, a directory or parent owned
-by another user, or a missing component beneath a group- or world-writable parent, but it cannot
-inspect bind mounts, so the socket must sit outside
-every dsh-writable mount.
-The deployment's gcb configuration must deny `pr:review` approve for the repository
-(nested YAML `actions` → `pr:review` → `denyApprove`, top-level or under `hosts.<host>`) on both
-the socket daemon and `gcb host`; otherwise an agent inside dsh can use a gcb person route to submit
-the approval this check trusts. Both processes must run a gcb build that supports the field; an
-older process accepts the config but ignores it.
+`Dockerfile.dev` takes the broker's client from `code-vaults/gcb-client:dev` instead of npm; the npm
+pin lives in the **published stage**, not `base`, so a gcb bump does not invalidate the dev base
+layer. A gcb-only change needs only `docker build -f Dockerfile.dev -t devockr/idsh:dev .`; that
+build needs `code-vaults/gcb-client:dev` (and `code-vaults/gcb-host:dev` for `deploy:dev`), built from
+the broker checkout as `DEVELOPMENT.md` describes. The broker definition lives in
+`docker-compose.broker.yml`; channel overlays pick only `dsh`'s image and `GCB_IMAGE` picks the
+broker's. **Containerised is the recommended shape** — one lifecycle with the deployment. It
+replaces a standalone broker rather than joining it: a host-supervised broker is still supported by
+dropping the overlay and `dsh`'s `depends_on` entry, which also drops the overlay's IPv6 networks,
+so that deployment keeps IPv4 or supplies its own.
+
+- **The socket directory is host-only and dedicated.** `~/.local/state/idsh-host/gcb-socket`
+  unless `GCB_SOCKET_DIR` says otherwise; mounted read-only into `dsh`, read-write into `gcb`. Keep
+  it outside the checkout and every dsh-writable mount, with every parent component host-controlled:
+  owned by the gcb user or root, and not group- or world-writable unless it is a sticky directory
+  that already contains the owned socket directory. With the overlay the socket is
+  `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised broker
+  may use another name when `GIT_BROKER_SOCKET` matches. When `--gcb-socket` is set, startup refuses
+  extra entries, a non-socket entry with that name, a directory/parent owned by neither the gcb user
+  nor root, group/world-writable directory or non-sticky parent permissions, or a missing component
+  beneath a group/world-writable parent; it cannot inspect Compose's own bind mount. Source-root
+  approval checks use the explicit host-side `--gcb-socket` and fail closed without it; main-root
+  builds do not need gcb.
+- **One socket directory, set consistently.** `GCB_SOCKET_DIR` and `GCB_DEPLOY_DIR` must name the
+  directories the host broker uses (`gcb.socket`/`gcb.deployDir` or flags). Broker-driven Compose
+  sets `GCB_SOCKET_DIR`; a manual Compose command must export it in its shell, even for the default,
+  and exported variables override `.env`/`COMPOSE_ENV_FILES`. Keep targets in `.env` or the active
+  env file, or export them before every later command; no stale values. Host config lives in
+  `idsh-host --config <file>` (YAML, see `packages/host-broker/README.md`); `host.layout` previews
+  and `host.layout.apply` edits `gcb.socket` comment-preserving and creates the directory `0700`,
+  keeping the effective socket filename. Explicit flags override the file; restart the broker
+  without an overriding flag, then recreate `dsh` and `gcb` together. Moving the socket is a full
+  migration: confirm both `/run/git-broker` bind sources in `docker compose config` with the
+  recreate's `-f` files and environment, recreate the full project (dev `deploy.recreate` with
+  `GCB_IMAGE`; production full `docker-compose.prod.yml`), never `gcb.update` or a service-filtered
+  recreate. A failed full recreate reports split socket directories; rerun or restore the old
+  topology, since image rollback does not move the socket directory.
+- **Approval policy.** The deployment's gcb configuration must deny `pr:review` approve for the
+  repository (nested YAML `actions` → `pr:review` → `denyApprove`, top-level or under
+  `hosts.<host>`) on both the socket daemon and `gcb host`; both must run a gcb build that supports
+  the field, or an agent inside dsh can submit the approval through a gcb person route.
 
 A cached layer once left a browser-dependency set inside `:latest` that the Dockerfile no longer
 declared. After an apt change, check the image instead of trusting the build; `--no-cache` when in
@@ -369,19 +327,21 @@ Observe the running thing; do not reason from source.
 
 ## Docs site
 
-- `pnpm docs:dev` / `pnpm docs:build` render `README.md`, `ROADMAP.md` and each package's
-  `CHANGELOG.md` as a small site (`docs/`, `index.html`, `vite.config.ts`). It has no content of
-  its own: the Markdown files are the source, and `dist/` is build output and gitignored.
-  `@vitejs/plugin-react` is used rather than the SWC one because `@swc/core` needs a build script,
-  which `allowBuilds` refuses.
+- `pnpm docs:dev` / `pnpm docs:build` render `README.md`, `DEVELOPMENT.md`, `ROADMAP.md` and each
+  package's `CHANGELOG.md` as a small site (`docs/`, `index.html`, `vite.config.ts`). It has no
+  content of its own: the Markdown files are the source, and `dist/` is build output and
+  gitignored. `@vitejs/plugin-react` is used rather than the SWC one because `@swc/core` needs a
+  build script, which `allowBuilds` refuses.
 
 ## Releasing and CI
 
 - **Every action is pinned to a full commit SHA with its release tag in a trailing comment**
   (`uses: actions/checkout@<sha> # v7.0.1`): a tag can be moved, a SHA cannot.
-- A change to a package under `packages/` needs a changeset (`.changeset/`). The `Release` workflow
-  folds those into one version PR and publishes it with `pnpm release` — `changeset publish`, which
-  runs each package's `prepack`, so the tarball it uploads always carries a fresh `lib/`.
+- A change to a package's behavior or published code under `packages/` needs a changeset
+  (`.changeset/`). A documentation-only update (for example a package README) does not need one. The
+  `Release` workflow folds changesets into one version PR and publishes it with `pnpm release` —
+  `changeset publish`, which runs each package's `prepack`, so the tarball it uploads always carries
+  a fresh `lib/`.
 - **pnpm is pinned once, in `packageManager`**, which `pnpm/action-setup` reads — no `version:`
   in a workflow. `Dockerfile`'s `npm install -g pnpm@…` carries the same number and Renovate keeps
   both current; the dev image's Corepack pin rides the same manager. It also gives
@@ -452,22 +412,6 @@ Observe the running thing; do not reason from source.
 
 ## The plan
 
-`ROADMAP.md` is the plan for the next version, and phase 1 is in progress: `packages/host-broker`
-holds the broker's first slice — the read sources (`log.tail`, `proc.read`, `proc.list`,
-`disk.usage`, `net.status`, `net.sockets`, `docker.ps`, `docker.inspect`, `docker.logs`, `container.file`, `service.status`) and the deploy
-operations (`deploy.status`, `deploy.log`, `deploy.versions`, `deploy.build` (whose `target: base`
-rebuilds `devockr/idsh:base` from main),
-`deploy.main`, `deploy.recreate`, `deploy.rollback`, and `host.layout`/`host.layout.apply` for the
-YAML host config) — plus `run`, the one operation that takes an
-argv: a declared, read-only binary, its flags and positional shape checked against the declaration,
-`dryRun` answering the verdict first — `broker.status`/`broker.update`, so the
-broker can replace itself under its supervisor, and `gcb.update`, which fetches the credential
-broker's checkout from origin and detaches at its tip, optionally pins and restarts the host-supervised broker to the same commit
-(`--gcb-host`), rebuilds and recreates only the named service (one or more compose files) — plus
-the client image when `--gcb-client-image` names one (a tag equal to the broker image is refused;
-rebuilding idsh's dev image from that client is `deploy.build` + `deploy.recreate`, not this
-operation; the client is built first, and a later failure attempts to restore the tag the service ran when one was recorded) — and probes it through the deployment's client; `target` limits an update to one half, for the retry
-after a two-phase failure; `gcb.allow` edits one allowlist entry through the staged host CLI's typed
-`config allow` — and `gcb.authorize` runs the credential broker's device flow on the host, under gcb's `user.refresh.lock`, streaming the code into a job log; `public: true` runs the public-read OAuth App flow under `public.refresh.lock` to replace `public.refresh` — and `packages/host-ops` turns that table into dsh tools, asking the person first for any operation the table marks `confirm`. A change that
-implements one updates that file, `README.md` and this one in the same pull request — the next
-session reads the repository, not the private notes the plan came from.
+`ROADMAP.md` is the design and plan; `packages/host-broker/README.md` documents the operation table.
+A change that implements or alters an operation updates `ROADMAP.md`, `README.md` and this file in
+the same pull request — the next session reads the repository, not private notes.
