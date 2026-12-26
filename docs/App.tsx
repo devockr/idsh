@@ -103,10 +103,6 @@ export const App = () => (
         element={agents}
       />
       <Route
-        path="/README.md"
-        element={readme}
-      />
-      <Route
         path="/CHANGELOG.md"
         element={changelog}
       />

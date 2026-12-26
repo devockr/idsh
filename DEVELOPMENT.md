@@ -1,7 +1,7 @@
 # Developing idsh
 
 This guide is for working on idsh itself. For deploying idsh with the published images, start with
-[README.md](./README.md); for the repository's hard-won invariants, read [AGENTS.md](./AGENTS.md).
+[README.md](.); for the repository's hard-won invariants, read [AGENTS.md](./AGENTS.md).
 
 ## Requirements
 
@@ -85,8 +85,7 @@ docker build -f Dockerfile.dev \
 
 The dev channel's Compose overlay (`docker-compose.dev.yml`) selects `devockr/idsh:dev`, refuses to
 pull, and resets the base file's `build:` stanza. Configure the deployment and broker as described
-in
-[README.md](./README.md) and the broker's own README, then start the dev channel:
+in [README.md](.) and the broker's own README, then start the dev channel:
 
 ```sh
 GCB_IMAGE=code-vaults/gcb-host:dev docker compose -f docker-compose.yml \
