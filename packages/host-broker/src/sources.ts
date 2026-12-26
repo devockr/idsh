@@ -2593,7 +2593,7 @@ async function authorizeBroker(
     }
   }
   const lock = path.join(deployDir, `${tokenName}.lock`)
-  const lockState = await stat(lock).catch(() => null)
+  const lockState = await lstat(lock).catch(() => null)
   if (lockState === null || !lockState.isDirectory()) {
     throw new BrokerFault(
       'unavailable',

@@ -6577,6 +6577,21 @@ process.stdout.write('Open https://github.com/login/device and enter: TEST-CODE\
       /^gcb\.authorize: .*public\.refresh\.lock.*missing or not a directory/u,
     )
 
+    const realLock = path.join(deployDir, 'real-public-lock')
+    await mkdir(realLock)
+    await symlink(realLock, path.join(deployDir, 'public.refresh.lock'), 'dir')
+    const linkedLock = await rig.connection.request({
+      op: 'gcb.authorize',
+      args: { public: true, log: 'linked-lock' },
+    })
+    assert.equal(linkedLock.ok, false)
+    assert.equal(linkedLock.error?.code, 'unavailable')
+    assert.match(
+      linkedLock.error?.message ?? '',
+      /^gcb\.authorize: .*public\.refresh\.lock.*missing or not a directory/u,
+    )
+    await unlink(path.join(deployDir, 'public.refresh.lock'))
+
     await mkdir(path.join(deployDir, 'public.refresh.lock'))
     await writeFile(path.join(deployDir, 'public.refresh'), '', { mode: 0o600 })
     const publicAnswer = await rig.connection.request({
