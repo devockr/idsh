@@ -1,5 +1,58 @@
 # @idsh/host-broker
 
+## 0.7.0
+
+### Minor Changes
+
+- [#183](https://github.com/devockr/idsh/pull/183) [`f60a014`](https://github.com/devockr/idsh/commit/f60a014cc5cd22d8df61743b8ea0639cbb477899) Thanks [@JounQin](https://github.com/JounQin)! - Build a complete dev image from a PR's root surface when the person chooses the source root: build the source Dockerfile's base into a temporary tag, build `:dev` from it, and remove the temporary tag while leaving `:base` on main. The confirmation names that the source's Dockerfile/entrypoint/tools run as root in the deployed container, the broker requires an explicit `rootIncludesBase` acknowledgement so an older plugin's legacy confirmation cannot trigger a base rebuild, and only a PR with a human approval on its current head is allowed. Approval is read through an explicit host-side gcb socket outside the deployment checkout (`--gcb-socket`), using each reviewer's latest review and the checkout's origin; the gcb action result, timeout and truncation are checked before trusting its output. The temporary base is labelled for the next image sweep, and the result reports cleanup failures.
+
+- [#216](https://github.com/devockr/idsh/pull/216) [`2268c2f`](https://github.com/devockr/idsh/commit/2268c2f8069e440b08b203b514514f9a1b6f1f9d) Thanks [@JounQin](https://github.com/JounQin)! - `gcb.authorize` accepts `public: true` to run the public-read OAuth App device flow, replacing
+  `public.refresh` under its own lock, and the confirmation names that distinct token.
+
+- [#197](https://github.com/devockr/idsh/pull/197) [`e8f7f88`](https://github.com/devockr/idsh/commit/e8f7f88d82a654c77e7891c4774e9752141f8430) Thanks [@JounQin](https://github.com/JounQin)! - Add `deploy.image`, the read-only preview for `deploy.recreate` and `deploy.rollback`: it reports the image id and dev build provenance labels (`idsh.source-sha`, `idsh.main-sha`, `idsh.root`), resolves a recoverable pending rollback journal without writing it, and pins the image for the confirmation. A recreate or rollback carrying that preview identity refuses to start if `:dev` or the recorded rollback target moved before execution. The check covers the broker's deployment lock; host-side builds moving `:dev` after validation are outside that guarantee and are documented in the README.
+
+- [#174](https://github.com/devockr/idsh/pull/174) [`1b88218`](https://github.com/devockr/idsh/commit/1b88218c068abb9b692cd73073e8a63d2b1c14c7) Thanks [@JounQin](https://github.com/JounQin)! - Report root-surface changes when the requested source differs from `main` on those files: the `deploy.source` preview carries them as bounded structured data with a preview identity, pinned source/main commits, and omitted counts, and the `deploy.build` confirmation lets the person choose main's root or the PR source's root for that dev preview while base/published builds keep main's. Distinguish dev root files from other root files in the source context, surface a truncated preview and restate the other-root warning from structured data, bind the root choice to the preview identity, reject symlinked control files and missing `Dockerfile.dev`, make the default replacement exact, and report both sides of root-file renames.
+
+### Patch Changes
+
+- [#196](https://github.com/devockr/idsh/pull/196) [`e8d6ded`](https://github.com/devockr/idsh/commit/e8d6deddfee455af14183e22c813286f470c4348) Thanks [@JounQin](https://github.com/JounQin)! - When a build's audit line cannot be written, report the current `:dev`/`:base` tag state and leave the tag in place instead of leaving it silently staged; failed builds report their current tag state too, so the state survives a concurrent audit failure.
+
+- [#207](https://github.com/devockr/idsh/pull/207) [`e720849`](https://github.com/devockr/idsh/commit/e72084930a941826f0e2d853df1994f7e23989c1) Thanks [@JounQin](https://github.com/JounQin)! - Add `container.file`, a read-only operation that reads one file inside the deployment container
+  with the same identity dsh runs as (PUID/PGID, supplementary groups cleared, including root when
+  PUID=0), with no shell or arbitrary exec, clearing inherited `NODE_OPTIONS` before the root helper
+  starts. It accepts only an
+  absolute path, resolves and reads it in one fixed in-container helper, refuses process- and
+  kernel-state targets and non-regular files, enforces the read deadline in the container,
+  preserves a UTF-8 byte-order mark, and bounds the output, validating the returned UTF-8 prefix and
+  reporting truncation when bytes exceed the cap.
+
+- [#194](https://github.com/devockr/idsh/pull/194) [`729c4d1`](https://github.com/devockr/idsh/commit/729c4d1034e75c4a40657c57bf977cac725bad88) Thanks [@JounQin](https://github.com/JounQin)! - Release expired legacy preview root inventories while keeping the expiry marker.
+
+- [#204](https://github.com/devockr/idsh/pull/204) [`0f06c92`](https://github.com/devockr/idsh/commit/0f06c92dd75f7545c4d570fb67913c3e5821957e) Thanks [@JounQin](https://github.com/JounQin)! - Require source-root approval checks to use an explicit host-side gcb socket (`--gcb-socket`), fail closed when it cannot be resolved, and refuse a path inside the deployment checkout; keep the socket outside every dsh-writable mount (the check cannot inspect bind mounts) and fail source-root builds closed when the option is absent. The containerized broker now puts its socket in a host-only directory (`GCB_SOCKET_DIR`, default `~/.local/state/idsh-host/gcb-socket`) that `gcb` mounts read-write and `dsh` mounts read-only, so recreate and rollback keep the protected socket. Keep the directory dedicated to the socket, create it owner-only (`install -d -m 700`), configure it independently through `GCB_SOCKET_DIR` in `.env` or the environment, and refuse a group- or world-writable directory, another entry, or a non-socket entry with the configured name when `--gcb-socket` is configured. Also refuse a socket path whose socket directory or any parent is owned by another user or is group- or world-writable (sticky parents are accepted only when the socket directory already exists), keeping every path component host-controlled and outside dsh-writable mounts; move the socket only by creating the new directory, restarting the host broker, and recreating `dsh` and `gcb` together from the channel's Compose files.
+
+- [#209](https://github.com/devockr/idsh/pull/209) [`0f72ca5`](https://github.com/devockr/idsh/commit/0f72ca5dff17c8bfba029032d0f3649b6a3ede4d) Thanks [@JounQin](https://github.com/JounQin)! - Give `gcb.update`'s detached checkout the same 60-second transfer budget as the fetch and include both transfers in the operation deadline, so a partial clone that lazily fetches during checkout does not fail at the default 10-second command timeout.
+
+- [#210](https://github.com/devockr/idsh/pull/210) [`c068ae6`](https://github.com/devockr/idsh/commit/c068ae69b86ef8d721f964686d18163f3504c308) Thanks [@JounQin](https://github.com/JounQin)! - Refuse a GCB-only `gcb.update` when the running `dsh` mounts a different host directory at
+  `/run/git-broker` or its mount cannot be read; a failed full recreate now reports when `dsh` and
+  `gcb` ended up on different socket directories.
+
+- [#187](https://github.com/devockr/idsh/pull/187) [`b0927eb`](https://github.com/devockr/idsh/commit/b0927eb3f4f727cc20a1bd413b371b3fe5ff3f38) Thanks [@JounQin](https://github.com/JounQin)! - Validate that the checkout origin is a GitHub repository before looking up PR approval, bound gcb approval replies and lookup waits, preserve origin-lookup timeouts, and keep build container-ID files on the host side before cleanup.
+
+- [#211](https://github.com/devockr/idsh/pull/211) [`2acca80`](https://github.com/devockr/idsh/commit/2acca807fb52903b9fd0a2a83bca10f05c6ecc03) Thanks [@JounQin](https://github.com/JounQin)! - Add a comment-preserving YAML host config (`--config`), with `host.layout` preview and
+  `host.layout.apply` operations that validate a host-only gcb socket directory and atomically
+  update the config while keeping comments and modes. Broker-driven Compose calls use the
+  configured gcb socket directory for `GCB_SOCKET_DIR`.
+
+- [#193](https://github.com/devockr/idsh/pull/193) [`ebdf088`](https://github.com/devockr/idsh/commit/ebdf088ba598a0a3963038a64fb3546154044f67) Thanks [@JounQin](https://github.com/JounQin)! - Journal pending rollback targets before a dev build and reconcile them on the next dev build, recreate or rollback after restart, closing the crash window between tagging `:dev` and writing the final rollback record; bind the journal to a build-attempt label and stop operations on journal read/removal failures. One state directory belongs to one broker socket.
+
+- [#188](https://github.com/devockr/idsh/pull/188) [`8a80b45`](https://github.com/devockr/idsh/commit/8a80b455c4e2db373881533e7e36b1cb596891ab) Thanks [@JounQin](https://github.com/JounQin)! - Write the explicit rollback target only after a dev build has tagged `:dev`, atomically via a temporary file, and report a write failure as a build note; failed or interrupted builds leave the previous target intact, and a failed record update skips the image sweep so the surviving target is retained. `deploy.main` passes the pre-build image directly to recreate recovery.
+
+- [#198](https://github.com/devockr/idsh/pull/198) [`4b9be85`](https://github.com/devockr/idsh/commit/4b9be85541c451b1bc6bc7e89efd40591bff4eff) Thanks [@JounQin](https://github.com/JounQin)! - Snapshot the approved root surface outside the writable build clone and restore it after the source-controlled package scripts run and before Docker reads the recipe; resolve `deploy.source` root changes in an isolated temporary clone (using the checkout's origin URL, with relative local paths resolved against the checkout, and the global gcb Git configuration, and clearing inherited Git repository/object-location variables) so preview fetches do not write into the deployment checkout.
+
+- [#192](https://github.com/devockr/idsh/pull/192) [`93c634b`](https://github.com/devockr/idsh/commit/93c634bc4d00dd181aee4ed8a3b4c2bcd82ec066) Thanks [@JounQin](https://github.com/JounQin)! - Split orphaned build-worker verification and removal budgets so slow name inspections cannot consume the time reserved for removal; document the source-root runtime, cache and confirmation limits.
+
+- [#190](https://github.com/devockr/idsh/pull/190) [`e8b146a`](https://github.com/devockr/idsh/commit/e8b146a3400ff41e965a75afd4bbd4cdeb4108e0) Thanks [@JounQin](https://github.com/JounQin)! - Label package-build workers with a stable broker owner derived from the state directory and socket path and give them broker-generated names, and attempt to remove orphaned workers for that owner before the next dev build with a bounded cleanup budget, targeting only containers carrying both labels and the generated name.
+
 ## 0.6.2
 
 ### Patch Changes
