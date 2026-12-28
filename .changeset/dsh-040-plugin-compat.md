@@ -2,7 +2,7 @@
 "@idsh/forge-gcb": patch
 "@idsh/host-ops": patch
 "@idsh/image": patch
-"@idsh/mobile": patch
+"@idsh/mobile": minor
 "@idsh/privileged-ui": patch
 ---
 
