@@ -60,6 +60,16 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   the host's credential broker at push time, and nothing in this container holds a token. Without
   the mount the setup is skipped and the deployment behaves as before — no helper, no credentials,
   no surprise.
+- **GitHub login stays through the broker.** `@idsh/remote-access` authenticates browsers by
+  calling the host broker's `webAuth` operations (`webAuth.status`, `webAuth.begin`,
+  `webAuth.callback`) over the host socket; the OAuth client secret and `allowedUsers` live only in
+  the host config (`webAuth.github`), never in the dsh container. The callback URL is derived in the
+  plugin from dsh's advertised public URL (`DSH_PUBLIC_URL` / `--public-url`, otherwise the listener
+  origin, keeping any mount prefix) and passed to `webAuth.begin`; the broker validates it and uses
+  it for the token exchange. `begin`/`callback` are offered
+  only when login is configured; `?token=` and `dsh-auth-` cookies stay working as emergency access.
+  Changing the webAuth operations or config requires updating `ROADMAP.md`,
+  `packages/host-broker/README.md` and `packages/remote-access/README.md` together.
 - **The forge panel reads through the broker too.** `@idsh/forge-gcb` replaces the stock
   `forge-github` provider: its bundle patch must follow the official forge bundle layer in
   `dsh.profile.bundles`, and the image installs that bundle before the idsh packages. An existing

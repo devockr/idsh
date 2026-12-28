@@ -199,6 +199,22 @@ A real sandbox would need a different uid, a read-only view of the host and a us
 on the kernels these NAS-style deployments run, that is a project of its own. So "let the agent
 run anything" has no safe version, and the tiers are the honest decomposition of it.
 
+### GitHub login for remote access
+
+`@idsh/remote-access` gates browser page navigation behind a GitHub login admitted through
+`connection:authentication`, so HTTP pages, API calls and WebSocket upgrades share one Peer. The
+host broker owns the OAuth app configuration (`webAuth.github` in the host config: `clientId`,
+`clientSecret` or `clientSecretPath`, and the `allowedUsers` allowlist). The dsh
+container never holds the client secret: the plugin asks the broker over the host socket for
+`webAuth.status`, `webAuth.begin` and `webAuth.callback`, and the broker consumes the one-time
+state and checks the GitHub login against `allowedUsers`. `webAuth.status` is always listed;
+`begin` and `callback` stay hidden unless login is configured. Emergency `?token=` access and the
+token plugin's `dsh-auth-` cookies are not intercepted. The callback URL is not host configuration:
+the plugin derives it from dsh's advertised public URL (`DSH_PUBLIC_URL` / `--public-url`, otherwise
+the listener origin), keeps any mount prefix, and passes it with `webAuth.begin`; the broker
+validates it and uses the same URL for the token exchange. Without `webAuth.github`, the plugin's
+login routes fail closed and dsh's token flow remains the only audience.
+
 ## Deploying through the same channel
 
 Removing the container's SSH keys removes the only way a phone can ask for a deployment. The

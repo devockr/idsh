@@ -17,14 +17,14 @@
 
 ## Packages
 
-| Package                                          | Description                                                                   | Version                                                                                                           |
-| ------------------------------------------------ | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [`@idsh/mobile`](/packages/mobile)               | Touch CSS, Enter as a line break, and the home-screen icon                    | [![npm](https://img.shields.io/npm/v/@idsh/mobile.svg)](https://www.npmjs.com/package/@idsh/mobile)               |
-| [`@idsh/privileged-ui`](/packages/privileged-ui) | The settings page and DeepSeek account sign-in over a non-loopback origin     | [![npm](https://img.shields.io/npm/v/@idsh/privileged-ui.svg)](https://www.npmjs.com/package/@idsh/privileged-ui) |
-| [`@idsh/remote-access`](/packages/remote-access) | Keeps the UI's multiplexed WebSocket alive across a stalled connection        | [![npm](https://img.shields.io/npm/v/@idsh/remote-access.svg)](https://www.npmjs.com/package/@idsh/remote-access) |
-| [`@idsh/host-broker`](/packages/host-broker)     | The host side of `@idsh/host-ops`: a typed, audited socket (not a dsh plugin) | [![npm](https://img.shields.io/npm/v/@idsh/host-broker.svg)](https://www.npmjs.com/package/@idsh/host-broker)     |
-| [`@idsh/host-ops`](/packages/host-ops)           | The dsh tools that ask the host broker over a unix socket                     | [![npm](https://img.shields.io/npm/v/@idsh/host-ops.svg)](https://www.npmjs.com/package/@idsh/host-ops)           |
-| [`@idsh/forge-gcb`](/packages/forge-gcb)         | The dsh GitHub forge provider backed by gcb, without gh in the container      | [![npm](https://img.shields.io/npm/v/@idsh/forge-gcb.svg)](https://www.npmjs.com/package/@idsh/forge-gcb)         |
+| Package                                          | Description                                                                     | Version                                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [`@idsh/mobile`](/packages/mobile)               | Touch CSS, Enter as a line break, and the home-screen icon                      | [![npm](https://img.shields.io/npm/v/@idsh/mobile.svg)](https://www.npmjs.com/package/@idsh/mobile)               |
+| [`@idsh/privileged-ui`](/packages/privileged-ui) | The settings page and DeepSeek account sign-in over a non-loopback origin       | [![npm](https://img.shields.io/npm/v/@idsh/privileged-ui.svg)](https://www.npmjs.com/package/@idsh/privileged-ui) |
+| [`@idsh/remote-access`](/packages/remote-access) | Remote access: binds an address, keeps the mux alive, and requires GitHub login | [![npm](https://img.shields.io/npm/v/@idsh/remote-access.svg)](https://www.npmjs.com/package/@idsh/remote-access) |
+| [`@idsh/host-broker`](/packages/host-broker)     | The host side of `@idsh/host-ops`: a typed, audited socket (not a dsh plugin)   | [![npm](https://img.shields.io/npm/v/@idsh/host-broker.svg)](https://www.npmjs.com/package/@idsh/host-broker)     |
+| [`@idsh/host-ops`](/packages/host-ops)           | The dsh tools that ask the host broker over a unix socket                       | [![npm](https://img.shields.io/npm/v/@idsh/host-ops.svg)](https://www.npmjs.com/package/@idsh/host-ops)           |
+| [`@idsh/forge-gcb`](/packages/forge-gcb)         | The dsh GitHub forge provider backed by gcb, without gh in the container        | [![npm](https://img.shields.io/npm/v/@idsh/forge-gcb.svg)](https://www.npmjs.com/package/@idsh/forge-gcb)         |
 
 ## Documentation
 
@@ -150,7 +150,12 @@ once the port is published; read [`@idsh/remote-access`](packages/remote-access/
 before exposing it.
 
 The image also bakes that package into a fresh profile, where its live job is the UI's multiplexed
-WebSocket: it raises the heartbeat interval so the connection survives a stall. Its `0.0.0.0`
+WebSocket: it raises the heartbeat interval so the connection survives a stall. It can additionally
+require a GitHub login: configure `webAuth.github` (OAuth client id/secret and the `allowedUsers`
+list such as `[JounQin]`) in the host broker's config; the broker keeps the secret and the
+allowlist, `@idsh/remote-access` derives the callback URL from `DSH_PUBLIC_URL` (or the listener
+origin) and verifies the browser through it. See the
+[host-broker](packages/host-broker/) and [remote-access](packages/remote-access/) READMEs. Its `0.0.0.0`
 fallback for the bind is unreachable, because the entrypoint already defines the address and
 0.2.1-alpha.2 and later refuse the wildcard wherever it comes from. Disabling the package — the
 UI's Plugins page, or dropping it from `dsh.profile.bundles` — therefore no longer returns the
