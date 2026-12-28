@@ -11,7 +11,17 @@
  * the package imports no dsh code and declares no dependencies.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import net from 'node:net'
+import type { Duplex } from 'node:stream'
+
+import type { Context } from '@deepseek-ai/cordis'
+import type {
+  AuthenticationProvider,
+  ConnectionTrustRequest,
+  PeerScope,
+} from '@deepseek-ai/dsh-client-connection'
+import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 
 /** Stable plugin name. */
 export const name = '@idsh/remote-access'
@@ -85,97 +95,14 @@ interface ResolvedConfig {
   readonly sessionDays: number
 }
 
-type RequestHeaders = Headers | Readonly<Record<string, string | readonly string[] | undefined>>
-
-/** The request fields the connection authentication contract carries. */
-export interface AuthRequest {
-  readonly headers: RequestHeaders
-  readonly signal?: AbortSignal
-  readonly socket?: { readonly destroyed?: boolean }
-}
-
-/** The admitted credential identity a login session owns. */
-export interface PeerScope {
-  readonly id: string
-  readonly signal: AbortSignal
-  dispose(): Promise<void>
-}
-
-/** The Web server surface this plugin uses. */
-export interface WebServer {
-  readonly protocol?: string
-  register(route: {
-    readonly kind: 'exact'
-    readonly path: string
-    readonly auth: 'anonymous'
-    readonly handler: (
-      request: HttpRequest,
-      response: HttpResponse,
-      peer?: PeerScope,
-    ) => void | Promise<void>
-  }): () => void
-}
-
-/** The Web app surface this plugin uses to announce its public address. */
-export interface WebApp {
-  getAdvertisedUrl(): string
-}
-
-/** The connection service surface this plugin uses. */
-export interface Connection {
-  readonly authentication: {
-    register(provider: {
-      authenticate(request: AuthRequest): PeerScope | undefined
-    }): () => void | Promise<void>
-  }
-  createPeer(options: { readonly principal: { readonly kind: 'owner' } }): PeerScope
-}
-
-/** Minimal request/response shapes, so this package avoids importing dsh's HTTP types. */
-export interface HttpRequest {
-  readonly method?: string
-  readonly url?: string
-  readonly headers: RequestHeaders
-}
-
-export interface HttpResponse {
-  writeHead(statusCode: number, headers?: Record<string, string | readonly string[]>): unknown
-  end(chunk?: string): unknown
-}
-
-export interface UpgradeSocket {
-  once(event: 'close', listener: () => void): unknown
-  destroy(): unknown
-}
-
-type RequestListener = (
-  request: HttpRequest,
-  response: HttpResponse,
-  next: () => Promise<void>,
-) => void | Promise<void>
-
-type UpgradeListener = (
-  request: HttpRequest,
-  socket: UpgradeSocket,
-  head: Buffer,
-  peer: PeerScope | undefined,
-  next: () => Promise<void>,
-) => void | Promise<void>
-
-/** The slice of a Cordis context this plugin needs. */
-export interface HostContext {
-  readonly webServer: WebServer
-  readonly webApp: WebApp
-  readonly connection: Connection
-  readonly logger?: { warn(message: string): void }
-  readonly effect: (run: () => (() => void | Promise<void>) | void, label?: string) => void
-  on(event: 'webserver/request', listener: RequestListener): void
-  on(event: 'webserver/upgrade', listener: UpgradeListener): void
-}
-
 interface HostAnswer {
   readonly text: string
   readonly data?: unknown
+}
+
+/** Only the advertised-URL getter is read from `webApp`, without depending on the Web bundle. */
+interface WebApp {
+  getAdvertisedUrl(): string
 }
 
 interface Session {
@@ -183,7 +110,7 @@ interface Session {
   readonly login: string
   readonly peer: PeerScope
   readonly expiresAt: number
-  readonly upgrades: Set<UpgradeSocket>
+  readonly upgrades: Set<Duplex>
 }
 
 interface HeadersLike {
@@ -198,7 +125,10 @@ function isHeadersLike(value: unknown): value is HeadersLike {
   )
 }
 
-function headerValues(headers: RequestHeaders, headerName: string): readonly string[] {
+function headerValues(
+  headers: ConnectionTrustRequest['headers'],
+  headerName: string,
+): readonly string[] {
   if (isHeadersLike(headers)) {
     const value = headers.get(headerName)
     return value === null ? [] : [value]
@@ -211,7 +141,10 @@ function headerValues(headers: RequestHeaders, headerName: string): readonly str
   return typeof value === 'string' ? [value] : value
 }
 
-function cookieValue(headers: RequestHeaders, cookieName: string): string | undefined {
+function cookieValue(
+  headers: ConnectionTrustRequest['headers'],
+  cookieName: string,
+): string | undefined {
   for (const field of headerValues(headers, 'cookie')) {
     for (const part of field.split(';')) {
       const trimmed = part.trim()
@@ -235,7 +168,7 @@ function cookieValue(headers: RequestHeaders, cookieName: string): string | unde
   return undefined
 }
 
-function hasAuthCookie(headers: RequestHeaders): boolean {
+function hasAuthCookie(headers: ConnectionTrustRequest['headers']): boolean {
   for (const field of headerValues(headers, 'cookie')) {
     for (const part of field.split(';')) {
       const trimmed = part.trim()
@@ -305,7 +238,7 @@ function safeNext(value: string | null | undefined): string | undefined {
   return `${url.pathname}${url.search}${url.hash}`
 }
 
-function requestUrl(request: HttpRequest): URL | undefined {
+function requestUrl(request: IncomingMessage): URL | undefined {
   try {
     return new URL(request.url ?? '/', 'http://dsh.invalid')
   } catch {
@@ -367,8 +300,9 @@ interface PublicBase {
   readonly secure: boolean
 }
 
-function advertisedBase(ctx: HostContext): PublicBase {
-  const advertised = ctx.webApp.getAdvertisedUrl()
+function advertisedBase(ctx: Context): PublicBase {
+  const webApp = ctx.get('webApp') as WebApp
+  const advertised = webApp.getAdvertisedUrl()
   const base = advertised.endsWith('/') ? advertised : `${advertised}/`
   const parsed = new URL(base)
   const prefix = parsed.pathname.replace(/\/+$/u, '')
@@ -508,16 +442,13 @@ function callHost(
   })
 }
 
-function loginResponseHeaders(
-  extra: Record<string, string | readonly string[]> = {},
-): Record<string, string | readonly string[]> {
+function loginResponseHeaders(): Record<string, string> {
   return {
     'content-type': HTML_TYPE,
     'cache-control': NO_STORE,
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
     'referrer-policy': 'no-referrer',
-    ...extra,
   }
 }
 
@@ -550,11 +481,10 @@ ${hidden}
 }
 
 /** Register the GitHub login routes, session registry and host status polling. */
-export async function apply(ctx: HostContext, config: Config = {}): Promise<void> {
+export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const resolved = resolveConfig(config)
-  const logger = ctx.logger
   const warn = (message: string): void => {
-    logger?.warn(message)
+    ctx.logger.warn(message)
   }
   const sessions = new Map<string, Session>()
   const byPeer = new Map<PeerScope, Session>()
@@ -589,7 +519,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     await Promise.all([...sessions.values()].map(session => endSession(session, true)))
   }
 
-  const liveSession = (request: AuthRequest): Session | undefined => {
+  const liveSession = (request: ConnectionTrustRequest): Session | undefined => {
     const id = cookieValue(request.headers, SESSION_COOKIE)
     if (id === undefined) {
       return undefined
@@ -670,22 +600,22 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   }
 
   const redirect = (
-    response: HttpResponse,
+    response: ServerResponse,
     location: string,
     cookies: readonly string[] = [],
   ): void => {
-    const headers: Record<string, string | readonly string[]> = {
+    const headers: Record<string, string | string[]> = {
       location,
       'cache-control': NO_STORE,
     }
     if (cookies.length > 0) {
-      headers['set-cookie'] = cookies
+      headers['set-cookie'] = [...cookies]
     }
     response.writeHead(HTTP_FOUND, headers)
     response.end()
   }
 
-  const sendText = (response: HttpResponse, status: number, body: string): void => {
+  const sendText = (response: ServerResponse, status: number, body: string): void => {
     response.writeHead(status, {
       'content-type': 'text/plain; charset=utf-8',
       'cache-control': NO_STORE,
@@ -712,7 +642,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   const loginError = (base: PublicBase, code: string, next: string): string =>
     `${publicPath(base, LOGIN_PATH)}?error=${encodeURIComponent(code)}&next=${encodeURIComponent(next)}`
 
-  const handleLogin = (request: HttpRequest, response: HttpResponse): void => {
+  const handleLogin: WebRoute['handler'] = (request, response): void => {
     if (!active) {
       sendText(response, HTTP_NOT_FOUND, 'Not Found')
       return
@@ -733,7 +663,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     )
   }
 
-  const handleBegin = async (request: HttpRequest, response: HttpResponse): Promise<void> => {
+  const handleBegin: WebRoute['handler'] = async (request, response): Promise<void> => {
     if (!active) {
       sendText(response, HTTP_NOT_FOUND, 'Not Found')
       return
@@ -790,7 +720,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     ])
   }
 
-  const handleCallback = async (request: HttpRequest, response: HttpResponse): Promise<void> => {
+  const handleCallback: WebRoute['handler'] = async (request, response): Promise<void> => {
     if (!active) {
       sendText(response, HTTP_NOT_FOUND, 'Not Found')
       return
@@ -881,7 +811,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     ])
   }
 
-  const handleLogout = async (request: HttpRequest, response: HttpResponse): Promise<void> => {
+  const handleLogout: WebRoute['handler'] = async (request, response): Promise<void> => {
     if (request.method !== 'POST') {
       response.writeHead(HTTP_METHOD_NOT_ALLOWED, { allow: 'POST' })
       response.end()
@@ -902,7 +832,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   // Unauthenticated page navigation is sent to the login page instead of an empty 401. API,
   // WebSocket and asset requests are left to dsh's own admission, and the token plugin's own
   // cookie or `/?token=` exchange is never intercepted, so emergency token access still works.
-  const shouldRedirectToLogin = (request: HttpRequest): boolean => {
+  const shouldRedirectToLogin = (request: IncomingMessage): boolean => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return false
     }
@@ -923,7 +853,11 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     return !hasAuthCookie(request.headers)
   }
 
-  const requestListener: RequestListener = async (request, response, next) => {
+  const requestListener = async (
+    request: IncomingMessage,
+    response: ServerResponse,
+    next: () => Promise<void>,
+  ): Promise<void> => {
     if (!active || !shouldRedirectToLogin(request)) {
       await next()
       return
@@ -938,7 +872,13 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     redirect(response, `${publicPath(base, LOGIN_PATH)}?next=${encodeURIComponent(target)}`)
   }
 
-  const upgradeListener: UpgradeListener = async (request, socket, head, peer, next) => {
+  const upgradeListener = async (
+    request: IncomingMessage,
+    socket: Duplex,
+    head: Buffer,
+    peer: PeerScope | undefined,
+    next: () => Promise<void>,
+  ): Promise<void> => {
     void request
     void head
     if (peer !== undefined) {
@@ -1002,16 +942,15 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
           handler: handleLogout,
         }),
       )
-      disposers.push(
-        ctx.connection.authentication.register({
-          authenticate(request) {
-            if (!active) {
-              return undefined
-            }
-            return liveSession(request)?.peer
-          },
-        }),
-      )
+      const provider: AuthenticationProvider = {
+        authenticate(request) {
+          if (!active) {
+            return undefined
+          }
+          return liveSession(request)?.peer
+        },
+      }
+      disposers.push(ctx.connection.authentication.register(provider))
     } catch (error) {
       disposeRoutes()
       throw error

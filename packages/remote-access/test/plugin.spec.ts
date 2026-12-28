@@ -5,14 +5,14 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, test as runTest } from 'node:test'
 
-import {
-  apply,
-  type AuthRequest,
-  type HostContext,
-  type HttpResponse,
-  type PeerScope,
-  type UpgradeSocket,
-} from '../src/index.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import type {
+  AuthenticationProvider,
+  ConnectionTrustRequest,
+  PeerScope,
+} from '@deepseek-ai/dsh-client-connection'
+
+import { apply } from '../src/index.ts'
 
 const roots: string[] = []
 after(async () => {
@@ -28,7 +28,7 @@ const REVOKE_WAIT_MS = 3000
 interface RouteRequest {
   method?: string
   url?: string
-  headers: AuthRequest['headers']
+  headers: ConnectionTrustRequest['headers']
 }
 
 type RouteHandler = (request: RouteRequest, response: FakeResponse) => void | Promise<void>
@@ -160,7 +160,7 @@ async function startFakeBroker(options: HostOptions = {}): Promise<FakeBroker> {
   }
 }
 
-class FakeResponse implements HttpResponse {
+class FakeResponse {
   status = 0
   headers: Record<string, string | readonly string[]> = {}
   body: string | undefined
@@ -184,20 +184,24 @@ class FakeResponse implements HttpResponse {
   }
 }
 
-interface FakePeer extends PeerScope {
+interface FakePeer {
   readonly id: string
   readonly controller: AbortController
+  readonly signal: AbortSignal
+  dispose(): Promise<void>
 }
 
-interface FakeSocket extends UpgradeSocket {
+interface FakeSocket {
   destroyed: boolean
   closeListeners: (() => void)[]
+  once(event: 'close', listener: () => void): void
+  destroy(): void
 }
 
 interface TestContext {
-  ctx: HostContext
+  ctx: Context
   routes: Map<string, RouteHandler>
-  providers: { authenticate(request: AuthRequest): PeerScope | undefined }[]
+  providers: AuthenticationProvider[]
   peers: FakePeer[]
   warnings: string[]
   requestListeners: RequestListener[]
@@ -219,7 +223,7 @@ function makeContext(
   advertisedUrl = protocol === 'https:' ? 'https://dsh.example.test/' : 'http://127.0.0.1:3080/',
 ): TestContext {
   const routes = new Map<string, RouteHandler>()
-  const providers: { authenticate(request: AuthRequest): PeerScope | undefined }[] = []
+  const providers: AuthenticationProvider[] = []
   const peers: FakePeer[] = []
   const warnings: string[] = []
   const requestListeners: RequestListener[] = []
@@ -243,11 +247,12 @@ function makeContext(
         return advertisedUrl
       },
     },
+    get(name: string): unknown {
+      return name === 'webApp' ? { getAdvertisedUrl: () => advertisedUrl } : undefined
+    },
     connection: {
       authentication: {
-        register(provider: {
-          authenticate(request: AuthRequest): PeerScope | undefined
-        }): () => void {
+        register(provider: AuthenticationProvider): () => void {
           providers.push(provider)
           return () => {
             const index = providers.indexOf(provider)
@@ -268,7 +273,7 @@ function makeContext(
           },
         }
         peers.push(peer)
-        return peer
+        return peer as unknown as PeerScope
       },
     },
     logger: {
@@ -292,7 +297,7 @@ function makeContext(
         upgradeListeners.push(listener as UpgradeListener)
       }
     },
-  } as HostContext
+  } as unknown as Context
   return {
     ctx,
     routes,
@@ -471,7 +476,7 @@ void runTest('GitHub login flow creates and revokes a Peer for an allowed accoun
     const callbackCall = broker.calls.find(call => call.op === 'webAuth.callback')
     assert.deepEqual(callbackCall?.args, { code: 'code-1', state: 'state-1' })
 
-    const authRequest: AuthRequest = {
+    const authRequest: ConnectionTrustRequest = {
       headers: { cookie: `dsh-github-session=${sessionId}` },
     }
     assert.equal(test.providers[0].authenticate(authRequest), test.peers[0])
@@ -483,7 +488,7 @@ void runTest('GitHub login flow creates and revokes a Peer for an allowed accoun
     })
     assert.equal(authenticated.passed, true)
 
-    const { socket } = test.emitUpgrade(test.peers[0])
+    const { socket } = test.emitUpgrade(test.peers[0] as unknown as PeerScope)
     assert.equal(socket.destroyed, false)
 
     const logout = await callRoute(test.routes, '/auth/logout', {
@@ -658,7 +663,9 @@ void runTest(
       })
       const sessionId = cookieFrom(callback, 'dsh-github-session')
       assert.ok(sessionId !== undefined)
-      const request: AuthRequest = { headers: { cookie: `dsh-github-session=${sessionId}` } }
+      const request: ConnectionTrustRequest = {
+        headers: { cookie: `dsh-github-session=${sessionId}` },
+      }
       assert.equal(test.providers[0].authenticate(request), test.peers[0])
       broker.status.enabled = false
       const started = Date.now()
