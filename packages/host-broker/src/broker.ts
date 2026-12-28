@@ -736,6 +736,9 @@ async function execute(
           ? `deploy.image:${request.args['for']}`
           : 'deploy.image:invalid'
         : (definition?.name ?? UNKNOWN_BUCKET)
+  if (definition?.precheck !== undefined) {
+    definition.precheck(request.args, context)
+  }
   if (!limiter.take(bucket, started)) {
     throw new BrokerFault(
       'too-many-requests',

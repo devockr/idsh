@@ -48,6 +48,7 @@ type UpgradeListener = (
 interface HostOptions {
   enabled?: boolean
   beginError?: string
+  callbackError?: { code: string; message: string }
   login?: string
   allowed?: boolean
   callbackBlock?: Promise<void>
@@ -122,20 +123,29 @@ async function startFakeBroker(options: HostOptions = {}): Promise<FakeBroker> {
             )
           }
         } else if (request.op === 'webAuth.callback') {
-          const reply = (): void => {
-            const data = { login: status.login, allowed: status.allowed }
+          if (options.callbackError === undefined) {
+            const reply = (): void => {
+              const data = { login: status.login, allowed: status.allowed }
+              socket.write(
+                `${JSON.stringify({
+                  ok: true,
+                  result: JSON.stringify(data),
+                  data,
+                })}\n`,
+              )
+            }
+            if (options.callbackBlock === undefined) {
+              reply()
+            } else {
+              void options.callbackBlock.then(reply)
+            }
+          } else {
             socket.write(
               `${JSON.stringify({
-                ok: true,
-                result: JSON.stringify(data),
-                data,
+                ok: false,
+                error: options.callbackError,
               })}\n`,
             )
-          }
-          if (options.callbackBlock === undefined) {
-            reply()
-          } else {
-            void options.callbackBlock.then(reply)
           }
         } else {
           socket.write(
@@ -708,6 +718,104 @@ void runTest('a failed begin answers with a login error instead of an open redir
     await broker.close()
   }
 })
+
+void runTest(
+  'a callback refused by the broker quota keeps the login state for a retry',
+  async () => {
+    const broker = await startFakeBroker({
+      callbackError: { code: 'too-many-requests', message: 'webAuth.callback is rate-limited' },
+    })
+    const test = makeContext()
+    await apply(test.ctx, { socketPath: broker.socketPath })
+    try {
+      const begin = await callRoute(test.routes, '/auth/github/login', {
+        method: 'GET',
+        url: '/auth/github/login?next=%2Fneeds%2Flogin',
+        headers: {},
+      })
+      const state = cookieFrom(begin, 'dsh-github-state')
+      assert.ok(state !== undefined)
+      const callback = await callRoute(test.routes, '/auth/github/callback', {
+        method: 'GET',
+        url: `/auth/github/callback?code=code-1&state=${state}`,
+        headers: {
+          cookie: `dsh-github-state=${state}; dsh-github-next=%2Fneeds%2Flogin`,
+        },
+      })
+      assert.equal(callback.status, HTTP_FOUND)
+      assert.equal(callback.headers['location'], '/auth/login?error=busy&next=%2Fneeds%2Flogin')
+      assert.equal(callback.cookies().length, 0)
+      assert.equal(test.peers.length, 0)
+      assert.match(test.warnings.join('\n'), /rate-limited/u)
+    } finally {
+      await test.cleanup()
+      await broker.close()
+    }
+  },
+)
+
+void runTest(
+  'a callback started before a disable and re-enable does not create a session',
+  async () => {
+    let releaseCallback!: () => void
+    const callbackBlock = new Promise<void>(resolve => {
+      releaseCallback = resolve
+    })
+    const broker = await startFakeBroker({ callbackBlock })
+    const test = makeContext()
+    await apply(test.ctx, { socketPath: broker.socketPath, refreshMs: 1000 })
+    try {
+      const begin = await callRoute(test.routes, '/auth/github/login', {
+        method: 'GET',
+        url: '/auth/github/login',
+        headers: {},
+      })
+      const state = cookieFrom(begin, 'dsh-github-state')
+      assert.ok(state !== undefined)
+      const callbackPromise = callRoute(test.routes, '/auth/github/callback', {
+        method: 'GET',
+        url: `/auth/github/callback?code=code-1&state=${state}`,
+        headers: { cookie: `dsh-github-state=${state}` },
+      })
+      const started = Date.now()
+      while (!broker.calls.some(call => call.op === 'webAuth.callback')) {
+        if (Date.now() - started > REVOKE_WAIT_MS) {
+          throw new Error('the callback never reached the host broker')
+        }
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      const waitForLogin = async (expected: number): Promise<void> => {
+        const waitStarted = Date.now()
+        while (Date.now() - waitStarted < REVOKE_WAIT_MS) {
+          const login = await callRoute(test.routes, '/auth/login', {
+            method: 'GET',
+            url: '/auth/login',
+            headers: {},
+          })
+          if (login.status === expected) {
+            return
+          }
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        throw new Error(`login route did not answer ${String(expected)} after the refresh`)
+      }
+      broker.status.enabled = false
+      await waitForLogin(HTTP_NOT_FOUND)
+      broker.status.enabled = true
+      await waitForLogin(HTTP_OK)
+      releaseCallback()
+      const callback = await callbackPromise
+      assert.equal(callback.status, HTTP_FOUND)
+      assert.equal(callback.headers['location'], '/auth/login?error=failed&next=%2F')
+      assert.equal(cookieFrom(callback, 'dsh-github-session'), undefined)
+      assert.equal(test.peers.length, 0)
+    } finally {
+      releaseCallback()
+      await test.cleanup()
+      await broker.close()
+    }
+  },
+)
 
 void runTest(
   'a callback that finishes after login is disabled does not create a session',

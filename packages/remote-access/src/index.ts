@@ -100,6 +100,17 @@ interface HostAnswer {
   readonly data?: unknown
 }
 
+/** A refusal from the host broker, keeping its code so a retryable limit is distinguishable. */
+class HostRefusal extends Error {
+  readonly code: string | undefined
+
+  constructor(message: string, code: string | undefined) {
+    super(message)
+    this.name = 'HostRefusal'
+    this.code = code
+  }
+}
+
 /** Only the advertised-URL getter is read from `webApp`, without depending on the Web bundle. */
 interface WebApp {
   getAdvertisedUrl(): string
@@ -421,11 +432,13 @@ function callHost(
       }
       const fault = parseObject(envelope['error'])
       const message = fault?.['message']
+      const code = fault?.['code']
       finish(
-        new Error(
+        new HostRefusal(
           typeof message === 'string' && message !== ''
             ? message
             : 'the host broker refused the request',
+          typeof code === 'string' && code !== '' ? code : undefined,
         ),
       )
     })
@@ -455,6 +468,7 @@ function loginResponseHeaders(): Record<string, string> {
 function loginPage(next: string, error: string | undefined, action: string): string {
   const messages: Record<string, string> = {
     denied: '已取消 GitHub 登录。',
+    busy: 'GitHub 登录请求过多，请稍后重试。',
     failed: 'GitHub 登录失败，请稍后重试。',
     'not-allowed': '该 GitHub 账号无权访问此实例。',
     state: '登录请求已过期，请重试。',
@@ -490,6 +504,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const byPeer = new Map<PeerScope, Session>()
   let active = false
   let disposed = false
+  let activation = 0
   let lastStatusWarning = ''
 
   const endSession = async (session: Session, disposePeer: boolean): Promise<void> => {
@@ -594,6 +609,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return
     }
     active = enabled
+    activation += 1
     if (!enabled) {
       await revokeAll()
     }
@@ -761,6 +777,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
     let login: string
     let allowed: boolean
+    const startedActivation = activation
     try {
       const answer = await callHost(
         resolved.socketPath,
@@ -781,15 +798,20 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       login = checkedLogin
       allowed = checkedAllowed
     } catch (error) {
+      const busy = error instanceof HostRefusal && error.code === 'too-many-requests'
       warn(`remote-access: GitHub login verification failed: ${errorMessage(error)}`)
-      redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))
+      redirect(
+        response,
+        loginError(base, busy ? 'busy' : 'failed', next),
+        busy ? [] : clearAuthCookies(base),
+      )
       return
     }
     if (!allowed) {
       redirect(response, loginError(base, 'not-allowed', next), clearAuthCookies(base))
       return
     }
-    if (!active || disposed) {
+    if (!active || disposed || activation !== startedActivation) {
       redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))
       return
     }

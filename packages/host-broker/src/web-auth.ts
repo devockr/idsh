@@ -148,6 +148,17 @@ export class WebAuthRuntime {
     return { url: url.toString(), state }
   }
 
+  /** Refuse an unknown or expired state without spending the one-time state. */
+  checkState(state: string): void {
+    const entry = this.pending.get(state)
+    if (entry === undefined) {
+      throw new BrokerFault('bad-argument', 'the GitHub login state is unknown; start again')
+    }
+    if (this.now() - entry.at > STATE_TTL_MS) {
+      throw new BrokerFault('bad-argument', 'the GitHub login state expired; start again')
+    }
+  }
+
   private async clientSecret(): Promise<string> {
     const secret = this.github.clientSecret
     if (secret !== undefined) {

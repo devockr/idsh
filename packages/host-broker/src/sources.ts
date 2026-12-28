@@ -167,6 +167,8 @@ export interface OpDefinition {
   readonly requires?: readonly (keyof OpContext)[]
   /** Extra availability rule for a shape `requires` cannot express, such as "one of two halves". */
   readonly available?: (ctx: OpContext) => boolean
+  /** Cheap validation that runs before the rate limiter, so an invalid request cannot spend a slot. */
+  readonly precheck?: (args: Record<string, unknown>, ctx: OpContext) => void
   run(args: Record<string, unknown>, ctx: OpContext): Promise<Execution | string>
 }
 
@@ -4569,6 +4571,14 @@ export const OPS: readonly OpDefinition[] = [
     summary: 'Redeem a GitHub OAuth code and state for the verified login and allowlist verdict.',
     requires: ['webAuth'],
     timeoutMs: 30_000,
+    precheck(args, ctx) {
+      const code = text(args, 'code', MAX_GITHUB_CODE_CHARS)
+      const state = text(args, 'state', MAX_GITHUB_STATE_CHARS)
+      if (code === undefined || code === '' || state === undefined || state === '') {
+        return
+      }
+      ctx.webAuth?.checkState(state)
+    },
     input: {
       type: 'object',
       properties: {

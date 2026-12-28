@@ -322,6 +322,44 @@ void test('webAuth operations report status and answer begin and callback throug
   }
 })
 
+void test('invalid webAuth callbacks do not spend the callback rate limit', async t => {
+  const fake = await host()
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) =>
+    String(input) === 'https://github.com/login/oauth/access_token'
+      ? Response.json({ access_token: 'token' })
+      : Response.json({ login: 'JounQin' }),
+  )
+  const broker = await startBroker({
+    socketPath: fake.socketPath,
+    auditPath: fake.auditPath,
+    logDir: fake.logDir,
+    procDir: fake.procDir,
+    webAuth: { github: baseGithub },
+    rateLimitPerMinute: 2,
+  })
+  try {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const rejected = await request(fake.socketPath, 'webAuth.callback', {
+        code: 'code-unknown',
+        state: 'unknown-state',
+      })
+      assert.equal(rejected.ok, false)
+      assert.equal(rejected.error?.code, 'bad-argument')
+    }
+    const begin = await request(fake.socketPath, 'webAuth.begin', { redirectUri: REDIRECT_URI })
+    assert.equal(begin.ok, true, JSON.stringify(begin.error))
+    const beginData = begin.data as { state: string }
+    const callback = await request(fake.socketPath, 'webAuth.callback', {
+      code: 'code-1',
+      state: beginData.state,
+    })
+    assert.equal(callback.ok, true, JSON.stringify(callback.error))
+    assert.deepEqual(callback.data, { login: 'JounQin', allowed: true })
+  } finally {
+    await broker.close()
+  }
+})
+
 void test('webAuth operations are hidden and status is disabled without host config', async () => {
   const fake = await host()
   const broker = await startBroker({
