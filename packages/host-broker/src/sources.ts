@@ -4575,7 +4575,7 @@ export const OPS: readonly OpDefinition[] = [
       const code = text(args, 'code', MAX_GITHUB_CODE_CHARS)
       const state = text(args, 'state', MAX_GITHUB_STATE_CHARS)
       if (code === undefined || code === '' || state === undefined || state === '') {
-        return
+        throw new BrokerFault('bad-argument', 'code and state are required')
       }
       ctx.webAuth?.checkState(state)
     },
