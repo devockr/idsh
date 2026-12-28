@@ -115,24 +115,20 @@ void test('webAuth config accepts GitHub settings and refuses unsafe or incomple
   }
 })
 
-void test('webAuth runtime begins a login and verifies the allowed GitHub login', async () => {
+void test('webAuth runtime begins a login and verifies the allowed GitHub login', async t => {
   const calls: { url: string; init?: RequestInit }[] = []
-  const runtime = createWebAuthRuntime(
-    { github: baseGithub },
-    {
-      fetch: async (input, init) => {
-        const url = String(input)
-        calls.push({ url, ...(init === undefined ? {} : { init }) })
-        if (url === 'https://github.com/login/oauth/access_token') {
-          return Response.json({ access_token: 'token-1', token_type: 'bearer', scope: '' })
-        }
-        if (url === 'https://api.github.com/user') {
-          return Response.json({ login: 'jounqin' })
-        }
-        throw new Error(`unexpected fetch ${url}`)
-      },
-    },
-  )
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input)
+    calls.push({ url, ...(init === undefined ? {} : { init }) })
+    if (url === 'https://github.com/login/oauth/access_token') {
+      return Response.json({ access_token: 'token-1', token_type: 'bearer', scope: '' })
+    }
+    if (url === 'https://api.github.com/user') {
+      return Response.json({ login: 'jounqin' })
+    }
+    throw new Error(`unexpected fetch ${url}`)
+  })
+  const runtime = createWebAuthRuntime({ github: baseGithub })
   const begin = runtime.begin(REDIRECT_URI)
   const url = new URL(begin.url)
   assert.equal(url.origin + url.pathname, 'https://github.com/login/oauth/authorize')
@@ -160,21 +156,17 @@ void test('webAuth runtime begins a login and verifies the allowed GitHub login'
   await assert.rejects(() => runtime.complete('code-1', begin.state), /state is unknown/u)
 })
 
-void test('webAuth runtime validates the callback URL and reuses it per login', async () => {
+void test('webAuth runtime validates the callback URL and reuses it per login', async t => {
   const seen: string[] = []
-  const runtime = createWebAuthRuntime(
-    { github: baseGithub },
-    {
-      fetch: async (input, init) => {
-        if (String(input) === 'https://github.com/login/oauth/access_token') {
-          const body = JSON.parse(String(init?.body)) as Record<string, unknown>
-          seen.push(String(body['redirect_uri']))
-          return Response.json({ access_token: 'token' })
-        }
-        return Response.json({ login: 'JounQin' })
-      },
-    },
-  )
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === 'https://github.com/login/oauth/access_token') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+      seen.push(String(body['redirect_uri']))
+      return Response.json({ access_token: 'token' })
+    }
+    return Response.json({ login: 'JounQin' })
+  })
+  const runtime = createWebAuthRuntime({ github: baseGithub })
   assert.throws(
     () => runtime.begin('http://nas.example.test/auth/github/callback'),
     /must use https/u,
@@ -207,76 +199,59 @@ void test('webAuth runtime validates the callback URL and reuses it per login', 
   ])
 })
 
-void test('webAuth runtime refuses a disallowed login, a bad token and an expired state', async () => {
+void test('webAuth runtime refuses a disallowed login, a bad token and an expired state', async t => {
   let now = START_TIME_MS
-  const runtime = createWebAuthRuntime(
-    { github: baseGithub },
-    {
-      now: () => now,
-      fetch: async input =>
-        String(input) === 'https://github.com/login/oauth/access_token'
-          ? Response.json({ access_token: 'token' })
-          : Response.json({ login: 'someone-else' }),
-    },
-  )
+  let response: (input: string | URL | Request) => Response = input =>
+    String(input) === 'https://github.com/login/oauth/access_token'
+      ? Response.json({ access_token: 'token' })
+      : Response.json({ login: 'someone-else' })
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => response(input))
+  const runtime = createWebAuthRuntime({ github: baseGithub }, { now: () => now })
   const first = runtime.begin(REDIRECT_URI)
   assert.deepEqual(await runtime.complete('code', first.state), {
     login: 'someone-else',
     allowed: false,
   })
 
-  const failing = createWebAuthRuntime(
-    { github: baseGithub },
-    {
-      fetch: async () =>
-        Response.json({
-          error: 'bad_verification_code',
-          error_description: 'The code passed is incorrect or expired.',
-        }),
-    },
-  )
+  response = () =>
+    Response.json({
+      error: 'bad_verification_code',
+      error_description: 'The code passed is incorrect or expired.',
+    })
+  const failing = createWebAuthRuntime({ github: baseGithub })
   const second = failing.begin(REDIRECT_URI)
   await assert.rejects(
     () => failing.complete('bad', second.state),
     /The code passed is incorrect or expired\./u,
   )
 
-  const expiring = createWebAuthRuntime(
-    { github: baseGithub },
-    {
-      now: () => now,
-      fetch: async () => new Response('not reached', { status: 500 }),
-    },
-  )
+  response = () => new Response('not reached', { status: 500 })
+  const expiring = createWebAuthRuntime({ github: baseGithub }, { now: () => now })
   const third = expiring.begin(REDIRECT_URI)
   now += EXPIRED_AFTER_MS
   await assert.rejects(() => expiring.complete('code', third.state), /expired/u)
 })
 
-void test('webAuth runtime reads the client secret from an absolute file', async () => {
+void test('webAuth runtime reads the client secret from an absolute file', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'idsh-webauth-secret-'))
   roots.push(dir)
   const secretPath = path.join(dir, 'secret')
   await writeFile(secretPath, 'file-secret\n')
   let seen: Record<string, unknown> | undefined
-  const runtime = createWebAuthRuntime(
-    {
-      github: {
-        clientId: baseGithub.clientId,
-        allowedUsers: baseGithub.allowedUsers,
-        clientSecretPath: secretPath,
-      },
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    if (String(input) === 'https://github.com/login/oauth/access_token') {
+      seen = JSON.parse(String(init?.body)) as Record<string, unknown>
+      return Response.json({ access_token: 'token' })
+    }
+    return Response.json({ login: 'jounqin' })
+  })
+  const runtime = createWebAuthRuntime({
+    github: {
+      clientId: baseGithub.clientId,
+      allowedUsers: baseGithub.allowedUsers,
+      clientSecretPath: secretPath,
     },
-    {
-      fetch: async (input, init) => {
-        if (String(input) === 'https://github.com/login/oauth/access_token') {
-          seen = JSON.parse(String(init?.body)) as Record<string, unknown>
-          return Response.json({ access_token: 'token' })
-        }
-        return Response.json({ login: 'jounqin' })
-      },
-    },
-  )
+  })
   const begin = runtime.begin(REDIRECT_URI)
   assert.deepEqual(await runtime.complete('code', begin.state), {
     login: 'jounqin',
@@ -285,18 +260,19 @@ void test('webAuth runtime reads the client secret from an absolute file', async
   assert.equal(seen?.['client_secret'], 'file-secret')
 })
 
-void test('webAuth operations report status and answer begin and callback through the broker', async () => {
+void test('webAuth operations report status and answer begin and callback through the broker', async t => {
   const fake = await host()
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) =>
+    String(input) === 'https://github.com/login/oauth/access_token'
+      ? Response.json({ access_token: 'token' })
+      : Response.json({ login: 'JounQin' }),
+  )
   const broker = await startBroker({
     socketPath: fake.socketPath,
     auditPath: fake.auditPath,
     logDir: fake.logDir,
     procDir: fake.procDir,
     webAuth: { github: baseGithub },
-    webAuthFetch: async input =>
-      String(input) === 'https://github.com/login/oauth/access_token'
-        ? Response.json({ access_token: 'token' })
-        : Response.json({ login: 'JounQin' }),
   })
   try {
     const status = await request(fake.socketPath, 'webAuth.status', {})

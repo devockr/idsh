@@ -135,8 +135,6 @@ export interface BrokerOptions {
   readonly now?: () => number
   /** GitHub OAuth login settings; absent keeps the three `webAuth.*` operations disabled. */
   readonly webAuth?: WebAuthConfig
-  /** Injectable GitHub transport for tests; production uses global `fetch`. */
-  readonly webAuthFetch?: typeof fetch
 }
 
 export interface RunningBroker {
@@ -318,7 +316,6 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
       ? undefined
       : createWebAuthRuntime(options.webAuth, {
           now,
-          ...(options.webAuthFetch === undefined ? {} : { fetch: options.webAuthFetch }),
         })
 
   // A build root per socket *path*, not per basename: two sockets with the same name in different

@@ -54,7 +54,6 @@ export interface WebAuthIdentity {
 }
 
 export interface WebAuthRuntimeOptions {
-  fetch?: typeof fetch
   now?: () => number
 }
 
@@ -115,13 +114,11 @@ function checkedRedirectUri(value: string): string {
 /** A live GitHub login: issues one-time states and verifies a callback's code. */
 export class WebAuthRuntime {
   private readonly github: WebAuthGithubConfig
-  private readonly fetchImpl: typeof fetch
   private readonly now: () => number
   private readonly pending = new Map<string, PendingState>()
 
   constructor(config: WebAuthConfig, options: WebAuthRuntimeOptions = {}) {
     this.github = config.github
-    this.fetchImpl = options.fetch ?? fetch
     this.now = options.now ?? Date.now
   }
 
@@ -213,7 +210,7 @@ export class WebAuthRuntime {
     const combined = this.timeoutSignal(signal)
     let tokenResponse: Response
     try {
-      tokenResponse = await this.fetchImpl(ACCESS_TOKEN_URL, {
+      tokenResponse = await fetch(ACCESS_TOKEN_URL, {
         method: 'POST',
         headers: { accept: 'application/json', 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -245,7 +242,7 @@ export class WebAuthRuntime {
     }
     let userResponse: Response
     try {
-      userResponse = await this.fetchImpl(USER_URL, {
+      userResponse = await fetch(USER_URL, {
         headers: {
           accept: 'application/vnd.github+json',
           authorization: `Bearer ${token}`,
