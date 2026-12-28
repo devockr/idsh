@@ -8,11 +8,10 @@
 
 Accept the dsh 0.4.0 line in the plugins' peer ranges
 
-`@deepseek-ai/dsh@0.4.0-rc.1` — the line the image is moving to — fell outside every declared range, so
-the image would have refused to install its own plugins. Each `@deepseek-ai/dsh-*` peer gets the
-0.4.0 clause the convention asks for, and `@idsh/forge-gcb` moves to the grouped `ForgeProvider`
-contract that line introduced: its status, actions and code members now live under `status`,
-`actions` and `code`, and `findByHead` returns a typed failure instead of rejecting. The
-experimental forge package is not kept compatible with its 0.3 shape, so `@idsh/forge-gcb` requires
-the 0.4.0 line. The image is bumped in the same changeset because it bakes the versions that carry
-them.
+`@deepseek-ai/dsh@0.4.0-rc.1` — the line the image now pins — fell outside every declared range, so
+the image would have refused to install its own plugins. Mobile, privileged-ui and host-ops add the
+0.4.0 clause the convention asks for. The experimental forge package's contract changed too, so
+`@idsh/forge-gcb` moves to the grouped `ForgeProvider` contract (`status`, `actions` and `code`),
+returns a typed failure from `findByHead` instead of rejecting, and requires the 0.4.0 line instead
+of keeping the old shape. The image is bumped in the same changeset because it bakes the versions
+that carry them.

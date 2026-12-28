@@ -43,7 +43,7 @@ const READ_ONLY_MESSAGE =
 const TRUNCATION_WARNING = 'the action output was truncated'
 
 const keyOf = (ref: ChangeRequestRef): ChangeRequestKey =>
-  `${ref.repository.forge}:${ref.repository.host}/${ref.repository.owner}/${ref.repository.name}#${String(ref.number)}`.toLowerCase()
+  `${ref.repository.forge}:${ref.repository.host}/${ref.repository.owner}/${ref.repository.name}#${String(ref.number)}`.toLowerCase() as ChangeRequestKey
 
 const abortError = (signal: AbortSignal): Error => {
   const reason = abortReason(signal)

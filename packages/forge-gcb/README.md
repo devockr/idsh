@@ -61,7 +61,7 @@ review/comment writes are omitted until the gcb-side policy for writes is decide
 This package owns the GitHub→DSH mapping: gcb returns GitHub-native PR fields and this provider maps
 them to DSH's `ChangeRequestBrief`/`ChangeRequestSnapshot`, normalizes checks, reviewers and merge
 states, and turns gcb/gh errors into DSH's `ForgeFailure.code` values. A missing `gcb`, an
-unconfigured host or a malformed answer maps to a typed failure rather than throwing, including
-`findByHead` on the dsh 0.4 provider contract. A `gcb gh` output marked as truncated (or with the
-broker's truncation warning) becomes `too-large` rather than being passed on as a partial snapshot,
-diff or file.
+unconfigured host or a malformed answer maps to a typed failure rather than throwing; `findByHead`
+also returns a `ForgeFailure` on the dsh 0.4 provider contract. A `gcb gh` output marked as truncated
+(or with the broker's truncation warning) becomes `too-large` rather than being passed on as a
+partial snapshot, diff or file.

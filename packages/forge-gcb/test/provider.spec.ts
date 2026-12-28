@@ -6,6 +6,7 @@ import {
   createProvider,
   resolveOptions,
   type ChangeRequestRef,
+  type ChangeRequestKey,
   type ForgeContext,
   type ForgeProvider,
   type ProviderOptions,
@@ -26,6 +27,8 @@ const ref = (number: number): ChangeRequestRef => ({
   repository: { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
   number,
 })
+const keyOf = (number: number): ChangeRequestKey =>
+  `github:github.com/owner/repo#${String(number)}` as ChangeRequestKey
 
 const inspect = (overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> => ({
   number: 7,
@@ -298,7 +301,7 @@ void test('fetch calls gcb gh pr inspect and maps the GitHub-native snapshot', a
       updatedAt: '2026-01-01T00:02:00Z',
       closedAt: null,
     }
-    assert.deepEqual(results.get('github:github.com/owner/repo#7'), expected)
+    assert.deepEqual(results.get(keyOf(7)), expected)
     assert.deepEqual(await fake.requests(), [
       {
         args: [
@@ -323,7 +326,7 @@ void test('fetchBriefs uses pr inspect --brief and maps the brief subset', async
     const briefs = provider.status.briefs
     assert.ok(briefs)
     const results = await briefs.fetchBriefs([ref(7)], signal)
-    assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
+    assert.deepEqual(results.get(keyOf(7)), {
       ref: ref(7),
       url: 'https://github.com/owner/repo/pull/7',
       title: 'Improve the thing',
@@ -363,11 +366,11 @@ void test('gcb gh failures map to DSH failure codes per ref', async () => {
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
       const results = await provider.status.fetch([ref(7), ref(SECOND)], signal)
-      assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
+      assert.deepEqual(results.get(keyOf(7)), {
         code: 'unavailable',
         message: 'error: refused [repo-not-allowed]: owner/repo is not allowed',
       })
-      assert.deepEqual(results.get('github:github.com/owner/repo#8'), {
+      assert.deepEqual(results.get(keyOf(SECOND)), {
         code: 'unavailable',
         message: 'error: refused [repo-not-allowed]: owner/repo is not allowed',
       })
@@ -378,7 +381,7 @@ void test('gcb gh failures map to DSH failure codes per ref', async () => {
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
       const results = await provider.status.fetch([ref(7)], signal)
-      assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
+      assert.deepEqual(results.get(keyOf(7)), {
         code: 'rate-limited',
         message: 'API rate limit exceeded',
       })
@@ -387,10 +390,7 @@ void test('gcb gh failures map to DSH failure codes per ref', async () => {
   await withFake({ 'pr inspect': { stdout: 'not json' } }, async fake => {
     const provider = createProvider(optionsFor(fake.command))
     const results = await provider.status.fetch([ref(7)], signal)
-    assert.match(
-      String((results.get('github:github.com/owner/repo#7') as { message?: string }).message),
-      /invalid answer/u,
-    )
+    assert.match(String((results.get(keyOf(7)) as { message?: string }).message), /invalid answer/u)
   })
 })
 
@@ -677,7 +677,7 @@ void test('transport failures become typed failures', async () => {
   await withFake({ 'pr inspect': { delayMs: 500, json: inspect() } }, async fake => {
     const provider = createProvider(optionsFor(fake.command, { timeoutMs: 50 }))
     const results = await provider.status.fetch([ref(7)], signal)
-    const failure = results.get('github:github.com/owner/repo#7') as {
+    const failure = results.get(keyOf(7)) as {
       code?: string
       message?: string
     }
@@ -686,7 +686,7 @@ void test('transport failures become typed failures', async () => {
   })
   const missing = createProvider(optionsFor('/nonexistent/forge-gcb-gcb'))
   const results = await missing.status.fetch([ref(7)], signal)
-  assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
+  assert.deepEqual(results.get(keyOf(7)), {
     code: 'tool-missing',
     message: 'gcb was not found: /nonexistent/forge-gcb-gcb',
   })
