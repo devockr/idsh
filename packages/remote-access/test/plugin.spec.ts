@@ -57,7 +57,6 @@ interface FakeBroker {
   socketPath: string
   status: {
     enabled: boolean
-    unsupportedStatus: boolean
     beginError?: string
     login: string
     allowed: boolean
@@ -72,7 +71,6 @@ async function startFakeBroker(options: HostOptions = {}): Promise<FakeBroker> {
   const socketPath = path.join(root, 'host.sock')
   const status = {
     enabled: options.enabled ?? true,
-    unsupportedStatus: false,
     ...(options.beginError === undefined ? {} : { beginError: options.beginError }),
     login: options.login ?? 'JounQin',
     allowed: options.allowed ?? true,
@@ -93,22 +91,13 @@ async function startFakeBroker(options: HostOptions = {}): Promise<FakeBroker> {
         const request = JSON.parse(line) as { op: string; args: Record<string, unknown> }
         calls.push(request)
         if (request.op === 'webAuth.status') {
-          if (status.unsupportedStatus) {
-            socket.write(
-              `${JSON.stringify({
-                ok: false,
-                error: { code: 'unknown-op', message: 'no operation named "webAuth.status"' },
-              })}\n`,
-            )
-          } else {
-            socket.write(
-              `${JSON.stringify({
-                ok: true,
-                result: JSON.stringify({ enabled: status.enabled }),
-                data: { enabled: status.enabled },
-              })}\n`,
-            )
-          }
+          socket.write(
+            `${JSON.stringify({
+              ok: true,
+              result: JSON.stringify({ enabled: status.enabled }),
+              data: { enabled: status.enabled },
+            })}\n`,
+          )
         } else if (request.op === 'webAuth.begin') {
           if (status.beginError === undefined) {
             beginCount += 1
@@ -757,51 +746,6 @@ void runTest(
       assert.equal(test.peers.length, 0)
     } finally {
       releaseCallback()
-      await test.cleanup()
-      await broker.close()
-    }
-  },
-)
-
-void runTest(
-  'a broker without webAuth.status revokes existing logins on the next refresh',
-  async () => {
-    const broker = await startFakeBroker()
-    const test = makeContext()
-    await apply(test.ctx, { socketPath: broker.socketPath, refreshMs: 1000 })
-    try {
-      const begin = await callRoute(test.routes, '/auth/github/login', {
-        method: 'GET',
-        url: '/auth/github/login',
-        headers: {},
-      })
-      const state = cookieFrom(begin, 'dsh-github-state')
-      assert.ok(state !== undefined)
-      const callback = await callRoute(test.routes, '/auth/github/callback', {
-        method: 'GET',
-        url: `/auth/github/callback?code=code-1&state=${state}`,
-        headers: { cookie: `dsh-github-state=${state}` },
-      })
-      const sessionId = cookieFrom(callback, 'dsh-github-session')
-      assert.ok(sessionId !== undefined)
-      const request: AuthRequest = { headers: { cookie: `dsh-github-session=${sessionId}` } }
-      assert.equal(test.providers[0].authenticate(request), test.peers[0])
-      broker.status.unsupportedStatus = true
-      const started = Date.now()
-      while (test.providers[0].authenticate(request) !== undefined) {
-        if (Date.now() - started > REVOKE_WAIT_MS) {
-          throw new Error('existing login was not revoked after unknown status op')
-        }
-        await new Promise(resolve => setTimeout(resolve, 50))
-      }
-      assert.equal(test.peers[0].signal.aborted, true)
-      const login = await callRoute(test.routes, '/auth/login', {
-        method: 'GET',
-        url: '/auth/login',
-        headers: {},
-      })
-      assert.equal(login.status, HTTP_NOT_FOUND)
-    } finally {
       await test.cleanup()
       await broker.close()
     }

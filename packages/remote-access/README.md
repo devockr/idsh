@@ -87,10 +87,8 @@ live in memory with an absolute lifetime (default 14 days; active use neither ro
 it), so after that lifetime or a dsh restart browsers must sign in again; `/auth/logout` ends one
 session and revokes its Peer.
 Disabling `webAuth.github` closes the login routes and revokes existing sessions on the next status
-refresh. A broker that does not offer `webAuth.status` (one older than these operations) is
-treated as disabled, so a broker rollback also revokes existing sessions on the next refresh. If
-the broker is unreachable, login routes fail closed while API/WebSocket admission is still handled
-by dsh's own token flow. The login routes are anonymous by design and are excluded
+refresh. If the broker is unreachable, login routes fail closed while API/WebSocket admission is
+still handled by dsh's own token flow. The login routes are anonymous by design and are excluded
 from session enforcement; `?token=` and `dsh-auth-` cookies keep working as emergency access.
 
 ## Where this fits
