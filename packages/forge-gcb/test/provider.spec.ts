@@ -182,8 +182,8 @@ void test('provider registers through the forge service with the configured host
   assert.equal(registered?.forge, 'github')
   assert.equal(registered?.label, 'GitHub')
   assert.deepEqual(registered?.hosts, ['github.com'])
-  assert.equal(registered?.snapshotBatchSize, 1)
-  assert.equal(registered?.briefBatchSize, 1)
+  assert.equal(registered?.status.snapshotBatchSize, 1)
+  assert.equal(registered?.status.briefs?.briefBatchSize, 1)
 })
 
 void test('URL mapping only serves configured hosts', () => {
@@ -202,7 +202,7 @@ void test('URL mapping only serves configured hosts', () => {
   assert.equal(provider.changeRequestFromUrl('https://gitlab.com/owner/repo/pull/7'), undefined)
   assert.equal(provider.changeRequestUrl(ref(7)), 'https://github.com/owner/repo/pull/7')
   assert.equal(
-    provider.fileUrl(ref(7), BASE, 'a b.ts'),
+    provider.code.fileUrl(ref(7), BASE, 'a b.ts'),
     `https://github.com/owner/repo/blob/${BASE}/a%20b.ts`,
   )
 })
@@ -210,7 +210,7 @@ void test('URL mapping only serves configured hosts', () => {
 void test('fetch calls gcb gh pr inspect and maps the GitHub-native snapshot', async () => {
   await withFake({ 'pr inspect': { json: inspect() } }, async fake => {
     const provider = createProvider(optionsFor(fake.command, { account: 'alice' }))
-    const results = await provider.fetch([ref(7)], signal)
+    const results = await provider.status.fetch([ref(7)], signal)
     const expected = {
       ref: ref(7),
       url: 'https://github.com/owner/repo/pull/7',
@@ -320,7 +320,9 @@ void test('fetch calls gcb gh pr inspect and maps the GitHub-native snapshot', a
 void test('fetchBriefs uses pr inspect --brief and maps the brief subset', async () => {
   await withFake({ 'pr inspect --brief': { json: brief() } }, async fake => {
     const provider = createProvider(optionsFor(fake.command))
-    const results = await provider.fetchBriefs([ref(7)], signal)
+    const briefs = provider.status.briefs
+    assert.ok(briefs)
+    const results = await briefs.fetchBriefs([ref(7)], signal)
     assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
       ref: ref(7),
       url: 'https://github.com/owner/repo/pull/7',
@@ -360,7 +362,7 @@ void test('gcb gh failures map to DSH failure codes per ref', async () => {
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      const results = await provider.fetch([ref(7), ref(SECOND)], signal)
+      const results = await provider.status.fetch([ref(7), ref(SECOND)], signal)
       assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
         code: 'unavailable',
         message: 'error: refused [repo-not-allowed]: owner/repo is not allowed',
@@ -375,7 +377,7 @@ void test('gcb gh failures map to DSH failure codes per ref', async () => {
     { 'pr inspect': { exitCode: 1, stderr: 'API rate limit exceeded' } },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      const results = await provider.fetch([ref(7)], signal)
+      const results = await provider.status.fetch([ref(7)], signal)
       assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
         code: 'rate-limited',
         message: 'API rate limit exceeded',
@@ -384,7 +386,7 @@ void test('gcb gh failures map to DSH failure codes per ref', async () => {
   )
   await withFake({ 'pr inspect': { stdout: 'not json' } }, async fake => {
     const provider = createProvider(optionsFor(fake.command))
-    const results = await provider.fetch([ref(7)], signal)
+    const results = await provider.status.fetch([ref(7)], signal)
     assert.match(
       String((results.get('github:github.com/owner/repo#7') as { message?: string }).message),
       /invalid answer/u,
@@ -513,15 +515,27 @@ void test('findByHead calls pr list, drops cross-repository entries and keeps th
   )
   await withFake({ 'pr list': { exitCode: 1, stderr: 'rate limit exceeded' } }, async fake => {
     const provider = createProvider(optionsFor(fake.command))
-    await assert.rejects(
-      provider.findByHead(
+    assert.deepEqual(
+      await provider.findByHead(
         { forge: 'github', host: 'github.com', owner: 'owner', name: 'repo' },
         'feature/x',
         signal,
       ),
-      /rate limit exceeded/u,
+      { code: 'rate-limited', message: 'rate limit exceeded' },
     )
   })
+})
+
+void test('findByHead reports an unserved host as a failure', async () => {
+  const provider = createProvider(optionsFor('gcb'))
+  assert.deepEqual(
+    await provider.findByHead(
+      { forge: 'github', host: 'gitlab.com', owner: 'owner', name: 'repo' },
+      'feature/x',
+      signal,
+    ),
+    { code: 'unavailable', message: 'forge-gcb: this provider does not serve gitlab.com' },
+  )
 })
 
 void test('diff pins the requested head and base through repo compare', async () => {
@@ -532,7 +546,7 @@ void test('diff pins the requested head and base through repo compare', async ()
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      assert.equal(await provider.diff(ref(7), COMMIT, signal, BASE), 'diff --git a/a b/a\n')
+      assert.equal(await provider.code.diff(ref(7), COMMIT, signal, BASE), 'diff --git a/a b/a\n')
       const requests = await fake.requests()
       assert.deepEqual(requests[0]?.args, [
         'gh',
@@ -568,7 +582,7 @@ void test('diff pins the requested head and base through repo compare', async ()
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      assert.deepEqual(await provider.diff(ref(7), COMMIT, signal), {
+      assert.deepEqual(await provider.code.diff(ref(7), COMMIT, signal), {
         code: 'stale',
         message: `the pull request head moved from ${COMMIT} to ${BASE}`,
       })
@@ -581,7 +595,7 @@ void test('fileText calls gcb gh repo file and maps failures', async () => {
   await withFake({ 'repo file': 'export const answer = 42\n' }, async fake => {
     const provider = createProvider(optionsFor(fake.command))
     assert.equal(
-      await provider.fileText(ref(7), COMMIT, 'dir/a.ts', signal),
+      await provider.code.fileText(ref(7), COMMIT, 'dir/a.ts', signal),
       'export const answer = 42\n',
     )
     assert.deepEqual((await fake.requests())[0]?.args, [
@@ -603,7 +617,7 @@ void test('fileText calls gcb gh repo file and maps failures', async () => {
     { 'repo file': { exitCode: 1, stderr: 'no such file or directory: not found' } },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      assert.deepEqual(await provider.fileText(ref(7), COMMIT, 'missing.ts', signal), {
+      assert.deepEqual(await provider.code.fileText(ref(7), COMMIT, 'missing.ts', signal), {
         code: 'not-found',
         message: 'no such file or directory: not found',
       })
@@ -614,7 +628,9 @@ void test('fileText calls gcb gh repo file and maps failures', async () => {
 void test('fetchChecks reads a full inspect snapshot', async () => {
   await withFake({ 'pr inspect': { json: inspect({ checksSummary: 'success' }) } }, async fake => {
     const provider = createProvider(optionsFor(fake.command))
-    const snapshot = await provider.fetchChecks(ref(7), signal)
+    const fetchChecks = provider.status.fetchChecks
+    assert.ok(fetchChecks)
+    const snapshot = await fetchChecks(ref(7), signal)
     assert.equal((snapshot as { checksRollup?: string }).checksRollup, 'success')
   })
 })
@@ -629,7 +645,7 @@ void test('truncated gcb gh output becomes too-large instead of partial data', a
     },
     async fake => {
       const provider = createProvider(optionsFor(fake.command))
-      assert.deepEqual(await provider.fileText(ref(7), COMMIT, 'a.ts', signal), {
+      assert.deepEqual(await provider.code.fileText(ref(7), COMMIT, 'a.ts', signal), {
         code: 'too-large',
         message: 'gcb gh action output was truncated',
       })
@@ -640,16 +656,19 @@ void test('truncated gcb gh output becomes too-large instead of partial data', a
 void test('read-only actions refuse without calling gcb', async () => {
   await withFake({}, async fake => {
     const provider = createProvider(optionsFor(fake.command))
-    assert.deepEqual(await provider.markReady(ref(7), signal), {
+    assert.deepEqual(await provider.actions.markReady(ref(7), signal), {
       code: 'failed',
       message:
         'the gcb gh forge provider is read-only in this build; markReady and merge are not available yet',
     })
-    assert.deepEqual(await provider.merge(ref(7), { method: 'squash', headSha: COMMIT }, signal), {
-      code: 'failed',
-      message:
-        'the gcb gh forge provider is read-only in this build; markReady and merge are not available yet',
-    })
+    assert.deepEqual(
+      await provider.actions.merge(ref(7), { method: 'squash', headSha: COMMIT }, signal),
+      {
+        code: 'failed',
+        message:
+          'the gcb gh forge provider is read-only in this build; markReady and merge are not available yet',
+      },
+    )
     assert.deepEqual(await fake.requests(), [])
   })
 })
@@ -657,7 +676,7 @@ void test('read-only actions refuse without calling gcb', async () => {
 void test('transport failures become typed failures', async () => {
   await withFake({ 'pr inspect': { delayMs: 500, json: inspect() } }, async fake => {
     const provider = createProvider(optionsFor(fake.command, { timeoutMs: 50 }))
-    const results = await provider.fetch([ref(7)], signal)
+    const results = await provider.status.fetch([ref(7)], signal)
     const failure = results.get('github:github.com/owner/repo#7') as {
       code?: string
       message?: string
@@ -666,7 +685,7 @@ void test('transport failures become typed failures', async () => {
     assert.match(String(failure.message), /timed out/u)
   })
   const missing = createProvider(optionsFor('/nonexistent/forge-gcb-gcb'))
-  const results = await missing.fetch([ref(7)], signal)
+  const results = await missing.status.fetch([ref(7)], signal)
   assert.deepEqual(results.get('github:github.com/owner/repo#7'), {
     code: 'tool-missing',
     message: 'gcb was not found: /nonexistent/forge-gcb-gcb',

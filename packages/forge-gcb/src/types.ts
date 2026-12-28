@@ -111,41 +111,41 @@ export interface MergeRequest {
   readonly headSha: string
 }
 
-/** The read-only subset of DSH's `ForgeProvider` this package implements. */
-export interface ForgeProvider {
-  readonly forge: string
-  readonly hosts: readonly string[]
-  readonly label: string
-  readonly changeRequestNoun: 'pull-request' | 'merge-request'
-  readonly snapshotBatchSize: number
-  readonly briefBatchSize: number
-  repositoryFromRemote(url: string): ForgeRepository | undefined
-  changeRequestFromUrl(url: string): ChangeRequestRef | undefined
-  changeRequestUrl(ref: ChangeRequestRef): string
-  fetch(
-    refs: readonly ChangeRequestRef[],
-    signal: AbortSignal,
-  ): Promise<ReadonlyMap<ChangeRequestKey, ChangeRequestSnapshot | ForgeFailure>>
+/** Brief reads of a provider, which poll the change requests without a snapshot watcher. */
+export interface ForgeBriefsProvider {
+  readonly briefBatchSize?: number
   fetchBriefs(
     refs: readonly ChangeRequestRef[],
     signal: AbortSignal,
   ): Promise<ReadonlyMap<ChangeRequestKey, ChangeRequestBrief | ForgeFailure>>
-  fetchChecks(
+}
+
+/** Status reads of a provider's change requests. */
+export interface ForgeStatusProvider {
+  readonly snapshotBatchSize?: number
+  readonly briefs?: ForgeBriefsProvider
+  fetch(
+    refs: readonly ChangeRequestRef[],
+    signal: AbortSignal,
+  ): Promise<ReadonlyMap<ChangeRequestKey, ChangeRequestSnapshot | ForgeFailure>>
+  fetchChecks?(
     ref: ChangeRequestRef,
     signal: AbortSignal,
   ): Promise<ChangeRequestSnapshot | ForgeFailure>
-  findByHead(
-    repository: ForgeRepository,
-    branch: string,
-    signal: AbortSignal,
-  ): Promise<readonly ChangeRequestRef[]>
-  readiness(host: string, signal: AbortSignal): Promise<ForgeReadiness>
+}
+
+/** Changes a provider makes to a change request itself. */
+export interface ForgeActionProvider {
   markReady(ref: ChangeRequestRef, signal: AbortSignal): Promise<ForgeActionFailure | undefined>
   merge(
     ref: ChangeRequestRef,
     request: MergeRequest,
     signal: AbortSignal,
   ): Promise<ForgeActionFailure | undefined>
+}
+
+/** Reads of a change request's code. */
+export interface ForgeCodeProvider {
   diff(
     ref: ChangeRequestRef,
     headSha: string,
@@ -159,4 +159,24 @@ export interface ForgeProvider {
     signal: AbortSignal,
   ): Promise<string | ForgeFailure>
   fileUrl(ref: ChangeRequestRef, commit: string, path: string): string
+}
+
+/** The read-only subset of DSH's `ForgeProvider` this package implements. */
+export interface ForgeProvider {
+  readonly forge: string
+  readonly hosts: readonly string[]
+  readonly label: string
+  readonly changeRequestNoun: 'pull-request' | 'merge-request'
+  readonly status: ForgeStatusProvider
+  readonly actions: ForgeActionProvider
+  readonly code: ForgeCodeProvider
+  repositoryFromRemote(url: string): ForgeRepository | undefined
+  changeRequestFromUrl(url: string): ChangeRequestRef | undefined
+  changeRequestUrl(ref: ChangeRequestRef): string
+  findByHead(
+    repository: ForgeRepository,
+    branch: string,
+    signal: AbortSignal,
+  ): Promise<readonly ChangeRequestRef[] | ForgeFailure>
+  readiness(host: string, signal: AbortSignal): Promise<ForgeReadiness>
 }
