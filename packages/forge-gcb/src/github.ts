@@ -6,6 +6,7 @@ import type {
   ChangeRequestReviewer,
   ChangeRequestSnapshot,
   ChecksRollup,
+  ForgeCheckId,
   Mergeability,
   MergeMethod,
   ReviewDecision,
@@ -484,7 +485,10 @@ const checkOf = (check: GitHubCheck): ChangeRequestCheck => {
       workflow: check.workflow,
       startedAt: check.startedAt,
       completedAt: check.completedAt,
-      rerun: check.workflowRunId === null ? null : `actions:${String(check.workflowRunId)}`,
+      rerun:
+        check.workflowRunId === null
+          ? null
+          : (`actions:${String(check.workflowRunId)}` as ForgeCheckId),
     }
   }
   return {
