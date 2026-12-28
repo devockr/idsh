@@ -184,7 +184,7 @@ function optionalAllowedUsers(record: RecordValue, where: string): readonly stri
   if (value === undefined) {
     return undefined
   }
-  if (!Array.isArray(value) || value.length === 0) {
+  if (!Array.isArray(value) || !value.length) {
     throw new Error(`${where}.allowedUsers must be a non-empty list of GitHub logins`)
   }
   return value.map((entry: unknown, index: number): string => {

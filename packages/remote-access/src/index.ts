@@ -920,7 +920,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
         try {
           const result = dispose()
           if (result instanceof Promise) {
-            void result.catch(error => {
+            void result.catch((error: unknown) => {
               warn(`remote-access: teardown failed: ${errorMessage(error)}`)
             })
           }
