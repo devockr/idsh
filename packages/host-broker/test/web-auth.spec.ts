@@ -351,6 +351,7 @@ void test('invalid webAuth callbacks do not spend the callback rate limit', asyn
       { code: '', state: '' },
       { code: 'code-1' },
       { state: 'unknown-state' },
+      { code: 'code-1', state: 'unknown-state', extra: true },
     ]) {
       const rejected = await request(fake.socketPath, 'webAuth.callback', args)
       assert.equal(rejected.ok, false)

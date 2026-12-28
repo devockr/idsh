@@ -7,8 +7,7 @@
  * admitted through dsh's own authentication registry, so API calls and WebSocket upgrades use the
  * same session as page requests.
  *
- * Only `dsh-client-connection`, the Web server and `node:*` types are described structurally here;
- * the package imports no dsh code and declares no dependencies.
+ * The dsh packages are imported as types only; the package has no runtime dependencies.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -505,6 +504,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   let active = false
   let disposed = false
   let activation = 0
+  let refreshInFlight = false
   let lastStatusWarning = ''
 
   const endSession = async (session: Session, disposePeer: boolean): Promise<void> => {
@@ -593,25 +593,33 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   }
 
   const refresh = async (): Promise<void> => {
-    const sweep: Promise<void>[] = []
-    const now = Date.now()
-    for (const session of sessions.values()) {
-      if (session.peer.signal.aborted || now >= session.expiresAt) {
-        sweep.push(endSession(session, true))
+    if (refreshInFlight) {
+      return
+    }
+    refreshInFlight = true
+    try {
+      const sweep: Promise<void>[] = []
+      const now = Date.now()
+      for (const session of sessions.values()) {
+        if (session.peer.signal.aborted || now >= session.expiresAt) {
+          sweep.push(endSession(session, true))
+        }
       }
-    }
-    await Promise.all(sweep)
-    const enabled = await statusRequest()
-    if (disposed || enabled === undefined) {
-      return
-    }
-    if (enabled === active) {
-      return
-    }
-    active = enabled
-    activation += 1
-    if (!enabled) {
-      await revokeAll()
+      await Promise.all(sweep)
+      const enabled = await statusRequest()
+      if (disposed || enabled === undefined) {
+        return
+      }
+      if (enabled === active) {
+        return
+      }
+      active = enabled
+      activation += 1
+      if (!enabled) {
+        await revokeAll()
+      }
+    } finally {
+      refreshInFlight = false
     }
   }
 
@@ -692,6 +700,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const url = requestUrl(request)
     const next = safeNext(url?.searchParams.get('next')) ?? '/'
     const base = advertisedBase(ctx)
+    const startedActivation = activation
     let target: string
     let state: string
     try {
@@ -718,7 +727,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       target = checkedUrl
       state = checkedState
     } catch (error) {
+      const busy = error instanceof HostRefusal && error.code === 'too-many-requests'
       warn(`remote-access: GitHub login could not start: ${errorMessage(error)}`)
+      redirect(response, loginError(base, busy ? 'busy' : 'failed', next))
+      return
+    }
+    if (!active || disposed || activation !== startedActivation) {
       redirect(response, loginError(base, 'failed', next))
       return
     }
@@ -749,7 +763,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const url = requestUrl(request)
     const base = advertisedBase(ctx)
     const next = safeNext(cookieValue(request.headers, NEXT_COOKIE)) ?? '/'
-    if (url === null || url === undefined) {
+    if (url === undefined) {
       redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))
       return
     }

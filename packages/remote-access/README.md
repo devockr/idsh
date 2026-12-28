@@ -25,7 +25,8 @@ address, keeping the live connection alive, and restricting who may sign in.
 It also adds **GitHub login**: page requests are sent to `/auth/login` until a login is verified
 through the host broker, and a verified login becomes an ordinary dsh Peer for API calls and
 WebSocket upgrades. Emergency `?token=` access keeps working. The host broker holds the OAuth app
-secret and the allowed logins; this package imports no dsh code and declares no dependencies.
+secret and the allowed logins; this package has no runtime dependencies and only type-only
+`@deepseek-ai/*` peer dependencies for the DSH line it is built against.
 
 ## Use this package
 
@@ -50,10 +51,10 @@ own, so both halves come from here.
 ## GitHub login
 
 The host broker's config owns the OAuth app and the allowlist, so the secret never enters the dsh
-container:
+container.
 
-The host config is the YAML file passed to `idsh-host --config <file>`; there is no default path. If
-the broker was started with flags only, create one outside every bind mount (for example
+The host config is the YAML file passed to `idsh-host --config <file>`; there is no default path.
+If the broker was started with flags only, create one outside every bind mount (for example
 `~/.config/idsh-host/config.yml`) and add `--config <file>` to its launch command.
 
 ```yaml
@@ -217,7 +218,7 @@ values does not have to change or remove this package:
 ## Compatibility
 
 The bundle addresses the config surfaces of `@deepseek-ai/dsh-host-webserver` and
-`@deepseek-ai/dsh-api-gateway` as shipped in dsh `0.2.x`. It declares no
-dependencies, so nothing is pulled into the profile and no peer range is enforced;
-on a dsh version where an entry or its config schema changed, the loader reports
+`@deepseek-ai/dsh-api-gateway` as shipped in dsh `0.2.x`. Its `@deepseek-ai/*` peer dependencies
+are type-only declarations of the dsh line it is built against, so nothing is pulled into the
+profile; on a dsh version where an entry or its config schema changed, the loader reports
 that entry's validation error rather than silently ignoring the override.

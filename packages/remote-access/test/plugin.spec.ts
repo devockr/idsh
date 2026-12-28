@@ -51,6 +51,7 @@ interface HostOptions {
   callbackError?: { code: string; message: string }
   login?: string
   allowed?: boolean
+  beginBlock?: Promise<void>
   callbackBlock?: Promise<void>
 }
 
@@ -107,13 +108,20 @@ async function startFakeBroker(options: HostOptions = {}): Promise<FakeBroker> {
               url: `https://github.com/login/oauth/authorize?client_id=cid&state=${state}`,
               state,
             }
-            socket.write(
-              `${JSON.stringify({
-                ok: true,
-                result: JSON.stringify(data),
-                data,
-              })}\n`,
-            )
+            const reply = (): void => {
+              socket.write(
+                `${JSON.stringify({
+                  ok: true,
+                  result: JSON.stringify(data),
+                  data,
+                })}\n`,
+              )
+            }
+            if (options.beginBlock === undefined) {
+              reply()
+            } else {
+              void options.beginBlock.then(reply)
+            }
           } else {
             socket.write(
               `${JSON.stringify({
@@ -748,6 +756,62 @@ void runTest(
       assert.equal(test.peers.length, 0)
       assert.match(test.warnings.join('\n'), /rate-limited/u)
     } finally {
+      await test.cleanup()
+      await broker.close()
+    }
+  },
+)
+
+void runTest(
+  'a login begin started before a disable and re-enable does not hand off to GitHub',
+  async () => {
+    let releaseBegin!: () => void
+    const beginBlock = new Promise<void>(resolve => {
+      releaseBegin = resolve
+    })
+    const broker = await startFakeBroker({ beginBlock })
+    const test = makeContext()
+    await apply(test.ctx, { socketPath: broker.socketPath, refreshMs: 1000 })
+    try {
+      const beginPromise = callRoute(test.routes, '/auth/github/login', {
+        method: 'GET',
+        url: '/auth/github/login?next=%2Fneeds%2Flogin',
+        headers: {},
+      })
+      const started = Date.now()
+      while (!broker.calls.some(call => call.op === 'webAuth.begin')) {
+        if (Date.now() - started > REVOKE_WAIT_MS) {
+          throw new Error('the login begin never reached the host broker')
+        }
+        await new Promise(resolve => setTimeout(resolve, 10))
+      }
+      const waitForLogin = async (expected: number): Promise<void> => {
+        const waitStarted = Date.now()
+        while (Date.now() - waitStarted < REVOKE_WAIT_MS) {
+          const login = await callRoute(test.routes, '/auth/login', {
+            method: 'GET',
+            url: '/auth/login',
+            headers: {},
+          })
+          if (login.status === expected) {
+            return
+          }
+          await new Promise(resolve => setTimeout(resolve, 50))
+        }
+        throw new Error(`login route did not answer ${String(expected)} after the refresh`)
+      }
+      broker.status.enabled = false
+      await waitForLogin(HTTP_NOT_FOUND)
+      broker.status.enabled = true
+      await waitForLogin(HTTP_OK)
+      releaseBegin()
+      const begin = await beginPromise
+      assert.equal(begin.status, HTTP_FOUND)
+      assert.equal(begin.headers['location'], '/auth/login?error=failed&next=%2Fneeds%2Flogin')
+      assert.equal(begin.cookies().length, 0)
+      assert.equal(test.peers.length, 0)
+    } finally {
+      releaseBegin()
       await test.cleanup()
       await broker.close()
     }

@@ -444,6 +444,17 @@ function text(args: Record<string, unknown>, name: string, maxChars: number): st
   return value
 }
 
+/** Shape check shared by the precheck and run halves of `webAuth.callback`. */
+function webAuthCallbackArgs(args: Record<string, unknown>): { code: string; state: string } {
+  rejectUnknown(args, ['code', 'state'])
+  const code = text(args, 'code', MAX_GITHUB_CODE_CHARS)
+  const state = text(args, 'state', MAX_GITHUB_STATE_CHARS)
+  if (code === undefined || code === '' || state === undefined || state === '') {
+    throw new BrokerFault('bad-argument', 'code and state are required')
+  }
+  return { code, state }
+}
+
 /* ------------------------------------------------------------------ log.tail */
 
 /** The most rows `log.tail` returns, and the default when the caller does not ask. */
@@ -4572,12 +4583,7 @@ export const OPS: readonly OpDefinition[] = [
     requires: ['webAuth'],
     timeoutMs: 30_000,
     precheck(args, ctx) {
-      const code = text(args, 'code', MAX_GITHUB_CODE_CHARS)
-      const state = text(args, 'state', MAX_GITHUB_STATE_CHARS)
-      if (code === undefined || code === '' || state === undefined || state === '') {
-        throw new BrokerFault('bad-argument', 'code and state are required')
-      }
-      ctx.webAuth?.checkState(state)
+      ctx.webAuth?.checkState(webAuthCallbackArgs(args).state)
     },
     input: {
       type: 'object',
@@ -4589,12 +4595,7 @@ export const OPS: readonly OpDefinition[] = [
       additionalProperties: false,
     },
     async run(args, ctx) {
-      rejectUnknown(args, ['code', 'state'])
-      const code = text(args, 'code', MAX_GITHUB_CODE_CHARS)
-      const state = text(args, 'state', MAX_GITHUB_STATE_CHARS)
-      if (code === undefined || state === undefined || code === '' || state === '') {
-        throw new BrokerFault('bad-argument', 'code and state are required')
-      }
+      const { code, state } = webAuthCallbackArgs(args)
       const webAuth = ctx.webAuth
       if (webAuth === undefined) {
         throw new BrokerFault('unavailable', 'webAuth is not configured')
