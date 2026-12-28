@@ -345,6 +345,24 @@ function authorizeUrl(value: unknown): string | undefined {
   return url.toString()
 }
 
+interface PublicBase {
+  readonly base: string
+  readonly prefix: string
+  readonly secure: boolean
+}
+
+function advertisedBase(ctx: HostContext): PublicBase {
+  const advertised = ctx.webApp.getAdvertisedUrl()
+  const base = advertised.endsWith('/') ? advertised : `${advertised}/`
+  const parsed = new URL(base)
+  const prefix = parsed.pathname.replace(/\/+$/u, '')
+  return { base, prefix, secure: parsed.protocol === 'https:' }
+}
+
+function publicPath(base: PublicBase, path: string): string {
+  return path === '/' ? `${base.prefix}/` : `${base.prefix}${path}`
+}
+
 function resolveConfig(raw: Config): ResolvedConfig {
   const socketPath = raw.socketPath ?? DEFAULT_SOCKET_PATH
   if (typeof socketPath !== 'string' || !socketPath.startsWith('/')) {
@@ -487,14 +505,15 @@ function loginResponseHeaders(
   }
 }
 
-function loginPage(next: string, error: string | undefined): string {
+function loginPage(next: string, error: string | undefined, action: string): string {
   const messages: Record<string, string> = {
     denied: '已取消 GitHub 登录。',
     failed: 'GitHub 登录失败，请稍后重试。',
     'not-allowed': '该 GitHub 账号无权访问此实例。',
     state: '登录请求已过期，请重试。',
   }
-  const message = error === undefined ? undefined : messages[error]
+  const message =
+    error !== undefined && Object.hasOwn(messages, error) ? messages[error] : undefined
   const alert = message === undefined ? '' : `<p role="alert">${escapeHtml(message)}</p>`
   const hidden = next === '/' ? '' : `<input type="hidden" name="next" value="${escapeHtml(next)}">`
   return `<!doctype html>
@@ -504,7 +523,7 @@ function loginPage(next: string, error: string | undefined): string {
 <main>
 <h1>GitHub 登录</h1>
 ${alert}
-<form method="get" action="${LOGIN_BEGIN_PATH}">
+<form method="get" action="${escapeHtml(action)}">
 ${hidden}
 <button type="submit">使用 GitHub 登录</button>
 </form>
@@ -526,7 +545,6 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   let active = false
   let disposed = false
   let lastStatusWarning = ''
-  const secure = ctx.webServer.protocol === 'https:'
 
   const endSession = async (session: Session, disposePeer: boolean): Promise<void> => {
     sessions.delete(session.id)
@@ -661,21 +679,22 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
   }
 
   const cookieOptions = (
+    base: PublicBase,
     path: string,
     maxAge: number,
   ): {
     path: string
     maxAge: number
     secure: boolean
-  } => ({ path, maxAge, secure })
+  } => ({ path: publicPath(base, path), maxAge, secure: base.secure })
 
-  const clearAuthCookies = (): string[] => [
-    serializeCookie(STATE_COOKIE, '', cookieOptions('/auth', 0)),
-    serializeCookie(NEXT_COOKIE, '', cookieOptions('/auth', 0)),
+  const clearAuthCookies = (base: PublicBase): string[] => [
+    serializeCookie(STATE_COOKIE, '', cookieOptions(base, '/auth', 0)),
+    serializeCookie(NEXT_COOKIE, '', cookieOptions(base, '/auth', 0)),
   ]
 
-  const loginError = (code: string, next: string): string =>
-    `${LOGIN_PATH}?error=${encodeURIComponent(code)}&next=${encodeURIComponent(next)}`
+  const loginError = (base: PublicBase, code: string, next: string): string =>
+    `${publicPath(base, LOGIN_PATH)}?error=${encodeURIComponent(code)}&next=${encodeURIComponent(next)}`
 
   const handleLogin = (request: HttpRequest, response: HttpResponse): void => {
     if (!active) {
@@ -691,7 +710,11 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     const next = safeNext(url?.searchParams.get('next')) ?? '/'
     const error = url?.searchParams.get('error') ?? undefined
     response.writeHead(HTTP_OK, loginResponseHeaders())
-    response.end(request.method === 'HEAD' ? undefined : loginPage(next, error))
+    response.end(
+      request.method === 'HEAD'
+        ? undefined
+        : loginPage(next, error, publicPath(advertisedBase(ctx), LOGIN_BEGIN_PATH)),
+    )
   }
 
   const handleBegin = async (request: HttpRequest, response: HttpResponse): Promise<void> => {
@@ -706,12 +729,11 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     }
     const url = requestUrl(request)
     const next = safeNext(url?.searchParams.get('next')) ?? '/'
+    const base = advertisedBase(ctx)
     let target: string
     let state: string
     try {
-      const advertised = ctx.webApp.getAdvertisedUrl()
-      const base = advertised.endsWith('/') ? advertised : `${advertised}/`
-      const redirectUri = new URL(CALLBACK_PATH_SEGMENT, base).toString()
+      const redirectUri = new URL(CALLBACK_PATH_SEGMENT, base.base).toString()
       const answer = await callHost(
         resolved.socketPath,
         'webAuth.begin',
@@ -735,19 +757,19 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       state = checkedState
     } catch (error) {
       warn(`remote-access: GitHub login could not start: ${errorMessage(error)}`)
-      redirect(response, loginError('failed', next))
+      redirect(response, loginError(base, 'failed', next))
       return
     }
     redirect(response, target, [
       serializeCookie(
         STATE_COOKIE,
         encodeURIComponent(state),
-        cookieOptions('/auth', STATE_COOKIE_MAX_AGE_S),
+        cookieOptions(base, '/auth', STATE_COOKIE_MAX_AGE_S),
       ),
       serializeCookie(
         NEXT_COOKIE,
         encodeURIComponent(next),
-        cookieOptions('/auth', STATE_COOKIE_MAX_AGE_S),
+        cookieOptions(base, '/auth', STATE_COOKIE_MAX_AGE_S),
       ),
     ])
   }
@@ -763,13 +785,14 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       return
     }
     const url = requestUrl(request)
+    const base = advertisedBase(ctx)
     const next = safeNext(cookieValue(request.headers, NEXT_COOKIE)) ?? '/'
     if (url === null || url === undefined) {
-      redirect(response, loginError('failed', next), clearAuthCookies())
+      redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))
       return
     }
     if (url.searchParams.has('error')) {
-      redirect(response, loginError('denied', next), clearAuthCookies())
+      redirect(response, loginError(base, 'denied', next), clearAuthCookies(base))
       return
     }
     const codes = url.searchParams.getAll('code')
@@ -787,7 +810,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       cookieState === undefined ||
       !secureEqual(state, cookieState)
     ) {
-      redirect(response, loginError('state', next), clearAuthCookies())
+      redirect(response, loginError(base, 'state', next), clearAuthCookies(base))
       return
     }
     let login: string
@@ -813,11 +836,11 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       allowed = checkedAllowed
     } catch (error) {
       warn(`remote-access: GitHub login verification failed: ${errorMessage(error)}`)
-      redirect(response, loginError('failed', next), clearAuthCookies())
+      redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))
       return
     }
     if (!allowed) {
-      redirect(response, loginError('not-allowed', next), clearAuthCookies())
+      redirect(response, loginError(base, 'not-allowed', next), clearAuthCookies(base))
       return
     }
     let sessionId: string
@@ -825,15 +848,15 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       sessionId = createSession(login)
     } catch (error) {
       warn(`remote-access: creating a login Peer failed: ${errorMessage(error)}`)
-      redirect(response, loginError('failed', next), clearAuthCookies())
+      redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))
       return
     }
-    redirect(response, next, [
-      ...clearAuthCookies(),
+    redirect(response, publicPath(base, next), [
+      ...clearAuthCookies(base),
       serializeCookie(
         SESSION_COOKIE,
         sessionId,
-        cookieOptions('/', resolved.sessionDays * SECONDS_PER_DAY),
+        cookieOptions(base, '/', resolved.sessionDays * SECONDS_PER_DAY),
       ),
     ])
   }
@@ -848,9 +871,10 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     if (id !== undefined) {
       await revokeSession(id)
     }
+    const base = advertisedBase(ctx)
     response.writeHead(HTTP_NO_CONTENT, {
       'cache-control': NO_STORE,
-      'set-cookie': [serializeCookie(SESSION_COOKIE, '', cookieOptions('/', 0))],
+      'set-cookie': [serializeCookie(SESSION_COOKIE, '', cookieOptions(base, '/', 0))],
     })
     response.end()
   }
@@ -893,9 +917,10 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       await next()
       return
     }
+    const base = advertisedBase(ctx)
     const url = requestUrl(request)
     const target = safeNext(url === undefined ? undefined : `${url.pathname}${url.search}`) ?? '/'
-    redirect(response, `${LOGIN_PATH}?next=${encodeURIComponent(target)}`)
+    redirect(response, `${publicPath(base, LOGIN_PATH)}?next=${encodeURIComponent(target)}`)
   }
 
   const upgradeListener: UpgradeListener = async (request, socket, head, peer, next) => {

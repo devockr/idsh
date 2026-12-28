@@ -184,10 +184,14 @@ function optionalAllowedUsers(record: RecordValue, where: string): readonly stri
   if (value === undefined) {
     return undefined
   }
-  if (!Array.isArray(value) || !value.length) {
+  if (!Array.isArray(value)) {
     throw new Error(`${where}.allowedUsers must be a non-empty list of GitHub logins`)
   }
-  return value.map((entry: unknown, index: number): string => {
+  const entries: readonly unknown[] = value
+  if (!entries.length) {
+    throw new Error(`${where}.allowedUsers must be a non-empty list of GitHub logins`)
+  }
+  return entries.map((entry: unknown, index: number): string => {
     if (typeof entry !== 'string' || entry.trim() === '') {
       throw new Error(`${where}.allowedUsers[${String(index)}] must be a non-empty string`)
     }

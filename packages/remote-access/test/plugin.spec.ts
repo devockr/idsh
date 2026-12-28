@@ -392,6 +392,14 @@ void runTest('GitHub login flow creates and revokes a Peer for an allowed accoun
     assert.match(page.body ?? '', /GitHub 登录/u)
     assert.match(page.body ?? '', /name="next" value="\/workspace\?id=1"/u)
 
+    const inheritedError = await callRoute(test.routes, '/auth/login', {
+      method: 'GET',
+      url: '/auth/login?error=constructor',
+      headers: {},
+    })
+    assert.equal(inheritedError.status, HTTP_OK)
+    assert.doesNotMatch(inheritedError.body ?? '', /role="alert"/u)
+
     const begin = await callRoute(test.routes, '/auth/github/login', {
       method: 'GET',
       url: '/auth/github/login?next=%2Fworkspace%3Fid%3D1',
@@ -474,9 +482,28 @@ void runTest(
     const test = makeContext('http:', 'https://nas.example.test/dsh/')
     await apply(test.ctx, { socketPath: broker.socketPath, refreshMs: 60_000 })
     try {
+      const page = await callRoute(test.routes, '/auth/login', {
+        method: 'GET',
+        url: '/auth/login?next=%2Fworkspace',
+        headers: {},
+      })
+      assert.equal(page.status, HTTP_OK)
+      assert.match(page.body ?? '', /action="\/dsh\/auth\/github\/login"/u)
+
+      const anonymous = await test.emitRequest({
+        method: 'GET',
+        url: '/workspace?tab=1',
+        headers: { accept: 'text/html' },
+      })
+      assert.equal(anonymous.passed, false)
+      assert.equal(
+        anonymous.response.headers['location'],
+        '/dsh/auth/login?next=%2Fworkspace%3Ftab%3D1',
+      )
+
       const begin = await callRoute(test.routes, '/auth/github/login', {
         method: 'GET',
-        url: '/auth/github/login',
+        url: '/auth/github/login?next=%2Fworkspace',
         headers: {},
       })
       assert.equal(begin.status, HTTP_FOUND)
@@ -484,6 +511,38 @@ void runTest(
       assert.deepEqual(beginCall?.args, {
         redirectUri: 'https://nas.example.test/dsh/auth/github/callback',
       })
+      const stateCookie =
+        begin.cookies().find(cookie => cookie.startsWith('dsh-github-state=')) ?? ''
+      assert.match(stateCookie, /Path=\/dsh\/auth/u)
+      assert.match(stateCookie, /Secure/u)
+
+      const state = cookieFrom(begin, 'dsh-github-state')
+      assert.ok(state !== undefined)
+      const callback = await callRoute(test.routes, '/auth/github/callback', {
+        method: 'GET',
+        url: `/auth/github/callback?code=code-1&state=${state}`,
+        headers: {
+          cookie: `dsh-github-state=${state}; dsh-github-next=%2Fworkspace`,
+        },
+      })
+      assert.equal(callback.status, HTTP_FOUND)
+      assert.equal(callback.headers['location'], '/dsh/workspace')
+      const sessionId = cookieFrom(callback, 'dsh-github-session')
+      assert.ok(sessionId !== undefined)
+      const sessionCookie =
+        callback.cookies().find(cookie => cookie.startsWith('dsh-github-session=')) ?? ''
+      assert.match(sessionCookie, /Path=\/dsh\//u)
+      assert.match(sessionCookie, /Secure/u)
+
+      const logout = await callRoute(test.routes, '/auth/logout', {
+        method: 'POST',
+        url: '/auth/logout',
+        headers: { cookie: `dsh-github-session=${sessionId}` },
+      })
+      assert.equal(logout.status, HTTP_NO_CONTENT)
+      const cleared =
+        logout.cookies().find(cookie => cookie.startsWith('dsh-github-session=')) ?? ''
+      assert.match(cleared, /Path=\/dsh\//u)
     } finally {
       await test.cleanup()
       await broker.close()

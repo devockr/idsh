@@ -74,13 +74,18 @@ GitHub OAuth App's callback URL must match that derived URL. The broker validate
 list of GitHub logins allowed to sign in, compared case-insensitively. The broker exposes
 `webAuth.status` to report whether login is configured, and offers `webAuth.begin` /
 `webAuth.callback` only when `webAuth.github` is set; those two run over the host socket and never
-the public port. Set `GIT_BROKER_SOCKET` / mount the host socket so `@idsh/remote-access` can reach
-it (its `socketPath` config defaults to `/run/idsh-host/host.sock`).
+the public port. `@idsh/remote-access` reads the host-broker socket path from its own `socketPath`
+config (default `/run/idsh-host/host.sock`); mount the host broker socket there, or set `socketPath`
+to the path where it is mounted. `GIT_BROKER_SOCKET` configures git's credential helper and the gcb
+socket; it does not configure GitHub login.
 
 With login enabled, a browser without a session is redirected to `/auth/login`, which forwards to
 GitHub and validates the one-time state and code through the broker. An account not in
-`allowedUsers` is refused. Sessions live in memory (default 14 days, rotated while the session is
-valid), so restarting dsh logs browsers out; `/auth/logout` ends one session and revokes its Peer.
+`allowedUsers` is refused. Login pages, redirects and cookie paths include the advertised public
+URL's pathname as a mount prefix, and cookies use `Secure` when that public URL is HTTPS. Sessions
+live in memory with an absolute lifetime (default 14 days; active use neither rotates nor extends
+it), so after that lifetime or a dsh restart browsers must sign in again; `/auth/logout` ends one
+session and revokes its Peer.
 Disabling `webAuth.github` closes the login routes and revokes existing sessions on the next status
 refresh. If the broker is unreachable, login routes fail closed while API/WebSocket admission is
 still handled by dsh's own token flow. The login routes are anonymous by design and are excluded

@@ -17,14 +17,14 @@
 
 ## Packages
 
-| Package                                          | Description                                                                     | Version                                                                                                           |
-| ------------------------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [`@idsh/mobile`](/packages/mobile)               | Touch CSS, Enter as a line break, and the home-screen icon                      | [![npm](https://img.shields.io/npm/v/@idsh/mobile.svg)](https://www.npmjs.com/package/@idsh/mobile)               |
-| [`@idsh/privileged-ui`](/packages/privileged-ui) | The settings page and DeepSeek account sign-in over a non-loopback origin       | [![npm](https://img.shields.io/npm/v/@idsh/privileged-ui.svg)](https://www.npmjs.com/package/@idsh/privileged-ui) |
-| [`@idsh/remote-access`](/packages/remote-access) | Remote access: binds an address, keeps the mux alive, and requires GitHub login | [![npm](https://img.shields.io/npm/v/@idsh/remote-access.svg)](https://www.npmjs.com/package/@idsh/remote-access) |
-| [`@idsh/host-broker`](/packages/host-broker)     | The host side of `@idsh/host-ops`: a typed, audited socket (not a dsh plugin)   | [![npm](https://img.shields.io/npm/v/@idsh/host-broker.svg)](https://www.npmjs.com/package/@idsh/host-broker)     |
-| [`@idsh/host-ops`](/packages/host-ops)           | The dsh tools that ask the host broker over a unix socket                       | [![npm](https://img.shields.io/npm/v/@idsh/host-ops.svg)](https://www.npmjs.com/package/@idsh/host-ops)           |
-| [`@idsh/forge-gcb`](/packages/forge-gcb)         | The dsh GitHub forge provider backed by gcb, without gh in the container        | [![npm](https://img.shields.io/npm/v/@idsh/forge-gcb.svg)](https://www.npmjs.com/package/@idsh/forge-gcb)         |
+| Package                                          | Description                                                                                             | Version                                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [`@idsh/mobile`](/packages/mobile)               | Touch CSS, Enter as a line break, and the home-screen icon                                              | [![npm](https://img.shields.io/npm/v/@idsh/mobile.svg)](https://www.npmjs.com/package/@idsh/mobile)               |
+| [`@idsh/privileged-ui`](/packages/privileged-ui) | The settings page and DeepSeek account sign-in over a non-loopback origin                               | [![npm](https://img.shields.io/npm/v/@idsh/privileged-ui.svg)](https://www.npmjs.com/package/@idsh/privileged-ui) |
+| [`@idsh/remote-access`](/packages/remote-access) | Remote access: binds an address, keeps the mux alive, and optionally gates browsers behind GitHub login | [![npm](https://img.shields.io/npm/v/@idsh/remote-access.svg)](https://www.npmjs.com/package/@idsh/remote-access) |
+| [`@idsh/host-broker`](/packages/host-broker)     | The host side of `@idsh/host-ops`: a typed, audited socket (not a dsh plugin)                           | [![npm](https://img.shields.io/npm/v/@idsh/host-broker.svg)](https://www.npmjs.com/package/@idsh/host-broker)     |
+| [`@idsh/host-ops`](/packages/host-ops)           | The dsh tools that ask the host broker over a unix socket                                               | [![npm](https://img.shields.io/npm/v/@idsh/host-ops.svg)](https://www.npmjs.com/package/@idsh/host-ops)           |
+| [`@idsh/forge-gcb`](/packages/forge-gcb)         | The dsh GitHub forge provider backed by gcb, without gh in the container                                | [![npm](https://img.shields.io/npm/v/@idsh/forge-gcb.svg)](https://www.npmjs.com/package/@idsh/forge-gcb)         |
 
 ## Documentation
 
