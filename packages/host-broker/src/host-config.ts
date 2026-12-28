@@ -24,6 +24,7 @@ import { parseDocument, type Document } from 'yaml'
 
 import type { BrokerOptions } from './broker.ts'
 import { MAX_TIMER_MS, TIMEOUT_SLACK_MS } from './constants.ts'
+import type { WebAuthConfig, WebAuthGithubConfig } from './web-auth.ts'
 
 export interface HostConfigGcb {
   readonly checkout?: string
@@ -53,6 +54,7 @@ export interface HostConfig {
   readonly rateLimit?: number
   readonly execTimeout?: number
   readonly gcb?: HostConfigGcb
+  readonly webAuth?: WebAuthConfig
 }
 
 type RecordValue = Record<string, unknown>
@@ -74,6 +76,7 @@ const TOP_KEYS = [
   'rateLimit',
   'execTimeout',
   'gcb',
+  'webAuth',
 ] as const
 const GCB_KEYS = [
   'checkout',
@@ -176,6 +179,65 @@ function optionalCompose(record: RecordValue, where: string): string[] | undefin
   })
 }
 
+function optionalAllowedUsers(record: RecordValue, where: string): readonly string[] | undefined {
+  const value = record['allowedUsers']
+  if (value === undefined) {
+    return undefined
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`${where}.allowedUsers must be a non-empty list of GitHub logins`)
+  }
+  return value.map((entry: unknown, index: number): string => {
+    if (typeof entry !== 'string' || entry.trim() === '') {
+      throw new Error(`${where}.allowedUsers[${String(index)}] must be a non-empty string`)
+    }
+    return entry.trim()
+  })
+}
+
+function parseWebAuth(root: RecordValue, file: string): WebAuthConfig | undefined {
+  const raw = root['webAuth']
+  if (raw === undefined) {
+    return undefined
+  }
+  const webAuth = asRecord(raw, `${file}.webAuth`)
+  rejectUnknownKeys(webAuth, ['github'], `${file}.webAuth`)
+  const githubRaw = webAuth['github']
+  if (githubRaw === undefined) {
+    throw new Error(`${file}.webAuth.github is required`)
+  }
+  const githubWhere = `${file}.webAuth.github`
+  const github = asRecord(githubRaw, githubWhere)
+  rejectUnknownKeys(
+    github,
+    ['clientId', 'clientSecret', 'clientSecretPath', 'allowedUsers'],
+    githubWhere,
+  )
+  const clientId = optionalString(github, 'clientId', githubWhere)
+  if (clientId === undefined) {
+    throw new Error(`${githubWhere}.clientId is required`)
+  }
+  const clientSecret = optionalString(github, 'clientSecret', githubWhere)
+  const clientSecretPath = optionalString(github, 'clientSecretPath', githubWhere, true)
+  if (clientSecret !== undefined && clientSecretPath !== undefined) {
+    throw new Error(`${githubWhere} must set only one of clientSecret and clientSecretPath`)
+  }
+  if (clientSecret === undefined && clientSecretPath === undefined) {
+    throw new Error(`${githubWhere} needs clientSecret or clientSecretPath`)
+  }
+  const allowedUsers = optionalAllowedUsers(github, githubWhere)
+  if (allowedUsers === undefined) {
+    throw new Error(`${githubWhere}.allowedUsers is required`)
+  }
+  const parsed: WebAuthGithubConfig = {
+    clientId,
+    allowedUsers,
+    ...(clientSecret === undefined ? {} : { clientSecret }),
+    ...(clientSecretPath === undefined ? {} : { clientSecretPath }),
+  }
+  return { github: parsed }
+}
+
 /** Parse one YAML config text, refusing unknown keys, wrong types and relative private paths. */
 export function parseHostConfig(text: string, file = 'host config'): HostConfig {
   let document: Document
@@ -213,6 +275,7 @@ export function parseHostConfig(text: string, file = 'host config'): HostConfig 
     file,
     MAX_TIMER_MS - TIMEOUT_SLACK_MS,
   )
+  const webAuth = parseWebAuth(root, file)
   const config: HostConfig = {
     ...(socket === undefined ? {} : { socket }),
     ...(audit === undefined ? {} : { audit }),
@@ -229,6 +292,7 @@ export function parseHostConfig(text: string, file = 'host config'): HostConfig 
     ...(checkout === undefined ? {} : { checkout }),
     ...(rateLimit === undefined ? {} : { rateLimit }),
     ...(execTimeout === undefined ? {} : { execTimeout }),
+    ...(webAuth === undefined ? {} : { webAuth }),
   }
   const gcbRaw = root['gcb']
   let gcb: HostConfigGcb | undefined
@@ -282,6 +346,7 @@ export function hostConfigToBrokerOptions(config: HostConfig): Partial<BrokerOpt
     ...(config.checkout === undefined ? {} : { checkout: config.checkout }),
     ...(config.rateLimit === undefined ? {} : { rateLimitPerMinute: config.rateLimit }),
     ...(config.execTimeout === undefined ? {} : { execTimeoutMs: config.execTimeout }),
+    ...(config.webAuth === undefined ? {} : { webAuth: config.webAuth }),
     ...(gcb?.checkout === undefined ? {} : { gcbCheckout: gcb.checkout }),
     ...(gcb?.deployDir === undefined ? {} : { gcbDeployDir: gcb.deployDir }),
     ...(gcb?.host === true ? { gcbHostUpdate: true } : {}),

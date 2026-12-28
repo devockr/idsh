@@ -560,6 +560,7 @@ void test('the broker answers, audits, and keeps its socket private', async () =
         'container.file',
         'run',
         'disk.usage',
+        'webAuth.status',
       ],
     )
     // The plugin refuses an operation without a summary, so a describeTable that dropped it would

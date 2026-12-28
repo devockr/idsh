@@ -62,6 +62,7 @@ import {
   type OpContext,
   type OpDefinition,
 } from './sources.ts'
+import { createWebAuthRuntime, type WebAuthConfig } from './web-auth.ts'
 
 /** The operation that answers with the table itself, so the plugin never hard-codes it. */
 export const DESCRIBE_OP = 'ops.describe'
@@ -132,6 +133,10 @@ export interface BrokerOptions {
   readonly configPath?: string
   /** Injectable clock, so the rate limiter is testable without sleeping. */
   readonly now?: () => number
+  /** GitHub OAuth login settings; absent keeps the three `webAuth.*` operations disabled. */
+  readonly webAuth?: WebAuthConfig
+  /** Injectable GitHub transport for tests; production uses global `fetch`. */
+  readonly webAuthFetch?: typeof fetch
 }
 
 export interface RunningBroker {
@@ -308,6 +313,13 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
   )
   const auditPath = options.auditPath
   const now = options.now ?? Date.now
+  const webAuth =
+    options.webAuth === undefined
+      ? undefined
+      : createWebAuthRuntime(options.webAuth, {
+          now,
+          ...(options.webAuthFetch === undefined ? {} : { fetch: options.webAuthFetch }),
+        })
 
   // A build root per socket *path*, not per basename: two sockets with the same name in different
   // directories must not share (and sweep) one another's clones.
@@ -354,6 +366,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     ...(gcbProbeRepo === undefined ? {} : { gcbProbeRepo }),
     ...(gcbSocket === undefined ? {} : { gcbSocket }),
     ...(configPath === undefined ? {} : { configPath }),
+    ...(webAuth === undefined ? {} : { webAuth }),
   }
   const limiter = new RateLimiter(rateLimitPerMinute)
   const sockets = new Set<net.Socket>()

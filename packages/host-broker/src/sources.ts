@@ -47,6 +47,9 @@ import {
   AUTHORIZE_TIMEOUT_MS,
   AUTHORIZE_MARGIN_MS,
   GCB_PULL_TIMEOUT_MS,
+  MAX_GITHUB_CODE_CHARS,
+  MAX_GITHUB_REDIRECT_URI_CHARS,
+  MAX_GITHUB_STATE_CHARS,
   MAX_ERROR_CHARS,
   MAX_EXEC_BUFFER_BYTES,
   MAX_OUTPUT_BYTES,
@@ -63,6 +66,7 @@ import { editHostConfigGcbSocket, parseHostConfig, writeHostFileAtomic } from '.
 import type { Keep } from './limits.ts'
 import { BrokerFault } from './protocol.ts'
 import { assertSocketDirectory, assertSocketPathParents } from './socket-path.ts'
+import type { WebAuthRuntime } from './web-auth.ts'
 
 /** Where an operation reads from, which container it drives, and how long a program may run. */
 export interface OpContext {
@@ -124,6 +128,8 @@ export interface OpContext {
   readonly signal?: AbortSignal
   /** The host-only YAML config, when `--config` supplied it. */
   readonly configPath?: string
+  /** GitHub OAuth login; absent when the host config does not configure `webAuth`. */
+  readonly webAuth?: WebAuthRuntime
 }
 
 /** An answer plus work that must not start until that answer has been written. */
@@ -4514,6 +4520,77 @@ export const OPS: readonly OpDefinition[] = [
     async run(args, ctx) {
       rejectUnknown(args, [])
       return diskUsage(ctx)
+    },
+  },
+  {
+    name: 'webAuth.status',
+    summary: 'Whether GitHub login is configured on this host broker.',
+    input: { type: 'object', properties: {}, additionalProperties: false },
+    run(args, ctx) {
+      rejectUnknown(args, [])
+      const enabled = ctx.webAuth !== undefined
+      return Promise.resolve({
+        text: JSON.stringify({ enabled }),
+        data: { enabled },
+      })
+    },
+  },
+  {
+    name: 'webAuth.begin',
+    summary: 'Start a GitHub login: a one-time state and the GitHub authorize URL.',
+    requires: ['webAuth'],
+    input: {
+      type: 'object',
+      properties: {
+        redirectUri: {
+          type: 'string',
+          description: 'The GitHub login callback URL, derived from the public URL.',
+        },
+      },
+      required: ['redirectUri'],
+      additionalProperties: false,
+    },
+    run(args, ctx) {
+      rejectUnknown(args, ['redirectUri'])
+      const redirectUri = text(args, 'redirectUri', MAX_GITHUB_REDIRECT_URI_CHARS)
+      if (redirectUri === undefined || redirectUri === '') {
+        throw new BrokerFault('bad-argument', 'redirectUri is required')
+      }
+      const webAuth = ctx.webAuth
+      if (webAuth === undefined) {
+        throw new BrokerFault('unavailable', 'webAuth is not configured')
+      }
+      const result = webAuth.begin(redirectUri)
+      return Promise.resolve({ text: JSON.stringify(result), data: result })
+    },
+  },
+  {
+    name: 'webAuth.callback',
+    summary: 'Redeem a GitHub OAuth code and state for the verified login and allowlist verdict.',
+    requires: ['webAuth'],
+    timeoutMs: 30_000,
+    input: {
+      type: 'object',
+      properties: {
+        code: { type: 'string', description: 'The OAuth code GitHub redirected with.' },
+        state: { type: 'string', description: 'The one-time state the login issued.' },
+      },
+      required: ['code', 'state'],
+      additionalProperties: false,
+    },
+    async run(args, ctx) {
+      rejectUnknown(args, ['code', 'state'])
+      const code = text(args, 'code', MAX_GITHUB_CODE_CHARS)
+      const state = text(args, 'state', MAX_GITHUB_STATE_CHARS)
+      if (code === undefined || state === undefined || code === '' || state === '') {
+        throw new BrokerFault('bad-argument', 'code and state are required')
+      }
+      const webAuth = ctx.webAuth
+      if (webAuth === undefined) {
+        throw new BrokerFault('unavailable', 'webAuth is not configured')
+      }
+      const result = await webAuth.complete(code, state, ctx.signal)
+      return { text: JSON.stringify(result), data: result }
     },
   },
 ]
