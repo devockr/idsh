@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -336,6 +336,11 @@ void test('webAuth operations report status and answer begin and callback throug
     })
     assert.equal(badRedirect.ok, false)
     assert.equal(badRedirect.error?.code, 'bad-argument')
+
+    const audit = await readFile(fake.auditPath, 'utf8')
+    assert.match(audit, /"op":"webAuth\.callback"/u)
+    assert.doesNotMatch(audit, /code-1/u)
+    assert.doesNotMatch(audit, new RegExp(beginData.state, 'u'))
   } finally {
     await broker.close()
   }

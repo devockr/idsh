@@ -603,7 +603,7 @@ async function answer(
         durationMs: now() - started,
         bytes: outcome.bytes,
         truncated: outcome.truncated,
-        args: boundedArgs(args),
+        args: boundedArgs(auditableArgs(op, args)),
         ...(outcome.error === undefined ? {} : { error: outcome.error }),
       })
     } catch {
@@ -836,6 +836,19 @@ function boundedArgs(args: Record<string, unknown>): string {
   return encoded.length <= MAX_AUDIT_ARGS_CHARS
     ? encoded
     : `${encoded.slice(0, MAX_AUDIT_ARGS_CHARS)}…`
+}
+
+/** OAuth callback credentials are single-use but still not for a durable audit file. */
+function auditableArgs(op: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (op !== 'webAuth.callback') {
+    return args
+  }
+  const redacted = '[redacted]'
+  return {
+    ...args,
+    ...('code' in args ? { code: redacted } : {}),
+    ...('state' in args ? { state: redacted } : {}),
+  }
 }
 
 /** Append one audit record; a request whose record cannot be appended whole fails. */

@@ -488,7 +488,8 @@ to escape, nothing that can backtrack.
   oldest bytes are dropped) and a head operation the first 1 MiB (the newest are), then the answer
   cap keeps the newest lines for a log and the first ones otherwise, always saying `truncated`.
 - **Audit**: one JSON line per request — operation, outcome, duration, bytes, truncation, the
-  arguments capped at 200 characters — written before the response. If the audit cannot be written,
+  arguments capped at 200 characters (`webAuth.callback` records `code` and `state` as redacted) —
+  written before the response. If the audit cannot be written,
   the response is an error, not a success. A build whose audit fails reports the current `:dev` or
   `:base` tag state and that the tag was left in place. The file is append-only and unbounded; rotating it is the
   host's job, with the same log rotation everything else on that machine gets. The state directory

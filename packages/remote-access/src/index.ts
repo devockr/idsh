@@ -178,6 +178,15 @@ interface HostAnswer {
   readonly data?: unknown
 }
 
+class BrokerCallError extends Error {
+  readonly code: string | undefined
+
+  constructor(message: string, code: string | undefined) {
+    super(message)
+    this.code = code
+  }
+}
+
 interface Session {
   readonly id: string
   readonly login: string
@@ -233,6 +242,22 @@ function cookieValue(headers: RequestHeaders, cookieName: string): string | unde
     }
   }
   return undefined
+}
+
+function hasAuthCookie(headers: RequestHeaders): boolean {
+  for (const field of headerValues(headers, 'cookie')) {
+    for (const part of field.split(';')) {
+      const trimmed = part.trim()
+      const equals = trimmed.indexOf('=')
+      if (equals <= 0) {
+        continue
+      }
+      if (trimmed.slice(0, equals).startsWith('dsh-auth-')) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 function serializeCookie(
@@ -471,11 +496,13 @@ function callHost(
       }
       const fault = parseObject(envelope['error'])
       const message = fault?.['message']
+      const code = fault?.['code']
       finish(
-        new Error(
+        new BrokerCallError(
           typeof message === 'string' && message !== ''
             ? message
             : 'the host broker refused the request',
+          typeof code === 'string' ? code : undefined,
         ),
       )
     })
@@ -622,6 +649,10 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       lastStatusWarning = ''
       return enabled
     } catch (error) {
+      if (error instanceof BrokerCallError && error.code === 'unknown-op') {
+        lastStatusWarning = ''
+        return false
+      }
       const message = errorMessage(error)
       if (message !== lastStatusWarning) {
         lastStatusWarning = message
@@ -843,6 +874,10 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
       redirect(response, loginError(base, 'not-allowed', next), clearAuthCookies(base))
       return
     }
+    if (!active || disposed) {
+      redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))
+      return
+    }
     let sessionId: string
     try {
       sessionId = createSession(login)
@@ -900,12 +935,7 @@ export async function apply(ctx: HostContext, config: Config = {}): Promise<void
     if (url.searchParams.has('token')) {
       return false
     }
-    for (const cookieName of headerValues(request.headers, 'cookie')) {
-      if (cookieName.includes('dsh-auth-')) {
-        return false
-      }
-    }
-    return true
+    return !hasAuthCookie(request.headers)
   }
 
   const requestListener: RequestListener = async (request, response, next) => {
