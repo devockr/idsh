@@ -111,6 +111,27 @@ RUN set -e; for d in /opt/dsh/packages/*/; do \
         || { echo "${d}src is newer than ${d}$(basename "${stamp}") — run pnpm build" >&2; exit 1; }; \
     done
 
+# A linked plugin can declare runtime dependencies, and Node resolves those from the package's own
+# `node_modules` upward, stopping at `/opt/dsh/node_modules` before it reaches dsh's own install.
+# Install the workspace's runtime graph there, without dsh's `@deepseek-ai/*` peers: those would
+# shadow the dsh version the base image pins. The first pass derives a lockfile without optional
+# peers from the repository's lockfile (which pnpm's auto-install-peers default would have
+# supplemented), so the second pass can stay frozen and still installs only runtime dependencies.
+# `shamefully-hoist` links that graph at the workspace root as well: a mounted built checkout has no
+# `node_modules`, and a host-installed symlink would point at the host, not at this image.
+# The fixture is a dependency probe: copying only its manifest here makes the workspace lockfile
+# include its runtime dependencies; its sources arrive later with the rest of tools/dev.
+COPY --chmod=644 package.json pnpm-workspace.yaml pnpm-lock.yaml /opt/dsh/
+COPY --chmod=644 image/package.json /opt/dsh/image/package.json
+COPY --chmod=644 tools/dev/plugin-deps-fixture/package.json /opt/dsh/tools/dev/plugin-deps-fixture/package.json
+RUN --mount=type=cache,id=pnpm_store,target=/root/.local/share/pnpm/store,sharing=locked \
+  cd /opt/dsh \
+  && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile \
+    --config.auto-install-peers=false --config.registry="$NPM_REGISTRY" \
+  && pnpm install --prod --frozen-lockfile --ignore-scripts \
+    --config.auto-install-peers=false --config.shamefully-hoist=true \
+    --config.registry="$NPM_REGISTRY"
+
 RUN set -e; mkdir -p /opt/dsh/home \
  && export HOME=/opt/dsh/home \
  && printf 'registry=%s\n' "$NPM_REGISTRY" > "$HOME/.npmrc" \

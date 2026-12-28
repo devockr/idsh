@@ -340,7 +340,11 @@ For local development with the dev image and the broker's local client build, se
   broken or below the image's version, compared by each package's own `package.json`. A copied
   package at that version or above is left alone, which is where a pinned version or a fork lives. A package is
   turned off by dropping it from the bundle list (the UI's Plugins page), not by uninstalling it.
-  Plugins live in the `.dsh` mount and survive recreations.
+  Plugins live in the `.dsh` mount and survive recreations. A plugin may declare its own runtime
+  packages in `dependencies`: the published image installs them with the plugin, while the dev
+  image installs the workspace's production graph at `/opt/dsh` from the root lockfile, without
+  dsh's own `@deepseek-ai/*` peers, so linked plugins and a mounted built checkout resolve them
+  there.
 - **Remote exposure** — what reaches the UI is the address the entrypoint binds and the port you
   publish: a published port forwards to that address, and the bind also puts it into dsh's
   browser-trust fence. Put TLS and auth (or a VPN) in front unless that network is trusted; see

@@ -1,10 +1,15 @@
-# Deny by default — this file is for the dev image (`Dockerfile.dev`), which COPYes packages/ and
-# nothing else: the rest of the base comes from Dockerfile's `base` target. The Dockerfile itself
-# is whitelisted because BuildKit reads `-f <file>` from the context when it lives inside it.
+# Deny by default — this file is for the dev image (`Dockerfile.dev`), which COPYes packages/ plus
+# the workspace manifests its link: plugins resolve runtime dependencies through: the rest of the
+# base comes from Dockerfile's `base` target. The Dockerfile itself is whitelisted because BuildKit
+# reads `-f <file>` from the context when it lives inside it.
 *
 !packages/
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!image/
 !tools/
-packages/*/node_modules
+**/node_modules
 !Dockerfile.dev
 
 # Synology's metadata directories; they carry no build input and their files are newer than the
