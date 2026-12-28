@@ -1,5 +1,25 @@
 # @idsh/image
 
+## 0.6.0
+
+### Minor Changes
+
+- [#174](https://github.com/devockr/idsh/pull/174) [`1b88218`](https://github.com/devockr/idsh/commit/1b88218c068abb9b692cd73073e8a63d2b1c14c7) Thanks [@JounQin](https://github.com/JounQin)! - Report root-surface changes when the requested source differs from `main` on those files: the `deploy.source` preview carries them as bounded structured data with a preview identity, pinned source/main commits, and omitted counts, and the `deploy.build` confirmation lets the person choose main's root or the PR source's root for that dev preview while base/published builds keep main's. Distinguish dev root files from other root files in the source context, surface a truncated preview and restate the other-root warning from structured data, bind the root choice to the preview identity, reject symlinked control files and missing `Dockerfile.dev`, make the default replacement exact, and report both sides of root-file renames.
+
+### Patch Changes
+
+- [#220](https://github.com/devockr/idsh/pull/220) [`ed61276`](https://github.com/devockr/idsh/commit/ed612767a1c796e7433d724ee9e7ab760ae1b009) Thanks [@JounQin](https://github.com/JounQin)! - Accept the dsh 0.4.0 line in the plugins' peer ranges
+
+  `@deepseek-ai/dsh@0.4.0-rc.1` — the line the image now pins — fell outside every declared range, so
+  the image would have refused to install its own plugins. Mobile, privileged-ui and host-ops add the
+  0.4.0 clause the convention asks for. The experimental forge package's contract changed too, so
+  `@idsh/forge-gcb` moves to the grouped `ForgeProvider` contract (`status`, `actions` and `code`),
+  returns a typed failure from `findByHead` instead of rejecting, and requires the 0.4.0 line instead
+  of keeping the old shape. The image is bumped in the same changeset because it bakes the versions
+  that carry them.
+
+- [#195](https://github.com/devockr/idsh/pull/195) [`73d68b8`](https://github.com/devockr/idsh/commit/73d68b82e4f2561ab865c226590cb30482a07aaf) Thanks [@JounQin](https://github.com/JounQin)! - Replace the live profile manifest with a single rename so a process stop cannot leave it missing; keep directory and symlink replacement parked and restorable.
+
 ## 0.5.0
 
 ### Minor Changes

@@ -121,9 +121,9 @@ RUN mkdir -p /opt/dsh/home \
   && printf 'registry=%s\n' "$NPM_REGISTRY" > "$HOME/.npmrc" \
   && dsh web --dump-config > /dev/null \
   && dsh plugin --profile web add @deepseek-ai/dsh-experimental-forge-bundle@0.4.0-rc.1 \
-  && dsh plugin --profile web add @idsh/mobile@0.0.6 \
-  && dsh plugin --profile web add @idsh/privileged-ui@0.1.1 \
+  && dsh plugin --profile web add @idsh/mobile@0.1.0 \
+  && dsh plugin --profile web add @idsh/privileged-ui@0.1.2 \
   && dsh plugin --profile web add @idsh/remote-access@0.0.2 \
-  && dsh plugin --profile web add @idsh/host-ops@0.4.4 \
-  && dsh plugin --profile web add @idsh/forge-gcb@0.1.0 \
+  && dsh plugin --profile web add @idsh/host-ops@0.5.0 \
+  && dsh plugin --profile web add @idsh/forge-gcb@0.1.1 \
   && test -f /opt/dsh/home/.dsh/profiles/web/package.json
