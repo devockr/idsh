@@ -2,8 +2,8 @@
 
 ## Summary
 
-Two settings that together make a dsh Web profile usable from another machine: one of them dsh
-deliberately will not do from the command line, and the other it will no longer let anyone do.
+Three parts that together make a dsh Web profile usable from another machine: binding a reachable
+address, keeping the live connection alive, and restricting who may sign in.
 
 1. **Bind an address another machine can reach.** The shipped `webserver` row binds
    `127.0.0.1`, so the GUI accepts connections from its own host only. Until
@@ -22,8 +22,10 @@ deliberately will not do from the command line, and the other it will no longer 
    connection dies and reconnects for no real reason. This bundle raises the
    interval to 30000ms (~60-90 seconds).
 
-It is config only: no code, no dependency, and no entry touched other than
-`webserver` and `typert-gateway`.
+It also adds **GitHub login**: page requests are sent to `/auth/login` until a login is verified
+through the host broker, and a verified login becomes an ordinary dsh Peer for API calls and
+WebSocket upgrades. Emergency `?token=` access keeps working. The host broker holds the OAuth app
+secret and the allowed logins; this package imports no dsh code and declares no dependencies.
 
 ## Use this package
 
@@ -44,6 +46,45 @@ docker exec -u app -e HOME=/home/app dsh dsh plugin --profile web add @idsh/remo
 
 That image installs this package on first boot rather than carrying an overlay of its
 own, so both halves come from here.
+
+## GitHub login
+
+The host broker's config owns the OAuth app and the allowlist, so the secret never enters the dsh
+container:
+
+The host config is the YAML file passed to `idsh-host --config <file>`; there is no default path. If
+the broker was started with flags only, create one outside every bind mount (for example
+`~/.config/idsh-host/config.yml`) and add `--config <file>` to its launch command.
+
+```yaml
+# host-only host config (idsh-host --config <file>)
+webAuth:
+  github:
+    clientId: <GitHub OAuth App client id>
+    clientSecretPath: /path/on/host/to/client-secret
+    allowedUsers: [JounQin]
+```
+
+The callback URL is not configured on the host: the plugin derives it from the Web app's advertised
+public URL (`DSH_PUBLIC_URL` / `--public-url`, otherwise the listener origin) as
+`<public URL>/auth/github/callback`, keeping any mount prefix, and passes it to `webAuth.begin`. The
+GitHub OAuth App's callback URL must match that derived URL. The broker validates the supplied URL
+(HTTPS, or HTTP only on loopback, no credentials, query or fragment, ending at
+`/auth/github/callback`) and uses the same URL for the token exchange. `allowedUsers` is the exact
+list of GitHub logins allowed to sign in, compared case-insensitively. The broker exposes
+`webAuth.status` to report whether login is configured, and offers `webAuth.begin` /
+`webAuth.callback` only when `webAuth.github` is set; those two run over the host socket and never
+the public port. Set `GIT_BROKER_SOCKET` / mount the host socket so `@idsh/remote-access` can reach
+it (its `socketPath` config defaults to `/run/idsh-host/host.sock`).
+
+With login enabled, a browser without a session is redirected to `/auth/login`, which forwards to
+GitHub and validates the one-time state and code through the broker. An account not in
+`allowedUsers` is refused. Sessions live in memory (default 14 days, rotated while the session is
+valid), so restarting dsh logs browsers out; `/auth/logout` ends one session and revokes its Peer.
+Disabling `webAuth.github` closes the login routes and revokes existing sessions on the next status
+refresh. If the broker is unreachable, login routes fail closed while API/WebSocket admission is
+still handled by dsh's own token flow. The login routes are anonymous by design and are excluded
+from session enforcement; `?token=` and `dsh-auth-` cookies keep working as emergency access.
 
 ## Where this fits
 

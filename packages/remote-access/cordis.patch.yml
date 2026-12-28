@@ -31,3 +31,11 @@
     # ~4-6s of network stall before the UI's mux socket dies and the client
     # reconnects; 30000 tolerates ~60-90s.
     websocketHeartbeatIntervalMs: 30000
+
+# The host half: GitHub login for a Web profile reached from another machine. It stays
+# inactive until the host broker's config carries `webAuth.github`; the broker holds the
+# OAuth app secret and checks the GitHub login against `allowedUsers`. A profile that
+# mounts the broker socket elsewhere overrides `socketPath` here.
+- insert:
+    - id: remote-access
+      name: '@idsh/remote-access'
