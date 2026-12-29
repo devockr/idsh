@@ -523,16 +523,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
   }
 
-  const revokeSession = async (id: string): Promise<void> => {
-    const session = sessions.get(id)
-    if (session !== undefined) {
-      await endSession(session, true)
-    }
-  }
-
   /** Removes the session immediately; a slow or stalled Peer disposal cannot block callers. */
   const revokeLater = (session: Session): void => {
-    void endSession(session, true).catch(error => {
+    void endSession(session, true).catch((error: unknown) => {
       warn(`remote-access: revoking a login session failed: ${errorMessage(error)}`)
     })
   }
@@ -551,7 +544,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return undefined
     }
     if (session.peer.signal.aborted || Date.now() >= session.expiresAt) {
-      void revokeSession(id)
+      revokeLater(session)
       return undefined
     }
     return session
@@ -854,7 +847,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     ])
   }
 
-  const handleLogout: WebRoute['handler'] = async (request, response): Promise<void> => {
+  const handleLogout: WebRoute['handler'] = (request, response): void => {
     if (request.method !== 'POST') {
       response.writeHead(HTTP_METHOD_NOT_ALLOWED, { allow: 'POST' })
       response.end()
@@ -862,7 +855,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
     const id = cookieValue(request.headers, SESSION_COOKIE)
     if (id !== undefined) {
-      await revokeSession(id)
+      const session = sessions.get(id)
+      if (session !== undefined) {
+        revokeLater(session)
+      }
     }
     const base = advertisedBase(ctx)
     response.writeHead(HTTP_NO_CONTENT, {

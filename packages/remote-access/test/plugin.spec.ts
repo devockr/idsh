@@ -789,6 +789,64 @@ void runTest(
   },
 )
 
+void runTest('logout does not wait for Peer disposal', async () => {
+  const broker = await startFakeBroker()
+  const test = makeContext()
+  await apply(test.ctx, { socketPath: broker.socketPath })
+  try {
+    const begin = await callRoute(test.routes, '/auth/github/login', {
+      method: 'GET',
+      url: '/auth/github/login',
+      headers: {},
+    })
+    const state = cookieFrom(begin, 'dsh-github-state')
+    assert.ok(state !== undefined)
+    const callback = await callRoute(test.routes, '/auth/github/callback', {
+      method: 'GET',
+      url: `/auth/github/callback?code=code-1&state=${state}`,
+      headers: { cookie: `dsh-github-state=${state}` },
+    })
+    const sessionId = cookieFrom(callback, 'dsh-github-session')
+    assert.ok(sessionId !== undefined)
+    const peer = test.peers[0]
+    peer.dispose = () => {
+      peer.controller.abort()
+      return new Promise<void>(() => undefined)
+    }
+    const request: ConnectionTrustRequest = {
+      headers: { cookie: `dsh-github-session=${sessionId}` },
+    }
+    assert.equal(test.providers[0].authenticate(request), peer)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const logout = await Promise.race([
+      callRoute(test.routes, '/auth/logout', {
+        method: 'POST',
+        url: '/auth/logout',
+        headers: { cookie: `dsh-github-session=${sessionId}` },
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error('logout waited for Peer disposal'))
+        }, REVOKE_WAIT_MS)
+      }),
+    ]).finally(() => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+      }
+    })
+    assert.equal(logout.status, HTTP_NO_CONTENT)
+    assert.equal(test.providers[0].authenticate(request), undefined)
+  } finally {
+    for (const peer of test.peers) {
+      peer.dispose = async () => {
+        peer.controller.abort()
+      }
+    }
+    await test.cleanup()
+    await broker.close()
+  }
+})
+
 void runTest('a failed begin answers with a login error instead of an open redirect', async () => {
   const broker = await startFakeBroker({ beginError: 'GitHub is unreachable' })
   const test = makeContext()
