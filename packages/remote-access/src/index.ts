@@ -530,6 +530,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
   }
 
+  /** Removes the session immediately; a slow or stalled Peer disposal cannot block callers. */
+  const revokeLater = (session: Session): void => {
+    void endSession(session, true).catch(error => {
+      warn(`remote-access: revoking a login session failed: ${errorMessage(error)}`)
+    })
+  }
+
   const revokeAll = async (): Promise<void> => {
     await Promise.all([...sessions.values()].map(session => endSession(session, true)))
   }
@@ -598,14 +605,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
     refreshInFlight = true
     try {
-      const sweep: Promise<void>[] = []
       const now = Date.now()
       for (const session of sessions.values()) {
         if (session.peer.signal.aborted || now >= session.expiresAt) {
-          sweep.push(endSession(session, true))
+          revokeLater(session)
         }
       }
-      await Promise.all(sweep)
       const enabled = await statusRequest()
       if (disposed || enabled === undefined) {
         return
@@ -616,7 +621,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       active = enabled
       activation += 1
       if (!enabled) {
-        await revokeAll()
+        for (const session of sessions.values()) {
+          revokeLater(session)
+        }
       }
     } finally {
       refreshInFlight = false

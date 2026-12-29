@@ -707,6 +707,88 @@ void runTest(
   },
 )
 
+void runTest(
+  'a stalled Peer cleanup does not block status refreshes or login revocation',
+  async () => {
+    const broker = await startFakeBroker()
+    const test = makeContext()
+    const realNow = Date.now
+    let offset = 0
+    Date.now = () => realNow() + offset
+    await apply(test.ctx, {
+      socketPath: broker.socketPath,
+      refreshMs: 1000,
+      sessionDays: 1,
+    })
+    const login = async (): Promise<string> => {
+      const begin = await callRoute(test.routes, '/auth/github/login', {
+        method: 'GET',
+        url: '/auth/github/login',
+        headers: {},
+      })
+      const state = cookieFrom(begin, 'dsh-github-state')
+      assert.ok(state !== undefined)
+      const callback = await callRoute(test.routes, '/auth/github/callback', {
+        method: 'GET',
+        url: `/auth/github/callback?code=code-1&state=${state}`,
+        headers: { cookie: `dsh-github-state=${state}` },
+      })
+      const sessionId = cookieFrom(callback, 'dsh-github-session')
+      assert.ok(sessionId !== undefined)
+      return sessionId
+    }
+    const stall = (peer: FakePeer): void => {
+      peer.dispose = () => {
+        peer.controller.abort()
+        return new Promise<void>(() => undefined)
+      }
+    }
+    try {
+      await login()
+      stall(test.peers[0])
+      offset = 2 * 24 * 60 * 60 * 1000
+      const liveSession = await login()
+      stall(test.peers[1])
+      const request: ConnectionTrustRequest = {
+        headers: { cookie: `dsh-github-session=${liveSession}` },
+      }
+      assert.equal(test.providers[0].authenticate(request), test.peers[1])
+      broker.status.enabled = false
+      const started = Date.now()
+      while (test.providers[0].authenticate(request) !== undefined) {
+        if (Date.now() - started > REVOKE_WAIT_MS) {
+          throw new Error('a stalled Peer cleanup blocked login revocation')
+        }
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      assert.equal(test.peers[1].signal.aborted, true)
+      broker.status.enabled = true
+      const waitStarted = Date.now()
+      while (Date.now() - waitStarted < REVOKE_WAIT_MS) {
+        const loginPage = await callRoute(test.routes, '/auth/login', {
+          method: 'GET',
+          url: '/auth/login',
+          headers: {},
+        })
+        if (loginPage.status === HTTP_OK) {
+          return
+        }
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      throw new Error('a stalled Peer cleanup blocked the next status refresh')
+    } finally {
+      Date.now = realNow
+      for (const peer of test.peers) {
+        peer.dispose = async () => {
+          peer.controller.abort()
+        }
+      }
+      await test.cleanup()
+      await broker.close()
+    }
+  },
+)
+
 void runTest('a failed begin answers with a login error instead of an open redirect', async () => {
   const broker = await startFakeBroker({ beginError: 'GitHub is unreachable' })
   const test = makeContext()
