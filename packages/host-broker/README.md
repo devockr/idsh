@@ -76,7 +76,7 @@ broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches (
 
 Moving the socket is a full migration. Choose the target directory (default
 `/opt/idsh-host/gcb-socket`; `/opt` is normally root-owned, so create its parent once with
-`sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /opt/idsh-host`), export it as
+`sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /opt/idsh-host`, export it as
 `GCB_SOCKET_DIR` in the shell for the migration commands (shell expansion does not read `.env`),
 create it with `install -d -m 700 "$GCB_SOCKET_DIR"`, and keep it owned and writable only by the
 user gcb runs as.
