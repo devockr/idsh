@@ -68,6 +68,9 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   origin, keeping any mount prefix) and passed to `webAuth.begin`; the broker validates it and uses
   it for the token exchange. `begin`/`callback` are offered
   only when login is configured; `?token=` and `dsh-auth-` cookies stay working as emergency access.
+  Its inserted profile row must not reuse the id `remote-access`: dsh 0.4.0-rc.1's base bundle owns
+  that id for `@deepseek-ai/dsh-api-remote-access`, which provides the `remoteAccess` service, and
+  a duplicate id replaces that row and leaves the gateway and UI entries pending.
   Changing the webAuth operations or config requires updating `ROADMAP.md`,
   `packages/host-broker/README.md` and `packages/remote-access/README.md` together.
 - **The forge panel reads through the broker too.** `@idsh/forge-gcb` replaces the stock
