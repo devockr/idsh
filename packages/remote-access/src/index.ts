@@ -117,7 +117,6 @@ interface WebApp {
 
 interface Session {
   readonly id: string
-  readonly login: string
   readonly peer: PeerScope
   readonly expiresAt: number
   readonly upgrades: Set<Duplex>
@@ -245,7 +244,13 @@ function safeNext(value: string | null | undefined): string | undefined {
   if (url.origin !== 'http://dsh.invalid') {
     return undefined
   }
-  return `${url.pathname}${url.search}${url.hash}`
+  const target = `${url.pathname}${url.search}${url.hash}`
+  // Dot-segment removal can turn `/..//host` into `//host`, which a Location header would read
+  // as another host.
+  if (target.startsWith('//')) {
+    return undefined
+  }
+  return target
 }
 
 function requestUrl(request: IncomingMessage): URL | undefined {
@@ -550,12 +555,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     return session
   }
 
-  const createSession = (login: string): string => {
+  const createSession = (): string => {
     const id = randomBytes(SESSION_BYTES).toString('base64url')
     const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
     const session: Session = {
       id,
-      login,
       peer,
       expiresAt: Date.now() + resolved.sessionDays * SECONDS_PER_DAY * 1000,
       upgrades: new Set(),
@@ -789,7 +793,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       redirect(response, loginError(base, 'state', next), clearAuthCookies(base))
       return
     }
-    let login: string
     let allowed: boolean
     const startedActivation = activation
     try {
@@ -809,7 +812,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       ) {
         throw new Error('the callback answer has no login verdict')
       }
-      login = checkedLogin
       allowed = checkedAllowed
     } catch (error) {
       const busy = error instanceof HostRefusal && error.code === 'too-many-requests'
@@ -831,7 +833,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
     let sessionId: string
     try {
-      sessionId = createSession(login)
+      sessionId = createSession()
     } catch (error) {
       warn(`remote-access: creating a login Peer failed: ${errorMessage(error)}`)
       redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))

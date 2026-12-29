@@ -600,6 +600,41 @@ void runTest(
   },
 )
 
+void runTest('a protocol-relative next target is rejected after normalization', async () => {
+  const broker = await startFakeBroker()
+  const test = makeContext()
+  await apply(test.ctx, { socketPath: broker.socketPath })
+  try {
+    const page = await callRoute(test.routes, '/auth/login', {
+      method: 'GET',
+      url: '/auth/login?next=%2F..%2F%2Fevil.example',
+      headers: {},
+    })
+    assert.equal(page.status, HTTP_OK)
+    assert.doesNotMatch(page.body ?? '', /evil\.example/u)
+
+    const begin = await callRoute(test.routes, '/auth/github/login', {
+      method: 'GET',
+      url: '/auth/github/login',
+      headers: {},
+    })
+    const state = cookieFrom(begin, 'dsh-github-state')
+    assert.ok(state !== undefined)
+    const callback = await callRoute(test.routes, '/auth/github/callback', {
+      method: 'GET',
+      url: `/auth/github/callback?code=code-1&state=${state}`,
+      headers: {
+        cookie: `dsh-github-state=${state}; dsh-github-next=%2F..%2F%2Fevil.example`,
+      },
+    })
+    assert.equal(callback.status, HTTP_FOUND)
+    assert.equal(callback.headers['location'], '/')
+  } finally {
+    await test.cleanup()
+    await broker.close()
+  }
+})
+
 void runTest('a disallowed GitHub login is refused without creating a Peer', async () => {
   const broker = await startFakeBroker({ allowed: false, login: 'stranger' })
   const test = makeContext()
