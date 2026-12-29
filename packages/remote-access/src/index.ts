@@ -909,7 +909,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     if (url.pathname.startsWith('/auth/') || url.pathname.startsWith('/api/')) {
       return false
     }
-    if (url.searchParams.has('token')) {
+    if (url.pathname === '/' && url.searchParams.has('token')) {
       return false
     }
     return !hasAuthCookie(request.headers)
