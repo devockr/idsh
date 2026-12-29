@@ -1,4 +1,0 @@
-# The verification fixture's single row. It is installed only into a throwaway probe profile.
-- insert:
-    - id: plugin-deps-probe
-      name: '@idsh/plugin-deps-probe'

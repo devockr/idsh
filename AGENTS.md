@@ -350,9 +350,9 @@ Observe the running thing; do not reason from source.
   `sync-companions.mts` and `yaml-default.mts` — the scripts `entrypoint.sh` runs at boot, which
   the `Dockerfile` copies by name so that everything else here stays out of the image.
 - **`tools/dev/` is for local development only** — `deploy-dev.ts`, `deploy-prod.ts`,
-  `ui-probe.mts`, `check-plugin-deps.mts` and its `plugin-deps-fixture/` — nothing in there runs in
-  CI or ships. A directory of its own, rather than a per-file convention, because the rule is who
-  runs it, and that is a property of the whole set.
+  `ui-probe.mts`, `check-plugin-deps.mts` — nothing in there runs in CI or ships. A directory of
+  its own, rather than a per-file convention, because the rule is who runs it, and that is a
+  property of the whole set.
 
 ## Docs site
 

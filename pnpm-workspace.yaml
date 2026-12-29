@@ -1,10 +1,8 @@
 # The image needs exactly one file from this tree (entrypoint.sh), so the workspace is for the
-# companion plugins under packages/, image/ (the image's own version), and the local plugin probe
-# fixture whose runtime dependencies the dev image installs — see README.
+# companion plugins under packages/ and image/ (the image's own version) — see README.
 packages:
   - packages/*
   - image
-  - tools/dev/plugin-deps-fixture
 allowBuilds:
   simple-git-hooks: false
 minimumReleaseAgeExclude:

@@ -18,8 +18,7 @@ This guide is for working on idsh itself. For deploying idsh with the published 
   `lib/`. `packages/host-broker` is a host program (`bin`), not a dsh plugin; `packages/host-ops`
   turns its operations into dsh tools.
 - `tools/` — scripts that ship in the image or run in CI. `tools/dev/` is for local development
-  only (`deploy-dev.ts`, `deploy-prod.ts`, `ui-probe.mts`, `check-plugin-deps.mts` and its
-  `plugin-deps-fixture/`).
+  only (`deploy-dev.ts`, `deploy-prod.ts`, `ui-probe.mts`, `check-plugin-deps.mts`).
 - `Dockerfile` — `:base` (dsh + pnpm) and the published image. `Dockerfile.dev` — `:dev`, built
   from the same `base` target, adding browser libraries and Corepack, installing the workspace's
   production dependencies at `/opt/dsh`, and baking this checkout's packages as `link:`s.
@@ -119,24 +118,23 @@ carries the browser settings it reads, which needs Compose 2.24.4+ for its `!res
 ## Plugin dependency check
 
 `node tools/dev/check-plugin-deps.mts` boots a throwaway `dsh web` profile with
-[`plugin-deps-fixture`](tools/dev/plugin-deps-fixture/), whose `apply()` imports one direct
-dependency and one with a transitive dependency, and fails unless both resolve and write the
-expected marker. The two install paths match the two images:
+`@idsh/remote-access`, whose `apply()` imports its runtime dependency `cookie`, and fails unless
+the plugin loads and answers its `/auth/login` route. The two install paths match the two images:
 
 ```sh
-# :dev — the fixture is linked from /opt/dsh and resolves through the installed workspace graph.
+# :dev — the plugin is linked from /opt/dsh and resolves through the installed workspace graph.
 docker run --rm --entrypoint node devockr/idsh:dev \
   /opt/dsh/tools/dev/check-plugin-deps.mts --mode link
 
-# Published image — the fixture is packed and its declared dependencies are installed into the
+# Published image — the plugin is packed and its declared dependencies are installed into the
 # throwaway profile from the registry, the path a released plugin takes.
 docker run --rm --entrypoint node -v "$PWD:/checkout" devockr/idsh \
   /checkout/tools/dev/check-plugin-deps.mts --mode pack
 ```
 
-`--mode link` is the default and uses `link:`; `--mode pack` packs the fixture to a tarball and
-adds it as `file:` so pnpm resolves its `dependencies` into the probe profile. `--fixture <dir>`
-points at another copy of the fixture; `--keep` leaves the probe profile and marker behind;
+`--mode link` is the default and uses `link:`; `--mode pack` packs the plugin to a tarball and
+adds it as `file:` so pnpm resolves its `dependencies` into the probe profile. `--plugin <dir>`
+points at another package directory; `--keep` leaves the probe profile and mock host socket behind;
 `PROBE_DSH` overrides the `dsh` executable and `NPM_REGISTRY` is passed to pnpm/npm when set. In
 `:dev`, `Dockerfile.dev` installs the workspace's production graph at `/opt/dsh` with
 `auto-install-peers=false` and `shamefully-hoist=true`, so linked plugins and a built checkout
