@@ -74,7 +74,8 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   a duplicate id replaces that row and leaves the gateway and UI entries pending.
   The GitHub callback is handled from `webserver/request` before dsh's route admission: GitHub's
   cross-site top-level redirect is refused by dsh's `Sec-Fetch-Site` fence with a 403 before an
-  anonymous WebRoute runs.
+  anonymous WebRoute runs. A successful callback answers with a same-origin HTML page that
+  navigates to the target, because a redirect would keep the first landing request cross-site.
   Changing the webAuth operations or config requires updating `ROADMAP.md`,
   `packages/host-broker/README.md` and `packages/remote-access/README.md` together.
 - **The forge panel reads through the broker too.** `@idsh/forge-gcb` replaces the stock

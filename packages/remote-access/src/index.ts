@@ -498,6 +498,24 @@ ${hidden}
 `
 }
 
+/**
+ * The callback must not answer with a redirect: following it would keep GitHub's `Sec-Fetch-Site:
+ * cross-site` on the first landing request, which dsh's admission rejects with 403. A document
+ * served from this origin navigates same-origin, so the session cookie is used.
+ */
+function loginSuccessPage(target: string): string {
+  const scriptTarget = JSON.stringify(target).replaceAll('<', '\\u003c')
+  return `<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GitHub 登录</title></head>
+<body>
+<p><a href="${escapeHtml(target)}">继续</a></p>
+<script>location.replace(${scriptTarget})</script>
+</body>
+</html>
+`
+}
+
 /** Register the GitHub login routes, session registry and host status polling. */
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const resolved = resolveConfig(config)
@@ -839,14 +857,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       redirect(response, loginError(base, 'failed', next), clearAuthCookies(base))
       return
     }
-    redirect(response, publicPath(base, next), [
-      ...clearAuthCookies(base),
-      serializeCookie(
-        SESSION_COOKIE,
-        sessionId,
-        cookieOptions(base, '/', resolved.sessionDays * SECONDS_PER_DAY),
-      ),
-    ])
+    response.writeHead(HTTP_OK, {
+      ...loginResponseHeaders(),
+      'set-cookie': [
+        ...clearAuthCookies(base),
+        serializeCookie(
+          SESSION_COOKIE,
+          sessionId,
+          cookieOptions(base, '/', resolved.sessionDays * SECONDS_PER_DAY),
+        ),
+      ],
+    })
+    response.end(request.method === 'HEAD' ? undefined : loginSuccessPage(publicPath(base, next)))
   }
 
   const handleLogout: WebRoute['handler'] = (request, response): void => {

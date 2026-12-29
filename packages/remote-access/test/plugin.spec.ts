@@ -411,6 +411,13 @@ function cookieFrom(response: FakeResponse, name: string): string | undefined {
   return undefined
 }
 
+function assertLoginLanding(response: FakeResponse, target: string): void {
+  assert.equal(response.status, HTTP_OK)
+  assert.equal(response.headers['location'], undefined)
+  assert.match(String(response.headers['content-type']), /^text\/html/u)
+  assert.ok((response.body ?? '').includes(`location.replace(${JSON.stringify(target)})`))
+}
+
 void runTest('GitHub login flow creates and revokes a Peer for an allowed account', async () => {
   const broker = await startFakeBroker()
   const test = makeContext()
@@ -492,8 +499,7 @@ void runTest('GitHub login flow creates and revokes a Peer for an allowed accoun
       url: '/auth/github/callback?code=code-1&state=state-1',
       headers: { cookie: 'dsh-github-state=state-1; dsh-github-next=%2Fworkspace%3Fid%3D1' },
     })
-    assert.equal(callback.status, HTTP_FOUND)
-    assert.equal(callback.headers['location'], '/workspace?id=1')
+    assertLoginLanding(callback, '/workspace?id=1')
     const sessionId = cookieFrom(callback, 'dsh-github-session')
     assert.ok(sessionId !== undefined && sessionId.length > 30)
     assert.equal(test.peers.length, 1)
@@ -555,8 +561,7 @@ void runTest(
         },
       })
       assert.equal(passed, false)
-      assert.equal(response.status, HTTP_FOUND)
-      assert.equal(response.headers['location'], '/workspace')
+      assertLoginLanding(response, '/workspace')
       assert.ok(cookieFrom(response, 'dsh-github-session') !== undefined)
     } finally {
       await test.cleanup()
@@ -615,8 +620,7 @@ void runTest(
           cookie: `dsh-github-state=${state}; dsh-github-next=%2Fworkspace`,
         },
       })
-      assert.equal(callback.status, HTTP_FOUND)
-      assert.equal(callback.headers['location'], '/dsh/workspace')
+      assertLoginLanding(callback, '/dsh/workspace')
       const sessionId = cookieFrom(callback, 'dsh-github-session')
       assert.ok(sessionId !== undefined)
       const sessionCookie =
@@ -667,8 +671,8 @@ void runTest('a protocol-relative next target is rejected after normalization', 
         cookie: `dsh-github-state=${state}; dsh-github-next=%2F..%2F%2Fevil.example`,
       },
     })
-    assert.equal(callback.status, HTTP_FOUND)
-    assert.equal(callback.headers['location'], '/')
+    assertLoginLanding(callback, '/')
+    assert.doesNotMatch(callback.body ?? '', /evil\.example/u)
   } finally {
     await test.cleanup()
     await broker.close()

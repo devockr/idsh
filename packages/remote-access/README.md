@@ -93,7 +93,9 @@ still handled by dsh's own token flow. The login routes are anonymous by design 
 from session enforcement; `?token=` and `dsh-auth-` cookies keep working as emergency access. The
 GitHub callback is handled from the `webserver/request` hook before dsh's route admission, because
 GitHub's cross-site top-level redirect carries `Sec-Fetch-Site: cross-site` and dsh refuses those
-requests before an anonymous WebRoute can run.
+requests before an anonymous WebRoute can run. A successful callback answers with a small HTML page
+that navigates to the target from this origin; a redirect here would keep the landing request
+cross-site and be refused with 403 until the browser reloads.
 
 ## Where this fits
 
