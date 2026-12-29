@@ -234,7 +234,7 @@ if (liveModule) {
       // may not exist yet on either path.
       await fs.mkdir(path.dirname(target), { recursive: true })
       await atomicReplace(target, staging =>
-        spec.startsWith('link:')
+        linked
           ? // A link spec is written relative to the manifest that carries it, so it has to be read
             // from there — the link itself lives in the live profile's node_modules.
             fs.symlink(path.resolve(baked, spec.slice('link:'.length)), staging)
