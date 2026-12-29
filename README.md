@@ -333,11 +333,12 @@ For local development with the dev image and the broker's local client build, se
   [`@idsh/mobile`](packages/mobile/) and [`@idsh/forge-gcb`](packages/forge-gcb/) (the
   change-request panel's GitHub provider, reading through the gcb socket instead of a container
   `gh`). The image also installs the official change-request bundle before those packages. A
-  deployment without a profile starts from that one; an existing profile keeps those packages at the
-  version the image declares — compared by each package's own `package.json` — putting back anything
-  missing, broken or below it, exactly as the image installed it (a link in the dev image, where a
-  built checkout mounted at `/opt/dsh/packages` is what runs; files otherwise). Anything at that
-  version or above is left alone, which is where a pinned version or a fork lives. A package is
+  deployment without a profile starts from that one; an existing profile keeps those packages as
+  the image declares them — a package the image links (the dev image's built checkout under
+  `/opt/dsh/packages`) is always put back to that link, whatever version is installed there, while
+  a package the image copies from the registry (the published image) is restored when missing,
+  broken or below the image's version, compared by each package's own `package.json`. A copied
+  package at that version or above is left alone, which is where a pinned version or a fork lives. A package is
   turned off by dropping it from the bundle list (the UI's Plugins page), not by uninstalling it.
   Plugins live in the `.dsh` mount and survive recreations.
 - **Remote exposure** — what reaches the UI is the address the entrypoint binds and the port you

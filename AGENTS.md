@@ -30,13 +30,14 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   launch a browser.
 - **The image bakes the profile; the entrypoint keeps it to that.** A deployment with no profile gets
   the baked one, exactly as built — that is what keeps a restart free of downloads. An existing
-  profile keeps the packages the image declares in the state it declares, compared by the version in
-  each package's _own_ `package.json`: one that is missing, declares without files, or sits below the
-  image's version is put in place the way the image installed it — a `link:` when the image linked
-  (how `Dockerfile.dev` gives a deployment that mounts a **built** checkout over
-  `/opt/dsh/packages` source to run), files otherwise, and `file:` specs refreshed on every boot
-  because their string cannot show that their files changed. One at that version or above is left
-  alone, which is where a pin or a fork lives. Nothing is ever removed, and turning a package off
+  profile keeps the packages the image declares in the state it declares: a `link:` package the dev
+  image baked (how `Dockerfile.dev` gives a deployment that mounts a **built** checkout over
+  `/opt/dsh/packages` source to run) is always replaced with the image's link, whatever version the
+  profile had, so the checkout is what runs. A copied package from the published image is compared
+  by the version in its own `package.json`: one that is missing, declares without files, or sits
+  below the image's version is put in place as files, `file:` specs are refreshed on every boot
+  because their string cannot show that their files changed, and one at that version or above is
+  left alone, which is where a pin or a fork lives. Nothing is ever removed, and turning a package off
   means dropping it from `dsh.profile.bundles`, never uninstalling it. Nothing names a package in the
   entrypoint.
 - **Script in Node, not Python.** The images carry node 26 — which runs `.ts`/`.mts` directly, no
