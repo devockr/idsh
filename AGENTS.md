@@ -129,11 +129,13 @@ replaces a standalone broker rather than joining it: a host-supervised broker is
 dropping the overlay and `dsh`'s `depends_on` entry, which also drops the overlay's IPv6 networks,
 so that deployment keeps IPv4 or supplies its own.
 
-- **The socket directory is host-only and dedicated.** `~/.local/state/idsh-host/gcb-socket`
+- **The socket directory is host-only and dedicated.** `/opt/idsh-host/gcb-socket`
   unless `GCB_SOCKET_DIR` says otherwise; mounted read-only into `dsh`, read-write into `gcb`. Keep
   it outside the checkout and every dsh-writable mount, with every parent component host-controlled:
   owned by the gcb user or root, and not group- or world-writable unless it is a sticky directory
-  that already contains the owned socket directory. With the overlay the socket is
+  that already contains the owned socket directory. The default lives under `/opt`, whose parent is
+  normally root-controlled `755`; create `/opt/idsh-host` and the socket directory owned by the gcb
+  user, mode `700`, instead of relaxing home-directory permissions. With the overlay the socket is
   `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised broker
   may use another name when `GIT_BROKER_SOCKET` matches. When `--gcb-socket` is set, startup refuses
   extra entries, a non-socket entry with that name, a directory/parent owned by neither the gcb user

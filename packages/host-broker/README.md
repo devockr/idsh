@@ -44,7 +44,7 @@ When a host config names `gcb.socket` (or `--gcb-socket` is passed), broker-driv
 set `GCB_SOCKET_DIR` to that socket's directory, so the deployment mounts the same directory the
 broker validates. Without either, Compose inherits the broker's environment and `.env` as before.
 A manual Compose command must export `GCB_SOCKET_DIR` in its shell, even for the default
-`$HOME/.local/state/idsh-host/gcb-socket`; exported variables override `.env` and
+`/opt/idsh-host/gcb-socket`; exported variables override `.env` and
 `COMPOSE_ENV_FILES`. Keep that target in `.env` (or the active environment file) or export it before
 every later deployment command; do not leave a stale value.
 
@@ -65,19 +65,21 @@ also refuses a resolved path inside that checkout. It cannot inspect Compose's o
 keep the directory outside every dsh-writable mount by hand. Source-root builds fail closed without
 the option; main-root builds do not require gcb.
 
-For example, give gcb the host-only socket directory `~/.local/state/idsh-host/gcb-socket` by
+For example, give gcb the host-only socket directory `/opt/idsh-host/gcb-socket` by
 mounting it at `/run/git-broker` in the gcb service, mount it **read-only** at `/run/git-broker` in
 dsh, set `GIT_BROKER_SOCKET=/run/git-broker/broker.sock` for dsh, and start `idsh-host` with
-`--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The shared overlay always uses the
+`--gcb-socket /opt/idsh-host/gcb-socket/broker.sock`. The shared overlay always uses the
 name `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches (for example
 `/run/git-broker/approval.sock`). Keep the socket path within the Unix-socket pathname limit
 (about 107 bytes).
 
 Moving the socket is a full migration. Choose the target directory (default
-`$HOME/.local/state/idsh-host/gcb-socket`), export it as `GCB_SOCKET_DIR` in the shell for the
-migration commands (shell expansion does not read `.env`), create it with
-`install -d -m 700 "$GCB_SOCKET_DIR"`, and keep it owned and writable only by the user gcb runs as.
+`/opt/idsh-host/gcb-socket`; `/opt` is normally root-owned, so create its parent once with
+`sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /opt/idsh-host`), export it as
+`GCB_SOCKET_DIR` in the shell for the migration commands (shell expansion does not read `.env`),
+create it with `install -d -m 700 "$GCB_SOCKET_DIR"`, and keep it owned and writable only by the
+user gcb runs as.
 With a host config, `host.layout` previews and `host.layout.apply` writes the comment-preserving
 `gcb.socket` edit and creates the directory `0700`, keeping the effective socket filename (the
 `--gcb-socket` filename when that flag is set, otherwise `gcb.socket`, otherwise `broker.sock`).
@@ -118,7 +120,7 @@ A user unit, so the broker runs as the same uid the socket is for:
 ```ini
 # ~/.config/systemd/user/idsh-host.service
 [Service]
-ExecStart=%h/.local/bin/idsh-host --socket %h/.local/state/idsh-host/host.sock --audit %h/.local/state/idsh-host/audit.jsonl --checkout %h/Workspaces/idsh --gcb-socket %h/.local/state/idsh-host/gcb-socket/broker.sock
+ExecStart=%h/.local/bin/idsh-host --socket %h/.local/state/idsh-host/host.sock --audit %h/.local/state/idsh-host/audit.jsonl --checkout %h/Workspaces/idsh --gcb-socket /opt/idsh-host/gcb-socket/broker.sock
 Restart=always
 RestartSec=3
 

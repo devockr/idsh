@@ -51,13 +51,16 @@ For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
 
    ```sh
    export GCB_DEPLOY_DIR="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
-   export GCB_SOCKET_DIR="${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"
+   export GCB_SOCKET_DIR="${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}"
 
    install -d -m 700 ~/.local/state/idsh-host
    # already root-owned from an earlier rootful 'compose up'?
    sudo chown -R "$(id -u):$(id -g)" ~/.local/state/idsh-host
    chmod 700 ~/.local/state/idsh-host
 
+   # The default socket directory lives under /opt, which is normally root-owned: create its
+   # host-controlled parent once, owned by you, mode 700.
+   sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /opt/idsh-host
    mkdir -p .dsh "$GCB_DEPLOY_DIR/log" "$GCB_DEPLOY_DIR/user.refresh.lock"
    install -d -m 700 "$GCB_SOCKET_DIR"
    ```
@@ -81,7 +84,7 @@ For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
    GID=1000
    IDSH_IMAGE=ghcr.io/devockr/idsh:<version-or-sha>
    GCB_IMAGE=ghcr.io/code-vaults/gcb-host:<version-or-sha>
-   GCB_SOCKET_DIR=/home/you/.local/state/idsh-host/gcb-socket
+   GCB_SOCKET_DIR=/opt/idsh-host/gcb-socket
    # GCB_DEPLOY_DIR=/home/you/.broker-host  # only when not using the default
    ```
 
@@ -202,7 +205,7 @@ by name, so an unset one stays unset rather than becoming empty.
 - Add the rest yourself, for example `./workspace:/home/app/Workspaces` for a
   workspace or `./ssh:/home/app/.ssh` for an ssh config. The template deliberately
   prescribes none.
-- `${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro` — optional: the
+- `${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}:/run/git-broker:ro` — optional: the
   host credential broker's host-only socket directory, mounted read-only. It is the one mount that
   replaces a GitHub token in this container — see
   [GitHub without a token in the container](#github-without-a-token-in-the-container) for why, and
@@ -259,7 +262,7 @@ environment:
   - GIT_BROKER_SOCKET=/run/git-broker/broker.sock
   - GIT_BROKER_REQUIRE=1 # fail closed instead of falling back to another helper
 volumes:
-  - ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro
+  - ${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}:/run/git-broker:ro
 ```
 
 Keep that directory outside the checkout and every dsh-writable mount: source-root approval checks

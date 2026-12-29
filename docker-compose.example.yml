@@ -120,7 +120,7 @@ services:
       # broker overlay mounts this itself for the containerized broker; do not repeat it there.
       # Keep the directory dedicated to the socket, outside the
       # checkout and every dsh-writable mount, and writable by the gcb UID/GID.
-      # - ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro
+      # - ${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}:/run/git-broker:ro
       # Only dsh's own state: what else to mount is yours to decide.
       - ./.dsh:/home/app/.dsh
       # With @idsh/host-ops, the broker's socket and its state (the build log a deploy job follows;
@@ -132,7 +132,7 @@ services:
       # Docker creates a directory when the bind source does not exist yet.
       # - ${HOME}/.local/state/idsh-host:/run/idsh-host:ro
       # The broker's state directory, so a deploy job can follow the build log its operation writes
-      # (host-ops looks for it at /run/idsh-host-state). Same host path as the socket's parent.
+      # (host-ops looks for it at /run/idsh-host-state).
       - ${HOME}/.local/state/idsh-host:/run/idsh-host-state:ro
 
 networks:
