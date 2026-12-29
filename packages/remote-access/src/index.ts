@@ -873,7 +873,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   // Unauthenticated page navigation is sent to the login page instead of an empty 401. API,
   // WebSocket and asset requests are left to dsh's own admission, and the token plugin's own
   // cookie or `/?token=` exchange is never intercepted, so emergency token access still works.
-  const shouldRedirectToLogin = (request: IncomingMessage): boolean => {
+  const shouldRedirectToLogin = (request: IncomingMessage, url: URL | undefined): boolean => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return false
     }
@@ -881,7 +881,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     if (!accept.includes(LINKED_HTML_ACCEPT)) {
       return false
     }
-    const url = requestUrl(request)
     if (url === undefined) {
       return false
     }
@@ -899,7 +898,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     response: ServerResponse,
     next: () => Promise<void>,
   ): Promise<void> => {
-    if (!active || !shouldRedirectToLogin(request)) {
+    const url = requestUrl(request)
+    // GitHub returns to the callback as a cross-site top-level navigation, which dsh's
+    // Sec-Fetch-Site admission fence rejects with 403 before an anonymous WebRoute runs.
+    // Handle the callback here, before dsh's admission, like dsh's own OAuth callbacks.
+    if (url?.pathname === CALLBACK_PATH) {
+      await handleCallback(request, response)
+      return
+    }
+    if (!active || !shouldRedirectToLogin(request, url)) {
       await next()
       return
     }
@@ -908,7 +915,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return
     }
     const base = advertisedBase(ctx)
-    const url = requestUrl(request)
     const target = safeNext(url === undefined ? undefined : `${url.pathname}${url.search}`) ?? '/'
     redirect(response, `${publicPath(base, LOGIN_PATH)}?next=${encodeURIComponent(target)}`)
   }
@@ -965,14 +971,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           path: LOGIN_BEGIN_PATH,
           auth: 'anonymous',
           handler: handleBegin,
-        }),
-      )
-      disposers.push(
-        ctx.webServer.register({
-          kind: 'exact',
-          path: CALLBACK_PATH,
-          auth: 'anonymous',
-          handler: handleCallback,
         }),
       )
       disposers.push(

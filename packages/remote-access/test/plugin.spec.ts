@@ -394,6 +394,12 @@ async function callRoute(
   return response
 }
 
+async function callCallback(test: TestContext, request: RouteRequest): Promise<FakeResponse> {
+  const result = await test.emitRequest(request)
+  assert.equal(result.passed, false)
+  return result.response
+}
+
 function cookieFrom(response: FakeResponse, name: string): string | undefined {
   for (const cookie of response.cookies()) {
     const [pair] = cookie.split(';')
@@ -472,7 +478,7 @@ void runTest('GitHub login flow creates and revokes a Peer for an allowed accoun
     assert.match(stateCookie, /SameSite=Lax/u)
     assert.match(stateCookie, /Secure/u)
 
-    const badState = await callRoute(test.routes, '/auth/github/callback', {
+    const badState = await callCallback(test, {
       method: 'GET',
       url: '/auth/github/callback?code=ok&state=state-1',
       headers: { cookie: 'dsh-github-state=other; dsh-github-next=%2Fworkspace' },
@@ -481,7 +487,7 @@ void runTest('GitHub login flow creates and revokes a Peer for an allowed accoun
     assert.equal(badState.headers['location'], '/auth/login?error=state&next=%2Fworkspace')
     assert.equal(cookieFrom(badState, 'dsh-github-session'), undefined)
 
-    const callback = await callRoute(test.routes, '/auth/github/callback', {
+    const callback = await callCallback(test, {
       method: 'GET',
       url: '/auth/github/callback?code=code-1&state=state-1',
       headers: { cookie: 'dsh-github-state=state-1; dsh-github-next=%2Fworkspace%3Fid%3D1' },
@@ -526,6 +532,40 @@ void runTest('GitHub login flow creates and revokes a Peer for an allowed accoun
 })
 
 void runTest(
+  'GitHub callback from a cross-site redirect is handled before dsh admission',
+  async () => {
+    const broker = await startFakeBroker()
+    const test = makeContext()
+    await apply(test.ctx, { socketPath: broker.socketPath })
+    try {
+      const begin = await callRoute(test.routes, '/auth/github/login', {
+        method: 'GET',
+        url: '/auth/github/login?next=%2Fworkspace',
+        headers: {},
+      })
+      const state = cookieFrom(begin, 'dsh-github-state')
+      assert.ok(state !== undefined)
+      const { response, passed } = await test.emitRequest({
+        method: 'GET',
+        url: `/auth/github/callback?code=code-1&state=${state}`,
+        headers: {
+          'sec-fetch-site': 'cross-site',
+          origin: 'https://github.com',
+          cookie: `dsh-github-state=${state}; dsh-github-next=%2Fworkspace`,
+        },
+      })
+      assert.equal(passed, false)
+      assert.equal(response.status, HTTP_FOUND)
+      assert.equal(response.headers['location'], '/workspace')
+      assert.ok(cookieFrom(response, 'dsh-github-session') !== undefined)
+    } finally {
+      await test.cleanup()
+      await broker.close()
+    }
+  },
+)
+
+void runTest(
   'login derives the callback from the advertised URL including a mount prefix',
   async () => {
     const broker = await startFakeBroker()
@@ -568,7 +608,7 @@ void runTest(
 
       const state = cookieFrom(begin, 'dsh-github-state')
       assert.ok(state !== undefined)
-      const callback = await callRoute(test.routes, '/auth/github/callback', {
+      const callback = await callCallback(test, {
         method: 'GET',
         url: `/auth/github/callback?code=code-1&state=${state}`,
         headers: {
@@ -620,7 +660,7 @@ void runTest('a protocol-relative next target is rejected after normalization', 
     })
     const state = cookieFrom(begin, 'dsh-github-state')
     assert.ok(state !== undefined)
-    const callback = await callRoute(test.routes, '/auth/github/callback', {
+    const callback = await callCallback(test, {
       method: 'GET',
       url: `/auth/github/callback?code=code-1&state=${state}`,
       headers: {
@@ -647,7 +687,7 @@ void runTest('a disallowed GitHub login is refused without creating a Peer', asy
     })
     const state = cookieFrom(begin, 'dsh-github-state')
     assert.ok(state !== undefined)
-    const callback = await callRoute(test.routes, '/auth/github/callback', {
+    const callback = await callCallback(test, {
       method: 'GET',
       url: `/auth/github/callback?code=code-1&state=${state}`,
       headers: { cookie: `dsh-github-state=${state}; dsh-github-next=%2Fneeds%2Flogin` },
@@ -709,7 +749,7 @@ void runTest(
         headers: {},
       })
       const state = cookieFrom(begin, 'dsh-github-state')
-      const callback = await callRoute(test.routes, '/auth/github/callback', {
+      const callback = await callCallback(test, {
         method: 'GET',
         url: `/auth/github/callback?code=code-1&state=${state}`,
         headers: { cookie: `dsh-github-state=${state}` },
@@ -763,7 +803,7 @@ void runTest(
       })
       const state = cookieFrom(begin, 'dsh-github-state')
       assert.ok(state !== undefined)
-      const callback = await callRoute(test.routes, '/auth/github/callback', {
+      const callback = await callCallback(test, {
         method: 'GET',
         url: `/auth/github/callback?code=code-1&state=${state}`,
         headers: { cookie: `dsh-github-state=${state}` },
@@ -836,7 +876,7 @@ void runTest('logout does not wait for Peer disposal', async () => {
     })
     const state = cookieFrom(begin, 'dsh-github-state')
     assert.ok(state !== undefined)
-    const callback = await callRoute(test.routes, '/auth/github/callback', {
+    const callback = await callCallback(test, {
       method: 'GET',
       url: `/auth/github/callback?code=code-1&state=${state}`,
       headers: { cookie: `dsh-github-state=${state}` },
@@ -918,7 +958,7 @@ void runTest(
       })
       const state = cookieFrom(begin, 'dsh-github-state')
       assert.ok(state !== undefined)
-      const callback = await callRoute(test.routes, '/auth/github/callback', {
+      const callback = await callCallback(test, {
         method: 'GET',
         url: `/auth/github/callback?code=code-1&state=${state}`,
         headers: {
@@ -1011,7 +1051,7 @@ void runTest(
       })
       const state = cookieFrom(begin, 'dsh-github-state')
       assert.ok(state !== undefined)
-      const callbackPromise = callRoute(test.routes, '/auth/github/callback', {
+      const callbackPromise = callCallback(test, {
         method: 'GET',
         url: `/auth/github/callback?code=code-1&state=${state}`,
         headers: { cookie: `dsh-github-state=${state}` },
@@ -1075,7 +1115,7 @@ void runTest(
       const state = cookieFrom(begin, 'dsh-github-state')
       assert.ok(state !== undefined)
       broker.status.enabled = false
-      const callbackPromise = callRoute(test.routes, '/auth/github/callback', {
+      const callbackPromise = callCallback(test, {
         method: 'GET',
         url: `/auth/github/callback?code=code-1&state=${state}`,
         headers: { cookie: `dsh-github-state=${state}` },

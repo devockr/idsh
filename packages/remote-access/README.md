@@ -90,7 +90,10 @@ session and revokes its Peer.
 Disabling `webAuth.github` closes the login routes and revokes existing sessions on the next status
 refresh. If the broker is unreachable, login routes fail closed while API/WebSocket admission is
 still handled by dsh's own token flow. The login routes are anonymous by design and are excluded
-from session enforcement; `?token=` and `dsh-auth-` cookies keep working as emergency access.
+from session enforcement; `?token=` and `dsh-auth-` cookies keep working as emergency access. The
+GitHub callback is handled from the `webserver/request` hook before dsh's route admission, because
+GitHub's cross-site top-level redirect carries `Sec-Fetch-Site: cross-site` and dsh refuses those
+requests before an anonymous WebRoute can run.
 
 ## Where this fits
 

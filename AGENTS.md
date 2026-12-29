@@ -72,6 +72,9 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   Its inserted profile row must not reuse the id `remote-access`: dsh 0.4.0-rc.1's base bundle owns
   that id for `@deepseek-ai/dsh-api-remote-access`, which provides the `remoteAccess` service, and
   a duplicate id replaces that row and leaves the gateway and UI entries pending.
+  The GitHub callback is handled from `webserver/request` before dsh's route admission: GitHub's
+  cross-site top-level redirect is refused by dsh's `Sec-Fetch-Site` fence with a 403 before an
+  anonymous WebRoute runs.
   Changing the webAuth operations or config requires updating `ROADMAP.md`,
   `packages/host-broker/README.md` and `packages/remote-access/README.md` together.
 - **The forge panel reads through the broker too.** `@idsh/forge-gcb` replaces the stock
