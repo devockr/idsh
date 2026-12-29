@@ -26,18 +26,25 @@ alive:
 `--config <file>` reads a host-only YAML file with the same options in camelCase: `socket`, `audit`,
 `logDir`, `procDir`, `container`, `docker`, `git`, `ip`, `ss`, `systemctl`, `pnpm`, `npm`,
 `checkout`, `rateLimit`, `execTimeout`, and nested `gcb` (`checkout`, `deployDir`, `host`, `compose`,
-`service`, `probeRepo`, `socket`, `clientImage`). Explicit flags override the file; private paths
+`service`, `probeRepo`, `socket`, `clientImage`) and `webAuth` (`github`: `clientId`,
+`clientSecret` or `clientSecretPath`, `allowedUsers`). Explicit flags override the file; private paths
 (socket, audit, state and checkout paths) must be absolute, unknown keys and wrong types are
 refused, `gcb.compose` accepts a list or a comma-separated string, and a list entry must not contain a
 comma. Keep the config outside
 every dsh-writable mount; with `--checkout` configured, startup refuses the file inside that
 checkout.
 
+There is no fixed config path and no default file: `idsh-host` reads one only when `--config <file>`
+names it. A deployment that starts the broker with flags alone has no host config file; create one
+outside every bind mount (for example `~/.config/idsh-host/config.yml`), pass `--config <file>`, and
+keep any other flags — explicit flags override the file, so the file may carry only the keys you are
+moving into it, such as `webAuth`.
+
 When a host config names `gcb.socket` (or `--gcb-socket` is passed), broker-driven Compose calls
 set `GCB_SOCKET_DIR` to that socket's directory, so the deployment mounts the same directory the
 broker validates. Without either, Compose inherits the broker's environment and `.env` as before.
 A manual Compose command must export `GCB_SOCKET_DIR` in its shell, even for the default
-`$HOME/.local/state/idsh-host/gcb-socket`; exported variables override `.env` and
+`/opt/idsh-host/gcb-socket`; exported variables override `.env` and
 `COMPOSE_ENV_FILES`. Keep that target in `.env` (or the active environment file) or export it before
 every later deployment command; do not leave a stale value.
 
@@ -58,19 +65,21 @@ also refuses a resolved path inside that checkout. It cannot inspect Compose's o
 keep the directory outside every dsh-writable mount by hand. Source-root builds fail closed without
 the option; main-root builds do not require gcb.
 
-For example, give gcb the host-only socket directory `~/.local/state/idsh-host/gcb-socket` by
+For example, give gcb the host-only socket directory `/opt/idsh-host/gcb-socket` by
 mounting it at `/run/git-broker` in the gcb service, mount it **read-only** at `/run/git-broker` in
 dsh, set `GIT_BROKER_SOCKET=/run/git-broker/broker.sock` for dsh, and start `idsh-host` with
-`--gcb-socket ~/.local/state/idsh-host/gcb-socket/broker.sock`. The shared overlay always uses the
+`--gcb-socket /opt/idsh-host/gcb-socket/broker.sock`. The shared overlay always uses the
 name `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised
 broker without the overlay may use another name if `GIT_BROKER_SOCKET` matches (for example
 `/run/git-broker/approval.sock`). Keep the socket path within the Unix-socket pathname limit
 (about 107 bytes).
 
 Moving the socket is a full migration. Choose the target directory (default
-`$HOME/.local/state/idsh-host/gcb-socket`), export it as `GCB_SOCKET_DIR` in the shell for the
-migration commands (shell expansion does not read `.env`), create it with
-`install -d -m 700 "$GCB_SOCKET_DIR"`, and keep it owned and writable only by the user gcb runs as.
+`/opt/idsh-host/gcb-socket`; `/opt` is normally root-owned, so create its parent once with
+`sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /opt/idsh-host`), export it as
+`GCB_SOCKET_DIR` in the shell for the migration commands (shell expansion does not read `.env`),
+create it with `install -d -m 700 "$GCB_SOCKET_DIR"`, and keep it owned and writable only by the
+user gcb runs as.
 With a host config, `host.layout` previews and `host.layout.apply` writes the comment-preserving
 `gcb.socket` edit and creates the directory `0700`, keeping the effective socket filename (the
 `--gcb-socket` filename when that flag is set, otherwise `gcb.socket`, otherwise `broker.sock`).
@@ -111,7 +120,7 @@ A user unit, so the broker runs as the same uid the socket is for:
 ```ini
 # ~/.config/systemd/user/idsh-host.service
 [Service]
-ExecStart=%h/.local/bin/idsh-host --socket %h/.local/state/idsh-host/host.sock --audit %h/.local/state/idsh-host/audit.jsonl --checkout %h/Workspaces/idsh --gcb-socket %h/.local/state/idsh-host/gcb-socket/broker.sock
+ExecStart=%h/.local/bin/idsh-host --socket %h/.local/state/idsh-host/host.sock --audit %h/.local/state/idsh-host/audit.jsonl --checkout %h/Workspaces/idsh --gcb-socket /opt/idsh-host/gcb-socket/broker.sock
 Restart=always
 RestartSec=3
 
@@ -209,6 +218,17 @@ request.
 | `gcb.update`        | updates both credential-broker halves from one commit (`--gcb-host`, `--gcb-client-image`, `target`) and stages the built client under the deployment state; confirmation required                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | `gcb.authorize`     | runs `gcb authorize --broker-container` on the host and streams the device-flow code into a followable job log; confirmation required. gcb-host 0.9.0+ serializes the replacement with the daemon through `user.refresh.lock`, so the sidecar needs no stop. `public: true` runs the public-read OAuth App flow with `--public` and replaces `public.refresh` under `public.refresh.lock`; the lock directory and token mount follow the same rules as `user.refresh`. Its deployment directory (`--gcb-deploy-dir` / `gcb.deployDir`) must match Compose's `GCB_DEPLOY_DIR`.                                            |
 | `ops.describe`      | the table itself — names, summaries and schemas; a `{protocol}` client gets the envelope, an older one the bare table                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+
+`webAuth.status` is always listed (without `webAuth.github` it reports login disabled); `webAuth.begin`
+and `webAuth.callback` appear only when `webAuth.github` is configured. The OAuth client secret stays
+on the host (`clientSecret` or a host-only file named by `clientSecretPath`), and `allowedUsers` is
+the exact, non-empty list of permitted GitHub logins compared case-insensitively (for example
+`[JounQin]`). `webAuth.begin` takes the callback URL derived by `@idsh/remote-access` from the Web
+app's advertised public URL; it must be HTTPS (HTTP only on loopback), end at
+`/auth/github/callback`, carry no credentials, query or fragment, and is reused for that login's
+token exchange.
+Nothing about the login is exposed on the public web port: the browser reaches these operations only
+through `@idsh/remote-access` over the host socket.
 
 `gcb.authorize` reads the token and lock from the broker's configured deployment directory
 (`--gcb-deploy-dir` / `gcb.deployDir`). Compose reads `GCB_DEPLOY_DIR` from its environment or
@@ -470,7 +490,8 @@ to escape, nothing that can backtrack.
   oldest bytes are dropped) and a head operation the first 1 MiB (the newest are), then the answer
   cap keeps the newest lines for a log and the first ones otherwise, always saying `truncated`.
 - **Audit**: one JSON line per request — operation, outcome, duration, bytes, truncation, the
-  arguments capped at 200 characters — written before the response. If the audit cannot be written,
+  arguments capped at 200 characters (`webAuth.callback` records `code` and `state` as redacted) —
+  written before the response. If the audit cannot be written,
   the response is an error, not a success. A build whose audit fails reports the current `:dev` or
   `:base` tag state and that the tag was left in place. The file is append-only and unbounded; rotating it is the
   host's job, with the same log rotation everything else on that machine gets. The state directory

@@ -30,13 +30,14 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   launch a browser.
 - **The image bakes the profile; the entrypoint keeps it to that.** A deployment with no profile gets
   the baked one, exactly as built — that is what keeps a restart free of downloads. An existing
-  profile keeps the packages the image declares in the state it declares, compared by the version in
-  each package's _own_ `package.json`: one that is missing, declares without files, or sits below the
-  image's version is put in place the way the image installed it — a `link:` when the image linked
-  (how `Dockerfile.dev` gives a deployment that mounts a **built** checkout over
-  `/opt/dsh/packages` source to run), files otherwise, and `file:` specs refreshed on every boot
-  because their string cannot show that their files changed. One at that version or above is left
-  alone, which is where a pin or a fork lives. Nothing is ever removed, and turning a package off
+  profile keeps the packages the image declares in the state it declares: a `link:` package the dev
+  image baked (how `Dockerfile.dev` gives a deployment that mounts a **built** checkout over
+  `/opt/dsh/packages` source to run) is always replaced with the image's link, whatever version the
+  profile had, so the checkout is what runs. A copied package from the published image is compared
+  by the version in its own `package.json`: one that is missing, declares without files, or sits
+  below the image's version is put in place as files, `file:` specs are refreshed on every boot
+  because their string cannot show that their files changed, and one at that version or above is
+  left alone, which is where a pin or a fork lives. Nothing is ever removed, and turning a package off
   means dropping it from `dsh.profile.bundles`, never uninstalling it. Nothing names a package in the
   entrypoint.
 - **Script in Node, not Python.** The images carry node 26 — which runs `.ts`/`.mts` directly, no
@@ -60,6 +61,23 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   the host's credential broker at push time, and nothing in this container holds a token. Without
   the mount the setup is skipped and the deployment behaves as before — no helper, no credentials,
   no surprise.
+- **GitHub login stays through the broker.** `@idsh/remote-access` authenticates browsers by
+  calling the host broker's `webAuth` operations (`webAuth.status`, `webAuth.begin`,
+  `webAuth.callback`) over the host socket; the OAuth client secret and `allowedUsers` live only in
+  the host config (`webAuth.github`), never in the dsh container. The callback URL is derived in the
+  plugin from dsh's advertised public URL (`DSH_PUBLIC_URL` / `--public-url`, otherwise the listener
+  origin, keeping any mount prefix) and passed to `webAuth.begin`; the broker validates it and uses
+  it for the token exchange. `begin`/`callback` are offered
+  only when login is configured; `?token=` and `dsh-auth-` cookies stay working as emergency access.
+  Its inserted profile row must not reuse the id `remote-access`: dsh 0.4.0-rc.1's base bundle owns
+  that id for `@deepseek-ai/dsh-api-remote-access`, which provides the `remoteAccess` service, and
+  a duplicate id replaces that row and leaves the gateway and UI entries pending.
+  The GitHub callback is handled from `webserver/request` before dsh's route admission: GitHub's
+  cross-site top-level redirect is refused by dsh's `Sec-Fetch-Site` fence with a 403 before an
+  anonymous WebRoute runs. A successful callback answers with a same-origin HTML page that
+  navigates to the target, because a redirect would keep the first landing request cross-site.
+  Changing the webAuth operations or config requires updating `ROADMAP.md`,
+  `packages/host-broker/README.md` and `packages/remote-access/README.md` together.
 - **The forge panel reads through the broker too.** `@idsh/forge-gcb` replaces the stock
   `forge-github` provider: its bundle patch must follow the official forge bundle layer in
   `dsh.profile.bundles`, and the image installs that bundle before the idsh packages. An existing
@@ -119,11 +137,13 @@ replaces a standalone broker rather than joining it: a host-supervised broker is
 dropping the overlay and `dsh`'s `depends_on` entry, which also drops the overlay's IPv6 networks,
 so that deployment keeps IPv4 or supplies its own.
 
-- **The socket directory is host-only and dedicated.** `~/.local/state/idsh-host/gcb-socket`
+- **The socket directory is host-only and dedicated.** `/opt/idsh-host/gcb-socket`
   unless `GCB_SOCKET_DIR` says otherwise; mounted read-only into `dsh`, read-write into `gcb`. Keep
   it outside the checkout and every dsh-writable mount, with every parent component host-controlled:
   owned by the gcb user or root, and not group- or world-writable unless it is a sticky directory
-  that already contains the owned socket directory. With the overlay the socket is
+  that already contains the owned socket directory. The default lives under `/opt`, whose parent is
+  normally root-controlled `755`; create `/opt/idsh-host` and the socket directory owned by the gcb
+  user, mode `700`, instead of relaxing home-directory permissions. With the overlay the socket is
   `broker.sock` because the gcb sidecar binds `/run/git-broker/broker.sock`; a host-supervised broker
   may use another name when `GIT_BROKER_SOCKET` matches. When `--gcb-socket` is set, startup refuses
   extra entries, a non-socket entry with that name, a directory/parent owned by neither the gcb user

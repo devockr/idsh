@@ -144,6 +144,23 @@ export const AUTHORIZE_TIMEOUT_MS = 960_000
 /** Room for the answer to be written after the device-flow timer fires. */
 export const AUTHORIZE_MARGIN_MS = 10_000
 
+/** The longest GitHub OAuth code or state the broker will carry in an operation. */
+export const MAX_GITHUB_CODE_CHARS = 4096
+export const MAX_GITHUB_STATE_CHARS = 512
+
+/** The longest GitHub login callback URL accepted with `webAuth.begin`. */
+export const MAX_GITHUB_REDIRECT_URI_CHARS = 4096
+
+/** The callback path GitHub redirects to after a login, after any public mount prefix. */
+export const GITHUB_CALLBACK_PATH = '/auth/github/callback'
+
+/** The only hosts allowed to use plain http for a GitHub login callback. */
+export const GITHUB_LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set([
+  'localhost',
+  '127.0.0.1',
+  '[::1]',
+])
+
 /** How often that wait looks at the pid file and the staged export. */
 export const GCB_HOST_POLL_MS = 2_000
 

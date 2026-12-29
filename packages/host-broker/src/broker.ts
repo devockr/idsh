@@ -62,6 +62,7 @@ import {
   type OpContext,
   type OpDefinition,
 } from './sources.ts'
+import { createWebAuthRuntime, type WebAuthConfig } from './web-auth.ts'
 
 /** The operation that answers with the table itself, so the plugin never hard-codes it. */
 export const DESCRIBE_OP = 'ops.describe'
@@ -132,6 +133,8 @@ export interface BrokerOptions {
   readonly configPath?: string
   /** Injectable clock, so the rate limiter is testable without sleeping. */
   readonly now?: () => number
+  /** GitHub OAuth login settings; absent keeps the three `webAuth.*` operations disabled. */
+  readonly webAuth?: WebAuthConfig
 }
 
 export interface RunningBroker {
@@ -308,6 +311,12 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
   )
   const auditPath = options.auditPath
   const now = options.now ?? Date.now
+  const webAuth =
+    options.webAuth === undefined
+      ? undefined
+      : createWebAuthRuntime(options.webAuth, {
+          now,
+        })
 
   // A build root per socket *path*, not per basename: two sockets with the same name in different
   // directories must not share (and sweep) one another's clones.
@@ -354,6 +363,7 @@ export async function startBroker(options: BrokerOptions): Promise<RunningBroker
     ...(gcbProbeRepo === undefined ? {} : { gcbProbeRepo }),
     ...(gcbSocket === undefined ? {} : { gcbSocket }),
     ...(configPath === undefined ? {} : { configPath }),
+    ...(webAuth === undefined ? {} : { webAuth }),
   }
   const limiter = new RateLimiter(rateLimitPerMinute)
   const sockets = new Set<net.Socket>()
@@ -590,7 +600,7 @@ async function answer(
         durationMs: now() - started,
         bytes: outcome.bytes,
         truncated: outcome.truncated,
-        args: boundedArgs(args),
+        args: boundedArgs(auditableArgs(op, args)),
         ...(outcome.error === undefined ? {} : { error: outcome.error }),
       })
     } catch {
@@ -726,6 +736,9 @@ async function execute(
           ? `deploy.image:${request.args['for']}`
           : 'deploy.image:invalid'
         : (definition?.name ?? UNKNOWN_BUCKET)
+  if (definition?.precheck !== undefined) {
+    definition.precheck(request.args, context)
+  }
   if (!limiter.take(bucket, started)) {
     throw new BrokerFault(
       'too-many-requests',
@@ -823,6 +836,19 @@ function boundedArgs(args: Record<string, unknown>): string {
   return encoded.length <= MAX_AUDIT_ARGS_CHARS
     ? encoded
     : `${encoded.slice(0, MAX_AUDIT_ARGS_CHARS)}…`
+}
+
+/** OAuth callback credentials are single-use but still not for a durable audit file. */
+function auditableArgs(op: string, args: Record<string, unknown>): Record<string, unknown> {
+  if (op !== 'webAuth.callback') {
+    return args
+  }
+  const redacted = '[redacted]'
+  return {
+    ...args,
+    ...('code' in args ? { code: redacted } : {}),
+    ...('state' in args ? { state: redacted } : {}),
+  }
 }
 
 /** Append one audit record; a request whose record cannot be appended whole fails. */

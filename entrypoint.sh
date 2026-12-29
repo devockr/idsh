@@ -246,10 +246,11 @@ if [ -n "${DSH_PUBLIC_URL:-}" ]; then
   set -- "$@" --public-url "$DSH_PUBLIC_URL"
 fi
 # The profile the image baked goes to a deployment that has none. An existing one keeps the packages
-# the image declares: anything missing, broken or behind the image's version is put in place as the
-# image installed it, and anything at that version or above — a pin, a fork, a link into a mounted
-# checkout — is left alone. No boot downloads anything. Disabling is dropping a package from the
-# bundle list, not uninstalling it; nothing is ever removed, and nothing here names a package.
+# the image declares: anything missing, broken, behind the image's version, or linked by the dev
+# image (which always runs its own checkout) is put in place as the image installed it. For the
+# published image's copied packages, anything at that version or above — a pin or a fork — is left
+# alone. No boot downloads anything. Disabling is dropping a package from the bundle list, not
+# uninstalling it; nothing is ever removed, and nothing here names a package.
 profile="$HOME/.dsh/profiles/web"
 # The baked profile keeps its `link:` packages as symlinks written relative to /opt/dsh/home, which
 # stop resolving once the profile lives under $HOME — dsh then skips those bundles entirely — so the

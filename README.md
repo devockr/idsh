@@ -17,14 +17,14 @@
 
 ## Packages
 
-| Package                                          | Description                                                                   | Version                                                                                                           |
-| ------------------------------------------------ | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| [`@idsh/mobile`](/packages/mobile)               | Touch CSS, Enter as a line break, and the home-screen icon                    | [![npm](https://img.shields.io/npm/v/@idsh/mobile.svg)](https://www.npmjs.com/package/@idsh/mobile)               |
-| [`@idsh/privileged-ui`](/packages/privileged-ui) | The settings page and DeepSeek account sign-in over a non-loopback origin     | [![npm](https://img.shields.io/npm/v/@idsh/privileged-ui.svg)](https://www.npmjs.com/package/@idsh/privileged-ui) |
-| [`@idsh/remote-access`](/packages/remote-access) | Keeps the UI's multiplexed WebSocket alive across a stalled connection        | [![npm](https://img.shields.io/npm/v/@idsh/remote-access.svg)](https://www.npmjs.com/package/@idsh/remote-access) |
-| [`@idsh/host-broker`](/packages/host-broker)     | The host side of `@idsh/host-ops`: a typed, audited socket (not a dsh plugin) | [![npm](https://img.shields.io/npm/v/@idsh/host-broker.svg)](https://www.npmjs.com/package/@idsh/host-broker)     |
-| [`@idsh/host-ops`](/packages/host-ops)           | The dsh tools that ask the host broker over a unix socket                     | [![npm](https://img.shields.io/npm/v/@idsh/host-ops.svg)](https://www.npmjs.com/package/@idsh/host-ops)           |
-| [`@idsh/forge-gcb`](/packages/forge-gcb)         | The dsh GitHub forge provider backed by gcb, without gh in the container      | [![npm](https://img.shields.io/npm/v/@idsh/forge-gcb.svg)](https://www.npmjs.com/package/@idsh/forge-gcb)         |
+| Package                                          | Description                                                                                             | Version                                                                                                           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| [`@idsh/mobile`](/packages/mobile)               | Touch CSS, Enter as a line break, and the home-screen icon                                              | [![npm](https://img.shields.io/npm/v/@idsh/mobile.svg)](https://www.npmjs.com/package/@idsh/mobile)               |
+| [`@idsh/privileged-ui`](/packages/privileged-ui) | The settings page and DeepSeek account sign-in over a non-loopback origin                               | [![npm](https://img.shields.io/npm/v/@idsh/privileged-ui.svg)](https://www.npmjs.com/package/@idsh/privileged-ui) |
+| [`@idsh/remote-access`](/packages/remote-access) | Remote access: binds an address, keeps the mux alive, and optionally gates browsers behind GitHub login | [![npm](https://img.shields.io/npm/v/@idsh/remote-access.svg)](https://www.npmjs.com/package/@idsh/remote-access) |
+| [`@idsh/host-broker`](/packages/host-broker)     | The host side of `@idsh/host-ops`: a typed, audited socket (not a dsh plugin)                           | [![npm](https://img.shields.io/npm/v/@idsh/host-broker.svg)](https://www.npmjs.com/package/@idsh/host-broker)     |
+| [`@idsh/host-ops`](/packages/host-ops)           | The dsh tools that ask the host broker over a unix socket                                               | [![npm](https://img.shields.io/npm/v/@idsh/host-ops.svg)](https://www.npmjs.com/package/@idsh/host-ops)           |
+| [`@idsh/forge-gcb`](/packages/forge-gcb)         | The dsh GitHub forge provider backed by gcb, without gh in the container                                | [![npm](https://img.shields.io/npm/v/@idsh/forge-gcb.svg)](https://www.npmjs.com/package/@idsh/forge-gcb)         |
 
 ## Documentation
 
@@ -51,13 +51,16 @@ For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
 
    ```sh
    export GCB_DEPLOY_DIR="${GCB_DEPLOY_DIR:-$HOME/.broker-host}"
-   export GCB_SOCKET_DIR="${GCB_SOCKET_DIR:-$HOME/.local/state/idsh-host/gcb-socket}"
+   export GCB_SOCKET_DIR="${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}"
 
    install -d -m 700 ~/.local/state/idsh-host
    # already root-owned from an earlier rootful 'compose up'?
    sudo chown -R "$(id -u):$(id -g)" ~/.local/state/idsh-host
    chmod 700 ~/.local/state/idsh-host
 
+   # The default socket directory lives under /opt, which is normally root-owned: create its
+   # host-controlled parent once, owned by you, mode 700.
+   sudo install -d -m 700 -o "$(id -u)" -g "$(id -g)" /opt/idsh-host
    mkdir -p .dsh "$GCB_DEPLOY_DIR/log" "$GCB_DEPLOY_DIR/user.refresh.lock"
    install -d -m 700 "$GCB_SOCKET_DIR"
    ```
@@ -81,7 +84,7 @@ For building and running from source, see [`DEVELOPMENT.md`](./DEVELOPMENT.md).
    GID=1000
    IDSH_IMAGE=ghcr.io/devockr/idsh:<version-or-sha>
    GCB_IMAGE=ghcr.io/code-vaults/gcb-host:<version-or-sha>
-   GCB_SOCKET_DIR=/home/you/.local/state/idsh-host/gcb-socket
+   GCB_SOCKET_DIR=/opt/idsh-host/gcb-socket
    # GCB_DEPLOY_DIR=/home/you/.broker-host  # only when not using the default
    ```
 
@@ -150,7 +153,12 @@ once the port is published; read [`@idsh/remote-access`](packages/remote-access/
 before exposing it.
 
 The image also bakes that package into a fresh profile, where its live job is the UI's multiplexed
-WebSocket: it raises the heartbeat interval so the connection survives a stall. Its `0.0.0.0`
+WebSocket: it raises the heartbeat interval so the connection survives a stall. It can additionally
+require a GitHub login: configure `webAuth.github` (OAuth client id/secret and the `allowedUsers`
+list such as `[JounQin]`) in the host broker's config; the broker keeps the secret and the
+allowlist, `@idsh/remote-access` derives the callback URL from `DSH_PUBLIC_URL` (or the listener
+origin) and verifies the browser through it. See the
+[host-broker](packages/host-broker/) and [remote-access](packages/remote-access/) READMEs. Its `0.0.0.0`
 fallback for the bind is unreachable, because the entrypoint already defines the address and
 0.2.1-alpha.2 and later refuse the wildcard wherever it comes from. Disabling the package — the
 UI's Plugins page, or dropping it from `dsh.profile.bundles` — therefore no longer returns the
@@ -197,7 +205,7 @@ by name, so an unset one stays unset rather than becoming empty.
 - Add the rest yourself, for example `./workspace:/home/app/Workspaces` for a
   workspace or `./ssh:/home/app/.ssh` for an ssh config. The template deliberately
   prescribes none.
-- `${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro` — optional: the
+- `${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}:/run/git-broker:ro` — optional: the
   host credential broker's host-only socket directory, mounted read-only. It is the one mount that
   replaces a GitHub token in this container — see
   [GitHub without a token in the container](#github-without-a-token-in-the-container) for why, and
@@ -254,7 +262,7 @@ environment:
   - GIT_BROKER_SOCKET=/run/git-broker/broker.sock
   - GIT_BROKER_REQUIRE=1 # fail closed instead of falling back to another helper
 volumes:
-  - ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}:/run/git-broker:ro
+  - ${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}:/run/git-broker:ro
 ```
 
 Keep that directory outside the checkout and every dsh-writable mount: source-root approval checks
@@ -325,11 +333,12 @@ For local development with the dev image and the broker's local client build, se
   [`@idsh/mobile`](packages/mobile/) and [`@idsh/forge-gcb`](packages/forge-gcb/) (the
   change-request panel's GitHub provider, reading through the gcb socket instead of a container
   `gh`). The image also installs the official change-request bundle before those packages. A
-  deployment without a profile starts from that one; an existing profile keeps those packages at the
-  version the image declares — compared by each package's own `package.json` — putting back anything
-  missing, broken or below it, exactly as the image installed it (a link in the dev image, where a
-  built checkout mounted at `/opt/dsh/packages` is what runs; files otherwise). Anything at that
-  version or above is left alone, which is where a pinned version or a fork lives. A package is
+  deployment without a profile starts from that one; an existing profile keeps those packages as
+  the image declares them — a package the image links (the dev image's built checkout under
+  `/opt/dsh/packages`) is always put back to that link, whatever version is installed there, while
+  a package the image copies from the registry (the published image) is restored when missing,
+  broken or below the image's version, compared by each package's own `package.json`. A copied
+  package at that version or above is left alone, which is where a pinned version or a fork lives. A package is
   turned off by dropping it from the bundle list (the UI's Plugins page), not by uninstalling it.
   Plugins live in the `.dsh` mount and survive recreations.
 - **Remote exposure** — what reaches the UI is the address the entrypoint binds and the port you

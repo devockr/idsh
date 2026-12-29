@@ -2,19 +2,27 @@
   "name": "@idsh/remote-access",
   "version": "0.0.2",
   "type": "module",
-  "description": "Reach a dsh Web profile from another machine: bind every interface and keep the UI's Remote-mux WebSocket alive across a flaky or proxied link",
+  "description": "Reach a dsh Web profile from another machine: bind every interface, keep the UI's Remote-mux WebSocket alive, and require GitHub login through the host broker",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/devockr/idsh.git",
     "directory": "packages/remote-access"
   },
   "license": "MIT",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
   "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "lib",
+    "!**/*.tsbuildinfo"
   ],
   "keywords": [
     "dsh",
@@ -24,8 +32,20 @@
     "lan",
     "remote",
     "websocket",
-    "heartbeat"
+    "heartbeat",
+    "github",
+    "authentication"
   ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "pnpm run build",
+    "test": "tsc -p tsconfig.test.json && node --test test/*.spec.ts"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.4 || ^4.0.5-alpha.2",
+    "@deepseek-ai/dsh-client-connection": "^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1",
+    "@deepseek-ai/dsh-host-webserver": "^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1"
+  },
   "publishConfig": {
     "access": "public"
   },

@@ -83,6 +83,7 @@
     "ignoreFiles": [
       "**/lib/**"
     ],
+    "ignoreNested": true,
     "ignoreNonNullAssertion": true,
     "showRelativePath": true,
     "strict": true

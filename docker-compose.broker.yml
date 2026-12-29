@@ -12,7 +12,7 @@
 # `.env`). Broker-driven Compose reads `GCB_DEPLOY_DIR` from the broker's environment or `.env`
 # (environment values override `.env`), so set it there before startup (or in the active env file
 # without a stale inherited override); a shell export after startup does not reach the broker. The
-# socket directory defaults to `~/.local/state/idsh-host/gcb-socket`;
+# socket directory defaults to `/opt/idsh-host/gcb-socket`;
 # override `GCB_SOCKET_DIR` when it lives elsewhere. It must stay outside the checkout and every
 # dsh-writable mount: dsh mounts it read-only, the broker read-write, and source-root approval checks
 # refuse a socket the dev container can replace. Keep it dedicated to the socket: dsh sees every
@@ -99,7 +99,7 @@ services:
     volumes:
       # Read-only: a container that can replace this socket can answer its own approval checks.
       - type: bind
-        source: ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}
+        source: ${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}
         target: /run/git-broker
         read_only: true
         bind:
@@ -192,7 +192,7 @@ services:
       - type: bind
         # Host-only, and the same path dsh mounts read-only above: the broker writes the socket
         # here, while the dev container can only connect to it.
-        source: ${GCB_SOCKET_DIR:-${HOME}/.local/state/idsh-host/gcb-socket}
+        source: ${GCB_SOCKET_DIR:-/opt/idsh-host/gcb-socket}
         target: /run/git-broker
         bind:
           create_host_path: false

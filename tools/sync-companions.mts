@@ -4,11 +4,14 @@
  * image baked in the state that image declares. A package the profile does not have, declares
  * without files, or has at a lower version is put in place as the image itself installed it — a
  * link when the image linked (that is how the dev image gives a checkout whose edits show up
- * immediately), files otherwise, always from the image, so no boot downloads anything. A package at
- * the image's version or above is left alone: that is where a pinned version or a fork lives.
- * Nothing is ever removed, a bundle entry is only written for a package that was not installed at
- * all (so a disabled one stays disabled), files are staged and swapped in so a failed copy leaves
- * the installed package working, and the caller fixes ownership afterwards.
+ * immediately), files otherwise, always from the image, so no boot downloads anything. A package
+ * the image links is always installed from that link, regardless of the version in the profile, so
+ * the dev image runs the checkout it was built from. For a package the image copies from the
+ * registry (the published image), one at the image's version or above is left alone: that is where
+ * a pinned version or a fork lives. Nothing is ever removed, a bundle entry is only written for a
+ * package that was not installed at all (so a disabled one stays disabled), files are staged and
+ * swapped in so a failed copy leaves the installed package working, and the caller fixes ownership
+ * afterwards.
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -209,11 +212,15 @@ if (liveModule) {
     const unusable =
       !present || (installed === undefined && wanted !== undefined) || absent.length > 0
 
-    // `file:` is the one spec whose string cannot show that its files changed, so it is refreshed
-    // whenever it is seen; everything else is only replaced when it is unusable or behind.
+    // The dev image's links always win: its checkout is the source of truth, and a registry package
+    // left at the same version must not mask it. A copied package keeps the version rule so a pin or
+    // a fork survives; `file:` is refreshed whenever it is seen because its string cannot show that
+    // its files changed.
+    const linked = spec.startsWith('link:')
     if (
       !wasInstalled.has(name) ||
       unusable ||
+      linked ||
       compare(installed, wanted) < 0 ||
       spec.startsWith('file:')
     ) {
@@ -227,7 +234,7 @@ if (liveModule) {
       // may not exist yet on either path.
       await fs.mkdir(path.dirname(target), { recursive: true })
       await atomicReplace(target, staging =>
-        spec.startsWith('link:')
+        linked
           ? // A link spec is written relative to the manifest that carries it, so it has to be read
             // from there — the link itself lives in the live profile's node_modules.
             fs.symlink(path.resolve(baked, spec.slice('link:'.length)), staging)
