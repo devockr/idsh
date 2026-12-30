@@ -314,7 +314,7 @@ importers:
   packages/forge-gcb:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.4 || ^4.0.5-alpha.2
+        specifier: ^4.0.4
         version: 4.3.0
       '@deepseek-ai/dsh-experimental-forge':
         specifier: ^0.4.0-rc.1
@@ -329,52 +329,52 @@ importers:
   packages/host-ops:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.4 || ^4.0.5-alpha.2
+        specifier: ^4.0.4
         version: 4.2.1
       '@deepseek-ai/dsh-tools':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.3.0-rc.5(d8d54c066578c93aec5176dee193d706)
 
   packages/mobile:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.4 || ^4.0.5-alpha.2
+        specifier: ^4.0.4
         version: 4.2.1
       '@deepseek-ai/dsh-api-gateway':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))
       '@deepseek-ai/dsh-client-connection':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-scope@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))
       '@deepseek-ai/dsh-client-modules':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)
 
   packages/privileged-ui:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.4 || ^4.0.5-alpha.2
+        specifier: ^4.0.4
         version: 4.2.1
       '@deepseek-ai/dsh-api-gateway':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-error@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))
       '@deepseek-ai/dsh-client-connection':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)(@deepseek-ai/dsh-scope@0.3.0-rc.5(@deepseek-ai/cordis@4.2.1))
       '@deepseek-ai/dsh-client-modules':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.0-rc.1 || ^0.2.1-rc.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.3.0-rc.5(@deepseek-ai/cordis@4.2.1)
 
   packages/remote-access:
     dependencies:
       '@deepseek-ai/cordis':
-        specifier: ^4.0.4 || ^4.0.5-alpha.2
+        specifier: ^4.0.4
         version: 4.3.0
       '@deepseek-ai/dsh-client-connection':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.3 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.3.0-rc.5(@deepseek-ai/cordis@4.3.0)(@deepseek-ai/dsh-scope@0.3.0-rc.5(@deepseek-ai/cordis@4.3.0))
       '@deepseek-ai/dsh-host-webserver':
-        specifier: ^0.2.0-rc.1 || ^0.2.1-alpha.1 || ^0.2.2-rc.0 || ^0.3.0-rc.1 || ^0.4.0-rc.1
+        specifier: ^0.2.3 || ^0.3.0-rc.1 || ^0.4.0-rc.1
         version: 0.4.0-rc.1(@deepseek-ai/cordis@4.3.0)(supports-color@11.0.0)
       cookie:
         specifier: ^1.1.1

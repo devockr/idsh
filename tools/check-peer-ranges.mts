@@ -38,6 +38,20 @@ const pinned =
 const packages = ['mobile', 'privileged-ui', 'remote-access', 'host-ops', 'forge-gcb']
 let checked = 0
 
+/** Whether every clause names an untagged release or an rc prerelease. */
+function onlyUntaggedOrRc(range: string): boolean {
+  return range.split('||').every(clause => {
+    const match = /^(?:[\^~]|>=|<=|>|<|=)?\s*(\d+\.\d+\.\d+)(?:-([0-9A-Za-z.-]+))?$/u.exec(
+      clause.trim(),
+    )
+    if (!match) {
+      return false
+    }
+    const prerelease = match[2]
+    return prerelease === undefined || /^rc(?:\.\d+)?$/u.test(prerelease)
+  })
+}
+
 const manifests = await Promise.all(
   packages.map(async directory => ({
     directory,
@@ -48,6 +62,14 @@ const manifests = await Promise.all(
 )
 for (const { directory, manifest } of manifests) {
   for (const [peer, range] of Object.entries(manifest.peerDependencies ?? {})) {
+    if (!peer.startsWith('@deepseek-ai/')) {
+      continue
+    }
+    if (!onlyUntaggedOrRc(range)) {
+      fail(
+        `${manifest.name ?? directory} declares ${peer} "${range}", which is not a union of untagged or rc clauses — only those dsh releases are supported`,
+      )
+    }
     if (!peer.startsWith('@deepseek-ai/dsh-')) {
       continue
     }
