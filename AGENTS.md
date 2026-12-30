@@ -340,10 +340,11 @@ Observe the running thing; do not reason from source.
   comparator has a prerelease on the same `major.minor.patch`, so no static range covers a line
   whose patch position is still open: `>=0.2.0-rc.1 <0.3.0` accepts `0.2.0-rc.2` but not
   `0.2.1-rc.1`, `0.2.x-0` accepts neither, and `*` accepts nothing in default mode. When dsh
-  publishes a new line, add its clause (`^0.2.2-rc.0` and so on) to every plugin package that
+  publishes a new line, add its clause (`^0.2.2-rc.1` and so on) to every plugin package that
   declares that peer, and check it with dsh's own semver: the version the images pin must satisfy
-  the range, or the deployment cannot install its own plugins. `tools/check-peer-ranges.mts` rejects
-  alpha clauses.
+  the range, or the deployment cannot install its own plugins. `tools/check-peer-ranges.mts`, run
+  in `ci.yml`, rejects non-rc prerelease clauses and checks every `@deepseek-ai/dsh-*` range
+  against the pinned dsh.
 - New workspace package → `pnpm install --force`, and drop `node_modules/.pnpm/lock.yaml` plus
   `.pnpm-workspace-state-v1.json` if the importer is skipped.
 

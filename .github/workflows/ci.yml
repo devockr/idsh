@@ -50,6 +50,10 @@ jobs:
       - name: Install Dependencies
         run: pnpm install --frozen-lockfile
 
+      # dsh refuses a plugin whose peers miss its version; catch a bumped pin with stale ranges.
+      - name: Check Peer Ranges
+        run: node tools/check-peer-ranges.mts
+
       - name: Check Formatting
         run: pnpm format:check
 

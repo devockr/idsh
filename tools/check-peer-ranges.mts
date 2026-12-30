@@ -9,8 +9,8 @@
  * own semver whether they agree. It is the check the ritual in AGENTS cannot be: a person can
  * forget, and a dependency bump that moves the pin cannot read the ranges at all.
  *
- * The cordis peer is deliberately not judged here — it is pinned by cordis, not by dsh, so the dsh
- * pin says nothing about whether it fits.
+ * The `@deepseek-ai/cordis` peer is only held to the release rule below — it is pinned by cordis,
+ * not by dsh, so the dsh pin says nothing about whether it fits.
  */
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -35,7 +35,11 @@ const pinned =
     .find((version): version is string => version !== undefined) ??
   fail('no @deepseek-ai/dsh pin found in Dockerfile')
 
-const packages = ['mobile', 'privileged-ui', 'remote-access', 'host-ops', 'forge-gcb']
+const packagesRoot = path.join(repo, 'packages')
+const directories = (await fs.readdir(packagesRoot, { withFileTypes: true }))
+  .filter(entry => entry.isDirectory())
+  .map(entry => entry.name)
+  .toSorted()
 let checked = 0
 
 /** Whether every clause names an untagged release or an rc prerelease. */
@@ -53,10 +57,10 @@ function onlyUntaggedOrRc(range: string): boolean {
 }
 
 const manifests = await Promise.all(
-  packages.map(async directory => ({
+  directories.map(async directory => ({
     directory,
     manifest: JSON.parse(
-      await fs.readFile(path.join(repo, 'packages', directory, 'package.json'), 'utf8'),
+      await fs.readFile(path.join(packagesRoot, directory, 'package.json'), 'utf8'),
     ) as { name?: string; peerDependencies?: Record<string, string> },
   })),
 )
