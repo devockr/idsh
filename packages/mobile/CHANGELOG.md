@@ -1,5 +1,16 @@
 # @idsh/mobile
 
+## 0.1.1
+
+### Patch Changes
+
+- [#227](https://github.com/devockr/idsh/pull/227) [`81073e1`](https://github.com/devockr/idsh/commit/81073e1914720e746e31ace58b036870603b827e) Thanks [@renovate](https://github.com/apps/renovate)! - Correct the plugins' dsh peer ranges
+
+  Only untagged and rc dsh releases are supported. Remove the alpha clauses (and the cordis
+  prerelease clauses they required) from `@idsh/forge-gcb`, `@idsh/host-ops`, `@idsh/mobile` and
+  `@idsh/privileged-ui`, and declare `@idsh/remote-access`'s range from the lines it works with:
+  0.2.3, 0.3.0-rc.1 and 0.4.0-rc.1.
+
 ## 0.1.0
 
 ### Minor Changes
