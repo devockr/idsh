@@ -25,8 +25,8 @@ address, keeping the live connection alive, and restricting who may sign in.
 It also adds **GitHub login**: page requests are sent to `/auth/login` until a login is verified
 through the host broker, and a verified login becomes an ordinary dsh Peer for API calls and
 WebSocket upgrades. Emergency `?token=` access keeps working. The host broker holds the OAuth app
-secret and the allowed logins; this package has no runtime dependencies and only type-only
-`@deepseek-ai/*` peer dependencies for the DSH line it is built against.
+secret and the allowed logins; this package's only runtime dependency is `cookie`, and it has
+only type-only `@deepseek-ai/*` peer dependencies for the DSH line it is built against.
 
 ## Use this package
 

@@ -253,7 +253,10 @@ SHAs are shown, and the build uses those pinned SHAs; a `main` that advances is 
 silently. Everything
 else comes from the PR, including `packages/`: the dev image copies that directory whole and
 links every package that declares itself a plugin, so **a new plugin needs no Dockerfile change
-and can be verified before it is merged**. A PR that changes any root file (`Dockerfile`,
+and can be verified before it is merged**. The workspace manifests (`package.json`,
+`pnpm-workspace.yaml`, `pnpm-lock.yaml`) also come from the PR, and `Dockerfile.dev` installs their
+production graph at `/opt/dsh` so linked plugins resolve their runtime dependencies. A PR that
+changes any root file (`Dockerfile`,
 `Dockerfile.dev`, `entrypoint.sh`, `tools/`, either ignore file) can still be verified: the
 `deploy.source` preview returns the changed entries plus a preview identity, and the
 `deploy.build` confirmation asks the person to choose main's root surface or the source's root

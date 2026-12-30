@@ -7,7 +7,7 @@
  * admitted through dsh's own authentication registry, so API calls and WebSocket upgrades use the
  * same session as page requests.
  *
- * The dsh packages are imported as types only; the package has no runtime dependencies.
+ * The dsh packages are imported as types only; the only runtime dependency is `cookie`.
  */
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -21,6 +21,7 @@ import type {
   PeerScope,
 } from '@deepseek-ai/dsh-client-connection'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
+import { parse, serialize } from 'cookie'
 
 /** Stable plugin name. */
 export const name = '@idsh/remote-access'
@@ -155,23 +156,9 @@ function cookieValue(
   cookieName: string,
 ): string | undefined {
   for (const field of headerValues(headers, 'cookie')) {
-    for (const part of field.split(';')) {
-      const trimmed = part.trim()
-      if (trimmed === '') {
-        continue
-      }
-      const equals = trimmed.indexOf('=')
-      if (equals === -1) {
-        continue
-      }
-      if (trimmed.slice(0, equals) === cookieName) {
-        const raw = trimmed.slice(equals + 1)
-        try {
-          return decodeURIComponent(raw)
-        } catch {
-          return raw
-        }
-      }
+    const cookies = parse(field)
+    if (Object.hasOwn(cookies, cookieName)) {
+      return cookies[cookieName]
     }
   }
   return undefined
@@ -179,15 +166,8 @@ function cookieValue(
 
 function hasAuthCookie(headers: ConnectionTrustRequest['headers']): boolean {
   for (const field of headerValues(headers, 'cookie')) {
-    for (const part of field.split(';')) {
-      const trimmed = part.trim()
-      const equals = trimmed.indexOf('=')
-      if (equals <= 0) {
-        continue
-      }
-      if (trimmed.slice(0, equals).startsWith('dsh-auth-')) {
-        return true
-      }
+    if (Object.keys(parse(field)).some(key => key.startsWith('dsh-auth-'))) {
+      return true
     }
   }
   return false
@@ -198,17 +178,13 @@ function serializeCookie(
   value: string,
   options: { path: string; maxAge: number; secure: boolean },
 ): string {
-  const parts = [
-    `${cookieName}=${value}`,
-    `Path=${options.path}`,
-    `Max-Age=${String(options.maxAge)}`,
-    'HttpOnly',
-    'SameSite=Lax',
-  ]
-  if (options.secure) {
-    parts.push('Secure')
-  }
-  return parts.join('; ')
+  return serialize(cookieName, value, {
+    path: options.path,
+    maxAge: options.maxAge,
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: options.secure,
+  })
 }
 
 function escapeHtml(text: string): string {
@@ -759,16 +735,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return
     }
     redirect(response, target, [
-      serializeCookie(
-        STATE_COOKIE,
-        encodeURIComponent(state),
-        cookieOptions(base, '/auth', STATE_COOKIE_MAX_AGE_S),
-      ),
-      serializeCookie(
-        NEXT_COOKIE,
-        encodeURIComponent(next),
-        cookieOptions(base, '/auth', STATE_COOKIE_MAX_AGE_S),
-      ),
+      serializeCookie(STATE_COOKIE, state, cookieOptions(base, '/auth', STATE_COOKIE_MAX_AGE_S)),
+      serializeCookie(NEXT_COOKIE, next, cookieOptions(base, '/auth', STATE_COOKIE_MAX_AGE_S)),
     ])
   }
 

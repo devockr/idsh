@@ -20,8 +20,9 @@ This guide is for working on idsh itself. For deploying idsh with the published 
 - `tools/` — scripts that ship in the image or run in CI. `tools/dev/` is for local development
   only (`deploy-dev.ts`, `deploy-prod.ts`, `ui-probe.mts`).
 - `Dockerfile` — `:base` (dsh + pnpm) and the published image. `Dockerfile.dev` — `:dev`, built
-  from the same `base` target, adding browser libraries and Corepack and baking this checkout's
-  packages as `link:`s. `entrypoint.sh` is shared by both.
+  from the same `base` target, adding browser libraries and Corepack, installing the workspace's
+  production dependencies at `/opt/dsh`, and baking this checkout's packages as `link:`s.
+  `entrypoint.sh` is shared by both.
 - `image/` — a private package whose version is the published image's version.
 - `docker-compose.example.yml`, `docker-compose.broker.yml`, `docker-compose.dev.yml`,
   `docker-compose.prod.yml` — deployment template, broker overlay, and the two channel overlays.
@@ -68,9 +69,10 @@ pnpm dev
 ```
 
 `:base` carries `entrypoint.sh` and the boot tools; `:dev` adds the browsers' libraries, Corepack,
-and the profile baked from `packages/`. A change to the base stage or `entrypoint.sh` needs `:base`
-rebuilt before `:dev`, which `pnpm dev` does; Dockerfile.dev also refuses a package whose `lib/`
-is missing or older than its `src/`.
+installs the workspace's production dependencies at `/opt/dsh`, and bakes the profile from
+`packages/`. A change to the base stage or `entrypoint.sh` needs `:base` rebuilt before `:dev`,
+which `pnpm dev` does; Dockerfile.dev also refuses a package whose `lib/` is missing or older than
+its `src/`.
 
 To build `:dev` against a published broker client instead of the local checkout, run the build
 steps `pnpm dev` would run, passing the build argument:

@@ -1,5 +1,5 @@
 # The image needs exactly one file from this tree (entrypoint.sh), so the workspace is for the
-# companion plugins under packages/ plus image/, which carries the image's own version — see README.
+# companion plugins under packages/ and image/ (the image's own version) — see README.
 packages:
   - packages/*
   - image

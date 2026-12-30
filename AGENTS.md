@@ -26,6 +26,8 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
   `/opt/dsh/packages`, but that checkout has to be **built**
   first (`pnpm build` turns `src/` into the `lib/` the manifests name): a linked
   package whose entry files are missing is put back to the image's copy, exactly like a broken one.
+  `:dev` also installs the workspace's production dependency graph at `/opt/dsh` from the root
+  lockfile, so a linked plugin's `dependencies` resolve there without installing dsh's own peers.
   A test or development convenience never goes into `Dockerfile`; the published image _should_ fail to
   launch a browser.
 - **The image bakes the profile; the entrypoint keeps it to that.** A deployment with no profile gets
@@ -96,8 +98,9 @@ default `NPM_REGISTRY` to the same npmmirror, so naming a public mirror here lea
 - **Each image has its own ignore file**: `.dockerignore` for `Dockerfile` (which copies
   `entrypoint.sh` and the tools the entrypoint runs, `tools/sync-companions.mts` and
   `tools/yaml-default.mts`),
-  `Dockerfile.dev.dockerignore` for the dev image (`packages/` and `tools/dev/`, plus the Dockerfile
-  itself, which BuildKit reads from the context). Neither build carries the other's
+  `Dockerfile.dev.dockerignore` for the dev image (`packages/`, `tools/dev/`, the root workspace
+  manifests with `image/package.json`, plus the Dockerfile itself, which BuildKit reads from the
+  context). Neither build carries the other's
   content, and a new `COPY` has to be whitelisted in the right one or the build fails loudly.
 - **The `@deepseek-ai/dsh@…`/`pnpm@…`/`corepack@…` pins and the plugins baked into the images**
   are read by the custom managers in `renovate.json`: the first parses the `npm install -g` RUN
@@ -317,13 +320,19 @@ Observe the running thing; do not reason from source.
   `Dockerfile`, `link:` copies from `packages/` in `Dockerfile.dev`. `pnpm run version` writes the
   `Dockerfile` versions from the manifests, and the second custom manager in `renovate.json` still
   tracks those lines, for a version published outside this flow.
-- No plugin `dependencies`. `@deepseek-ai/dsh-*` appear as `peerDependencies`, which says which dsh line a
-  plugin is built against without pinning one into the profile: `dsh plugin --profile web add` on a
-  peers-only manifest installs the plugin alone (`Packages: +1`) and only warns that the peers are
-  unmet, so nothing of dsh's lands in the profile. A `devDependency` pin instead fights the version
-  the container actually runs. The host program (`packages/host-broker`) is the exception: its own
-  runtime dependencies, such as the YAML parser for its host config, are installed with the host
-  CLI and never enter the dsh profile.
+- **A plugin's runtime dependencies belong in `dependencies`; `@deepseek-ai/dsh-*` stay
+  `peerDependencies`.** The published image installs a plugin's own packages from the registry, and
+  `:dev` installs the workspace's production graph at `/opt/dsh` from the root
+  `package.json`/`pnpm-workspace.yaml`/`pnpm-lock.yaml`: it derives a no-peer lockfile first, then
+  installs `--prod --frozen-lockfile --ignore-scripts` with `auto-install-peers=false` and
+  `shamefully-hoist=true`, and both passes use `--ignore-pnpmfile` so a repository pnpmfile hook
+  cannot run as root during the build even with `--ignore-scripts`. Excluding the `@deepseek-ai/*`
+  peers keeps the dsh the base image pins as the only copy and avoids shadowing it; hoisting lets a
+  linked plugin — or a built checkout mounted over `/opt/dsh/packages` with no `node_modules` of its
+  own — resolve its dependencies through `/opt/dsh/node_modules`. A `devDependency` pin instead
+  fights the version the container actually runs. The host program (`packages/host-broker`) is the
+  exception: its own runtime dependencies, such as the YAML parser for its host config, are
+  installed with the host CLI and never enter the dsh profile.
 - **The `@deepseek-ai/*` peer ranges carry one clause per dsh line, and a new line needs its own.** npm
   lets a prerelease satisfy a range only when a comparator has a prerelease on the same
   `major.minor.patch`, so no static range covers a line whose patch position is still open:
@@ -342,8 +351,9 @@ Observe the running thing; do not reason from source.
   `sync-companions.mts` and `yaml-default.mts` — the scripts `entrypoint.sh` runs at boot, which
   the `Dockerfile` copies by name so that everything else here stays out of the image.
 - **`tools/dev/` is for local development only** — `deploy-dev.ts`, `deploy-prod.ts`,
-  `ui-probe.mts` — nothing in there runs in CI or ships. A directory of its own, rather than a
-  per-file convention, because the rule is who runs it, and that is a property of the whole set.
+  `ui-probe.mts` — nothing in there runs in CI or ships. A directory of
+  its own, rather than a per-file convention, because the rule is who runs it, and that is a
+  property of the whole set.
 
 ## Docs site
 
