@@ -66,7 +66,7 @@ RUN --mount=type=cache,id=apt_cache,target=/var/cache/apt,sharing=locked \
 ARG NPM_REGISTRY=https://registry.npmmirror.com/
 
 RUN --mount=type=cache,id=npm_cache,target=/root/.npm \
-  npm install -g --registry="$NPM_REGISTRY" @deepseek-ai/dsh@0.4.0-rc.2 pnpm@12.30.1
+  npm install -g --registry="$NPM_REGISTRY" @deepseek-ai/dsh@0.4.0-rc.2 pnpm@12.31.0
 
 # This image used to patch dsh's installed JavaScript here: the loopback gate the
 # settings page hides behind, the touch CSS, the home-screen icon, and the composer's
@@ -111,7 +111,7 @@ ARG NPM_REGISTRY=https://registry.npmmirror.com/
 # the dev image's apt install, ten minutes of it — for a change dev never uses. Dockerfile.dev
 # copies the client from the broker's own dev image instead.
 RUN --mount=type=cache,id=npm_cache,target=/root/.npm \
-  npm install -g --registry="$NPM_REGISTRY" gcb-client@0.12.3
+  npm install -g --registry="$NPM_REGISTRY" gcb-client@0.13.2
 
 # The official change-request bundle is installed like the idsh companions; keep its version aligned
 # with the @deepseek-ai/dsh release pinned in the base stage. It is added first so @idsh/forge-gcb can

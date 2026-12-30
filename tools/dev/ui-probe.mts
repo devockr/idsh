@@ -12,8 +12,8 @@
  *
  * - `--install <pnpm-spec>` adds a package to the probe profile before booting; repeatable, and a
  *   spec whose package is already there replaces it.
- * - `--bare` starts from the shipped web template alone, without the plugin set the image baked. The
- *   default inherits that set, since finding bugs in those plugins is what this tool is for;
+ * - `--bare` starts from the shipped web template alone, without the plugin set the image baked.
+ *   The default inherits that set, since finding bugs in those plugins is what this tool is for;
  *   `--bare` narrows down which one is at fault.
  * - `--host <host>` is the authority to browse, `127.0.0.1` by default; pass a LAN address to
  *   reproduce what a remote page sees.
