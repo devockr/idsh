@@ -1,7 +1,8 @@
-# Deny by default — this file is for the dev image (`Dockerfile.dev`), which COPYes packages/ plus
-# the workspace manifests its link: plugins resolve runtime dependencies through: the rest of the
-# base comes from Dockerfile's `base` target. The Dockerfile itself is whitelisted because BuildKit
-# reads `-f <file>` from the context when it lives inside it.
+# Deny by default — this file is for the dev image (`Dockerfile.dev`), which COPYes packages/ and
+# the workspace manifests (plus image/package.json) used to install linked plugins' runtime
+# dependencies at /opt/dsh. The rest of the base comes from Dockerfile's `base` target. The
+# Dockerfile itself is whitelisted because BuildKit reads `-f <file>` from the context when it lives
+# inside it.
 *
 !packages/
 !package.json

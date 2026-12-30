@@ -325,13 +325,14 @@ Observe the running thing; do not reason from source.
   `:dev` installs the workspace's production graph at `/opt/dsh` from the root
   `package.json`/`pnpm-workspace.yaml`/`pnpm-lock.yaml`: it derives a no-peer lockfile first, then
   installs `--prod --frozen-lockfile --ignore-scripts` with `auto-install-peers=false` and
-  `shamefully-hoist=true`. Excluding the `@deepseek-ai/*` peers keeps the dsh the base image pins as
-  the only copy and avoids shadowing it; hoisting lets a linked plugin — or a built checkout mounted
-  over `/opt/dsh/packages` with no `node_modules` of its own — resolve its dependencies through
-  `/opt/dsh/node_modules`. A `devDependency` pin instead fights the version the container actually
-  runs. The host program (`packages/host-broker`) is the exception: its own runtime dependencies,
-  such as the YAML parser for its host config, are installed with the host CLI and never enter the
-  dsh profile.
+  `shamefully-hoist=true`, and both passes use `--ignore-pnpmfile` so a repository pnpmfile hook
+  cannot run as root during the build even with `--ignore-scripts`. Excluding the `@deepseek-ai/*`
+  peers keeps the dsh the base image pins as the only copy and avoids shadowing it; hoisting lets a
+  linked plugin — or a built checkout mounted over `/opt/dsh/packages` with no `node_modules` of its
+  own — resolve its dependencies through `/opt/dsh/node_modules`. A `devDependency` pin instead
+  fights the version the container actually runs. The host program (`packages/host-broker`) is the
+  exception: its own runtime dependencies, such as the YAML parser for its host config, are
+  installed with the host CLI and never enter the dsh profile.
 - **The `@deepseek-ai/*` peer ranges carry one clause per dsh line, and a new line needs its own.** npm
   lets a prerelease satisfy a range only when a comparator has a prerelease on the same
   `major.minor.patch`, so no static range covers a line whose patch position is still open:

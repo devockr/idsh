@@ -69,9 +69,10 @@ pnpm dev
 ```
 
 `:base` carries `entrypoint.sh` and the boot tools; `:dev` adds the browsers' libraries, Corepack,
-and the profile baked from `packages/`. A change to the base stage or `entrypoint.sh` needs `:base`
-rebuilt before `:dev`, which `pnpm dev` does; Dockerfile.dev also refuses a package whose `lib/`
-is missing or older than its `src/`.
+installs the workspace's production dependencies at `/opt/dsh`, and bakes the profile from
+`packages/`. A change to the base stage or `entrypoint.sh` needs `:base` rebuilt before `:dev`,
+which `pnpm dev` does; Dockerfile.dev also refuses a package whose `lib/` is missing or older than
+its `src/`.
 
 To build `:dev` against a published broker client instead of the local checkout, run the build
 steps `pnpm dev` would run, passing the build argument:
